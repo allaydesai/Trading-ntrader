@@ -16,7 +16,7 @@ from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.enums import AccountType, OmsType, OrderSide
 from nautilus_trader.model.identifiers import Venue
-from nautilus_trader.model.objects import Money, Quantity
+from nautilus_trader.model.objects import Money, Price, Quantity
 from nautilus_trader.trading.strategy import Strategy
 
 from src.services.futures.contract_specs import get_contract_spec
@@ -24,7 +24,9 @@ from src.services.futures.instrument_builder import build_futures_contract
 
 pytestmark = pytest.mark.integration
 
-# root -> (first close, step per bar) chosen to carry the series' native decimals
+# root -> (first close, step per bar) chosen to carry the series' native decimals. The
+# ratio-adjusted prices are off the exchange tick grid (ES 5922.58 on a 0.25 tick, CL 71.234
+# on 0.01); the engine must still accept them at the contract's precision.
 SERIES = {
     "ES": ("5922.58", "1.25"),
     "NQ": ("21000.25", "4.5"),
@@ -62,7 +64,7 @@ def _bars(contract, first: str, step: str, count: int = 5) -> list[Bar]:
     start = pd.Timestamp("2024-03-04 15:00", tz="UTC").value
     bars = []
     for i in range(count):
-        px = contract.make_price(Decimal(first) + Decimal(step) * i)
+        px = Price(Decimal(first) + Decimal(step) * i, contract.price_precision)
         ts = start + i * 3_600_000_000_000
         bars.append(Bar(bar_type, px, px, px, px, Quantity.from_int(100), ts, ts))
     return bars

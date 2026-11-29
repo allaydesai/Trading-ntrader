@@ -6,11 +6,16 @@
 # Venues are named as Interactive Brokers shows them (CME, NYMEX, COMEX, CBOT), not MIC codes.
 # Sessions are US/Eastern wall clock (CME Globex: Sun-Fri 18:00-17:00 with a 17:00-18:00 break).
 #
+# tick_size:                  the exchange minimum price fluctuation, from the CME Group contract
+#                             specs (ES/NQ 0.25 index points, CL $0.01/bbl, GC $0.10/oz, ZN 1/2
+#                             of 1/32). It is the continuous instrument's price increment, so
+#                             strategies snap order prices to the real grid.
 # price_precision:            decimals of the exchange tick (live orders, M5).
 # continuous_price_precision: decimals the FirstRate continuous ratio-adjusted series carries
 #                             (measured on the 1-hour and 1-minute files, 2026-11-21). Ratio
-#                             adjustment moves prices off the tick grid, so the continuous
-#                             instrument's price increment is 10^-this, not tick_size.
+#                             adjustment moves bar prices off the tick grid; the instrument keeps
+#                             this precision so those bars load, with tick_size padded to it
+#                             (CL 0.010). It must hold tick_size's decimals.
 #
 # MARGINS ARE APPROXIMATE. They are dollars per contract for an outright speculative position
 # (initial ~110% of maintenance), hand-entered on margin.as_of. Exchange/broker margins change

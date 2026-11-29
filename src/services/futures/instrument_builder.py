@@ -4,7 +4,8 @@ A FirstRate continuous ratio-adjusted series is modelled as one never-expiring c
 with id ``{ROOT}.{VENUE}`` (``ES.CME``). Nautilus' matching engine rejects orders outside
 ``[activation_ns, expiration_ns]`` and closes the instrument at expiration, so the window is
 pinned to 1970-01-01 .. 2100-01-01 UTC; ``info["contract_kind"]`` says what it really is.
-See ``openspec/changes/add-futures-instrument-model/design.md``.
+See ``openspec/changes/add-futures-instrument-model/design.md``. The price increment is the
+root's exchange tick (``spec.tick_size``), see ``openspec/changes/fix-instrument-tick-sizes``.
 """
 
 from __future__ import annotations
@@ -29,8 +30,19 @@ def continuous_instrument_id(spec: FuturesContractSpec) -> InstrumentId:
     return InstrumentId(Symbol(spec.root), Venue(spec.venue))
 
 
-def _increment(precision: int) -> Price:
-    return Price(Decimal(1).scaleb(-precision), precision)
+def _increment(spec: FuturesContractSpec, precision: int) -> Price:
+    """The exchange tick at ``precision`` (ES ``0.25``; CL ``0.010`` on its 3-dp data).
+
+    Nautilus requires ``price_increment.precision == price_precision`` and the bars'
+    precision to equal the instrument's, so the tick is padded to the bars' precision. A
+    precision too coarse to hold the tick is refused rather than replaced by ``10^-precision``.
+    """
+    if decimal_places(spec.tick_size) > precision:
+        raise ValueError(
+            f"{spec.root} price precision {precision} cannot carry its exchange tick "
+            f"{spec.tick_size}; the bars need at least {decimal_places(spec.tick_size)} decimals."
+        )
+    return Price(spec.tick_size, precision)
 
 
 def _margin_rates(
@@ -84,8 +96,9 @@ def build_futures_contract(
         spec: The root's contract spec.
         nautilus_id: Catalog id to use; must equal ``{ROOT}.{VENUE}``.
         price_precision: Override (e.g. inferred from bars); defaults to the spec's
-            ``continuous_price_precision``. The increment is ``10^-precision`` because
-            ratio-adjusted prices are off the exchange tick grid.
+            ``continuous_price_precision``. The increment is the exchange tick
+            (``spec.tick_size``) at this precision, so strategies snap order prices to the
+            real grid; the ratio-adjusted bars themselves stay off it and still load.
         reference_price: When given, dollar margins are converted to Nautilus'
             fraction-of-notional ``margin_init``/``margin_maint``; otherwise left unset.
     """
@@ -100,7 +113,7 @@ def build_futures_contract(
         asset_class=AssetClass[spec.asset_class],
         currency=Currency.from_str(spec.currency),
         price_precision=precision,
-        price_increment=_increment(precision),
+        price_increment=_increment(spec, precision),
         multiplier=Quantity(spec.multiplier, decimal_places(spec.multiplier)),
         lot_size=Quantity.from_int(1),
         underlying=spec.underlying,
