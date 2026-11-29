@@ -9,6 +9,7 @@ never falls back to IBKR or the default NAUTILUS_PATH catalog.
 
 import asyncio
 from datetime import datetime
+from decimal import Decimal
 
 import structlog
 from nautilus_trader.core.datetime import unix_nanos_to_dt
@@ -26,7 +27,7 @@ from src.services.crypto.instrument_builder import build_crypto_pair
 from src.services.exceptions import DataNotFoundError, UnknownCatalogError
 from src.services.firstrate.catalog_manager import CatalogManager
 from src.services.firstrate.metadata_service import MetadataService
-from src.services.futures.contract_specs import get_contract_spec
+from src.services.futures.contract_specs import decimal_places, get_contract_spec
 from src.services.futures.instrument_builder import build_futures_contract
 from src.services.fx.instrument_builder import build_fx_pair
 from src.services.fx.pair_specs import get_pair_spec
@@ -59,6 +60,27 @@ def _infer_price_precision(bars) -> int:
         return 2
 
 
+# US equities and ETFs quote in whole cents (SEC Rule 612 for prices at or above $1).
+US_EQUITY_TICK = Decimal("0.01")
+
+
+def equity_price_increment(precision: int) -> Price:
+    """The US equity tick (one cent) at ``precision``, e.g. ``0.0100`` at 4 decimals.
+
+    Nautilus requires ``price_increment.precision == price_precision`` and rejects a bar
+    whose precision differs from the instrument's, so the cent is padded to the bars'
+    precision rather than the precision being cut to the cent. Bars with fewer than two
+    decimals cannot carry a cent, so they are refused.
+    """
+    tick_places = decimal_places(US_EQUITY_TICK)
+    if precision < tick_places:
+        raise ValueError(
+            f"Equity bars carry {precision} price decimals, too few for the "
+            f"{US_EQUITY_TICK} tick; re-import them with at least {tick_places}."
+        )
+    return Price(US_EQUITY_TICK, precision)
+
+
 def build_equity(nautilus_id: str, ticker: str, bars=None):
     """Synthesise an ``Equity`` instrument for the given nautilus_id.
 
@@ -68,7 +90,9 @@ def build_equity(nautilus_id: str, ticker: str, bars=None):
     When ``bars`` are provided the returned Equity's ``price_precision`` is
     inferred from ``bars[0].open.precision`` — required because FirstRate
     intraday bars carry precision=4 but ``TestInstrumentProvider.equity``
-    defaults to precision=2.
+    defaults to precision=2. The ``price_increment`` is the market's one-cent tick
+    (:func:`equity_price_increment`) whatever the bars' precision, so strategies that
+    snap order prices to it place them on the real grid.
     """
     inst_id = InstrumentId.from_str(nautilus_id)
     venue_str = str(inst_id.venue)
@@ -78,7 +102,6 @@ def build_equity(nautilus_id: str, ticker: str, bars=None):
         return TestInstrumentProvider.equity(symbol=ticker, venue=venue_str)
 
     precision = _infer_price_precision(bars)
-    increment_str = "0." + "0" * (precision - 1) + "1" if precision > 0 else "1"
 
     # Preserve the original ticker in instrument_id so it matches bar_type.instrument_id
     # exactly (strict Nautilus check). No truncation — Nautilus's Symbol accepts
@@ -91,7 +114,7 @@ def build_equity(nautilus_id: str, ticker: str, bars=None):
         raw_symbol=inst_symbol,
         currency=USD,
         price_precision=precision,
-        price_increment=Price.from_str(increment_str),
+        price_increment=equity_price_increment(precision),
         lot_size=Quantity.from_int(1),
         isin=None,
         ts_event=0,
