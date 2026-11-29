@@ -30,32 +30,48 @@ Riptide = riptide.Riptide
 
 @pytest.mark.unit
 class TestLimitPrice:
-    """Buy limit is placed 2% below the setup-day close."""
+    """Buy limit is placed 2% below the setup-day close, snapped down to the tick."""
+
+    CENT = Decimal("0.01")
 
     def test_two_percent_below_close(self):
-        assert Riptide._compute_limit_price(100.0, Decimal("2.0")) == Decimal("98.00")
+        assert Riptide._compute_limit_price(100.0, Decimal("2.0"), self.CENT) == Decimal("98.00")
 
-    def test_rounds_to_two_decimals(self):
+    def test_snaps_down_to_the_cent(self):
         # 155.37 * 0.98 = 152.2626 -> 152.26
-        assert Riptide._compute_limit_price(155.37, Decimal("2.0")) == Decimal("152.26")
+        assert Riptide._compute_limit_price(155.37, Decimal("2.0"), self.CENT) == Decimal("152.26")
+
+    def test_snaps_down_to_a_quarter_tick(self):
+        # ES ticks at 0.25: 152.2626 -> 152.25 (a buy limit never pays more than computed)
+        price = Riptide._compute_limit_price(155.37, Decimal("2.0"), Decimal("0.25"))
+        assert price == Decimal("152.25")
 
     def test_custom_offset(self):
-        assert Riptide._compute_limit_price(200.0, Decimal("1.5")) == Decimal("197.00")
+        assert Riptide._compute_limit_price(200.0, Decimal("1.5"), self.CENT) == Decimal("197.00")
 
 
 @pytest.mark.unit
 class TestStopPrice:
-    """Hard stop sits 2.5 ATR below the exact entry price."""
+    """Hard stop sits 2.5 ATR below the exact entry price, snapped up to the tick."""
+
+    CENT = Decimal("0.01")
 
     def test_stop_two_and_half_atr_below_entry(self):
         # entry 100, ATR 4 -> 100 - 2.5*4 = 90.00
-        stop = Riptide._compute_stop_price(Decimal("100.00"), 4.0, Decimal("2.5"))
+        stop = Riptide._compute_stop_price(Decimal("100.00"), 4.0, Decimal("2.5"), self.CENT)
         assert stop == Decimal("90.00")
 
-    def test_stop_rounds_to_two_decimals(self):
-        stop = Riptide._compute_stop_price(Decimal("152.26"), 3.137, Decimal("2.5"))
+    def test_stop_snaps_up_to_the_cent(self):
+        stop = Riptide._compute_stop_price(Decimal("152.26"), 3.137, Decimal("2.5"), self.CENT)
         # 152.26 - 7.8425 = 144.4175 -> 144.42
         assert stop == Decimal("144.42")
+
+    def test_stop_snaps_up_to_a_quarter_tick(self):
+        stop = Riptide._compute_stop_price(
+            Decimal("152.25"), 3.137, Decimal("2.5"), Decimal("0.25")
+        )
+        # 152.25 - 7.8425 = 144.4075 -> 144.50 (a long's stop never sits further away)
+        assert stop == Decimal("144.50")
 
 
 @pytest.mark.unit
