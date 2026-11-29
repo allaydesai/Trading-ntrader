@@ -15,7 +15,10 @@ were priced where the market cannot trade.
   catalog path; rules in `src/services/firstrate/equity_ticks.py`): `price_increment` is one
   cent, or 0.0001 when any bar loaded for the run has a low under $1 (SEC Rule 612), padded
   to the bars' precision (`0.0100` at 4 dp). The precision still follows the bars. Bars with
-  fewer than 2 decimals are refused.
+  fewer than 2 decimals are refused. Sub-dollar bars stored at 2 or 3 decimals cannot hold
+  0.0001 and get their own finest step (0.01 or 0.001) with a warning. On the default catalog
+  path the rule applies to USD equities only: a non-USD equity keeps its own currency and
+  tick, re-padded to the bars' precision when that differs.
 - **Futures** (`build_futures_contract`, `src/services/futures/instrument_builder.py`):
   `price_increment` is the root's `tick_size` from `contract_specs.yaml`, padded to the
   series' precision (CL `0.010`). A precision too coarse for the tick is refused. An unknown
