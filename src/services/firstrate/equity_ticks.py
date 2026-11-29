@@ -90,7 +90,22 @@ def repad_equity(instrument: Equity, precision: int) -> Equity:
         raise ValueError(
             f"{instrument.id} ticks at {tick}, finer than its bars' {precision} price decimals."
         )
-    values = Equity.to_dict(instrument)
-    values["price_precision"] = precision
-    values["price_increment"] = str(Price(tick, precision))
-    return Equity.from_dict(values)
+    # Built directly: Equity.from_dict(Equity.to_dict(...)) drops max/min_quantity in 1.220.
+    return Equity(
+        instrument_id=instrument.id,
+        raw_symbol=instrument.raw_symbol,
+        currency=instrument.quote_currency,
+        price_precision=precision,
+        price_increment=Price(tick, precision),
+        lot_size=instrument.lot_size,
+        ts_event=instrument.ts_event,
+        ts_init=instrument.ts_init,
+        isin=instrument.isin,
+        margin_init=instrument.margin_init,
+        margin_maint=instrument.margin_maint,
+        maker_fee=instrument.maker_fee,
+        taker_fee=instrument.taker_fee,
+        max_quantity=instrument.max_quantity,
+        min_quantity=instrument.min_quantity,
+        info=instrument.info,
+    )

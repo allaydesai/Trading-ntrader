@@ -25,6 +25,7 @@ from src.services.firstrate.equity_ticks import (
     US_EQUITY_TICK,
     US_SUB_DOLLAR_TICK,
     equity_tick,
+    repad_equity,
     window_min_low,
     window_price_increment,
 )
@@ -205,3 +206,44 @@ class TestDefaultPathLeavesNonUsdEquities:
 
         with pytest.raises(ValueError, match="0.0005"):
             reconcile_equity_price_precision(stored, bars)
+
+    def test_repad_keeps_every_other_field(self):
+        stored = Equity(
+            instrument_id=InstrumentId.from_str("VOD.LSE"),
+            raw_symbol=Symbol("VOD"),
+            currency=GBP,
+            price_precision=2,
+            price_increment=Price.from_str("0.05"),
+            lot_size=Quantity.from_int(1),
+            isin="GB00BH4HKS39",
+            ts_event=1,
+            ts_init=2,
+            margin_init=Decimal("0.1"),
+            margin_maint=Decimal("0.05"),
+            maker_fee=Decimal("0.001"),
+            taker_fee=Decimal("0.002"),
+            max_quantity=Quantity.from_int(5000),
+            min_quantity=Quantity.from_int(10),
+            info={"source": "ib"},
+        )
+
+        result = repad_equity(stored, 4)
+
+        assert result.price_increment == Price.from_str("0.0500")
+        for field in (
+            "id",
+            "raw_symbol",
+            "quote_currency",
+            "lot_size",
+            "isin",
+            "ts_event",
+            "ts_init",
+            "margin_init",
+            "margin_maint",
+            "maker_fee",
+            "taker_fee",
+            "max_quantity",
+            "min_quantity",
+            "info",
+        ):
+            assert getattr(result, field) == getattr(stored, field), field
