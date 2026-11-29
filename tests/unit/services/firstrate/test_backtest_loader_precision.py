@@ -13,7 +13,9 @@ from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
+from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.data import Bar, BarType
+from nautilus_trader.model.identifiers import InstrumentId, Symbol
 from nautilus_trader.model.instruments import CurrencyPair, Equity
 from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
@@ -82,6 +84,26 @@ class TestReconcileEquityPricePrecision:
         assert default_path == named_path
         assert default_path.price_precision == named_path.price_precision
         assert default_path.price_increment == named_path.price_increment
+
+    def test_matching_precision_with_a_sub_cent_tick_is_rebuilt(self):
+        """A stored 4-dp equity ticking at 0.0001 gets the cent, as the named path does."""
+        stored = Equity(
+            instrument_id=InstrumentId.from_str("AAPL.NASDAQ"),
+            raw_symbol=Symbol("AAPL"),
+            currency=USD,
+            price_precision=4,
+            price_increment=Price.from_str("0.0001"),
+            lot_size=Quantity.from_int(1),
+            isin=None,
+            ts_event=0,
+            ts_init=0,
+        )
+        bars = _bars("187.1500")
+
+        result = reconcile_equity_price_precision(stored, bars)
+
+        assert result.price_increment == Price.from_str("0.0100")
+        assert result == build_equity("AAPL.NASDAQ", "AAPL", bars=bars)
 
     def test_empty_bars_returns_same_instrument(self):
         instrument = _equity(2)

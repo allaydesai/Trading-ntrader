@@ -37,10 +37,11 @@ def _increment(spec: FuturesContractSpec, precision: int) -> Price:
     precision to equal the instrument's, so the tick is padded to the bars' precision. A
     precision too coarse to hold the tick is refused rather than replaced by ``10^-precision``.
     """
-    if decimal_places(spec.tick_size) > precision:
+    tick_places = decimal_places(spec.tick_size)
+    if tick_places > precision:
         raise ValueError(
             f"{spec.root} price precision {precision} cannot carry its exchange tick "
-            f"{spec.tick_size}; the bars need at least {decimal_places(spec.tick_size)} decimals."
+            f"{spec.tick_size}; the bars need at least {tick_places} decimals."
         )
     return Price(spec.tick_size, precision)
 

@@ -62,6 +62,7 @@ def _infer_price_precision(bars) -> int:
 
 # US equities and ETFs quote in whole cents (SEC Rule 612 for prices at or above $1).
 US_EQUITY_TICK = Decimal("0.01")
+_US_EQUITY_TICK_PLACES = decimal_places(US_EQUITY_TICK)
 
 
 def equity_price_increment(precision: int) -> Price:
@@ -72,11 +73,11 @@ def equity_price_increment(precision: int) -> Price:
     precision rather than the precision being cut to the cent. Bars with fewer than two
     decimals cannot carry a cent, so they are refused.
     """
-    tick_places = decimal_places(US_EQUITY_TICK)
-    if precision < tick_places:
+    if precision < _US_EQUITY_TICK_PLACES:
         raise ValueError(
             f"Equity bars carry {precision} price decimals, too few for the "
-            f"{US_EQUITY_TICK} tick; re-import them with at least {tick_places}."
+            f"{US_EQUITY_TICK} tick (need at least {_US_EQUITY_TICK_PLACES}); the catalog "
+            "stores each file at its most decimals, so such a file holds only round prices."
         )
     return Price(US_EQUITY_TICK, precision)
 
@@ -160,13 +161,19 @@ def reconcile_equity_price_precision(instrument, bars):
     The default (no ``--catalog``) path loads the instrument the importer stored in the
     catalog, which carries ``price_precision=2``; FirstRate bars carry 4 decimals and the
     engine rejects the mismatch. When ``instrument`` is an ``Equity`` whose precision differs
-    from the bars', it is rebuilt through :func:`build_equity` so this path and the
-    named-catalog path derive precision identically. Anything else (non-``Equity``
-    instruments, empty bars, an already-matching precision) is returned unchanged.
+    from the bars', or whose tick is not the cent at that precision, it is rebuilt through
+    :func:`build_equity` so this path and the named-catalog path derive precision and tick
+    identically. Anything else (non-``Equity`` instruments, empty bars, an already-matching
+    instrument) is returned unchanged.
     """
     if not bars or not isinstance(instrument, Equity):
         return instrument
-    if _infer_price_precision(bars) == instrument.price_precision:
+    precision = _infer_price_precision(bars)
+    if (
+        precision == instrument.price_precision
+        and precision >= _US_EQUITY_TICK_PLACES
+        and instrument.price_increment == equity_price_increment(precision)
+    ):
         return instrument
     return build_equity(
         nautilus_id=str(instrument.id),
