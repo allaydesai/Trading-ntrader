@@ -187,3 +187,21 @@ class TestDefaultPathLeavesNonUsdEquities:
         bars = _flat(BarType.from_str("VOD.LSE-1-DAY-LAST-EXTERNAL"), "72.15", "0.95")
 
         assert reconcile_equity_price_precision(stored, bars) is stored
+
+    def test_precision_mismatched_non_usd_equity_keeps_its_currency_and_tick(self):
+        stored = self._gbp(2, "0.05")
+        bars = _flat(BarType.from_str("VOD.LSE-1-DAY-LAST-EXTERNAL"), "72.1500", "0.9500")
+
+        result = reconcile_equity_price_precision(stored, bars)
+
+        assert result.price_precision == 4
+        assert result.price_increment == Price.from_str("0.0500")
+        assert result.quote_currency == GBP
+        assert result.id == stored.id
+
+    def test_non_usd_tick_too_fine_for_the_bars_is_refused(self):
+        stored = self._gbp(4, "0.0005")
+        bars = _flat(BarType.from_str("VOD.LSE-1-DAY-LAST-EXTERNAL"), "72.15")
+
+        with pytest.raises(ValueError, match="0.0005"):
+            reconcile_equity_price_precision(stored, bars)

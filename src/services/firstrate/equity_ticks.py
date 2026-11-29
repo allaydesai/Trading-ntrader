@@ -19,6 +19,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 import structlog
+from nautilus_trader.model.instruments import Equity
 from nautilus_trader.model.objects import Price
 
 from src.services.futures.contract_specs import decimal_places
@@ -73,3 +74,23 @@ def equity_price_increment(precision: int, tick: Decimal = US_EQUITY_TICK) -> Pr
 def window_price_increment(bars, precision: int) -> Price:
     """The increment for an equity whose run loads ``bars`` at ``precision``."""
     return equity_price_increment(precision, equity_tick(window_min_low(bars)))
+
+
+def repad_equity(instrument: Equity, precision: int) -> Equity:
+    """``instrument`` at ``precision`` with its own tick, currency and every other field kept.
+
+    For equities outside the US tick rule (non-USD listings): only the precision moves to
+    match the bars, and the tick is padded to it (``0.05`` -> ``0.0500``).
+
+    Raises:
+        ValueError: the instrument's tick needs more decimals than ``precision``.
+    """
+    tick = instrument.price_increment.as_decimal()
+    if decimal_places(tick) > precision:
+        raise ValueError(
+            f"{instrument.id} ticks at {tick}, finer than its bars' {precision} price decimals."
+        )
+    values = Equity.to_dict(instrument)
+    values["price_precision"] = precision
+    values["price_increment"] = str(Price(tick, precision))
+    return Equity.from_dict(values)

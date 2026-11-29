@@ -25,7 +25,7 @@ from src.services.crypto.coin_specs import get_coin_spec
 from src.services.crypto.instrument_builder import build_crypto_pair
 from src.services.exceptions import DataNotFoundError, UnknownCatalogError
 from src.services.firstrate.catalog_manager import CatalogManager
-from src.services.firstrate.equity_ticks import window_price_increment
+from src.services.firstrate.equity_ticks import repad_equity, window_price_increment
 from src.services.firstrate.metadata_service import MetadataService
 from src.services.futures.contract_specs import get_contract_spec
 from src.services.futures.instrument_builder import build_futures_contract
@@ -142,16 +142,19 @@ def reconcile_equity_price_precision(instrument, bars):
     engine rejects the mismatch. When ``instrument`` is an ``Equity`` whose precision differs
     from the bars', or whose tick is not the window's tick at that precision, it is rebuilt through
     :func:`build_equity` so this path and the named-catalog path derive precision and tick
-    identically. The tick check applies to USD equities only (the US rule); any other
-    equity keeps its own tick and is rebuilt only on a precision mismatch, as before.
+    identically. The tick rule applies to USD equities only (the US rule); any other equity
+    keeps its own currency and tick, re-padded to the bars' precision on a mismatch
+    (:func:`~src.services.firstrate.equity_ticks.repad_equity`).
     Anything else (non-``Equity`` instruments, empty bars, an already-matching instrument)
     is returned unchanged.
     """
     if not bars or not isinstance(instrument, Equity):
         return instrument
     precision = _infer_price_precision(bars)
-    if precision == instrument.price_precision and instrument.quote_currency != USD:
-        return instrument
+    if instrument.quote_currency != USD:
+        if precision == instrument.price_precision:
+            return instrument
+        return repad_equity(instrument, precision)
     increment = window_price_increment(bars, precision)  # raises for bars under 2 dp
     if precision == instrument.price_precision and instrument.price_increment == increment:
         return instrument
