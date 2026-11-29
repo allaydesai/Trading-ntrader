@@ -11,7 +11,7 @@ from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
-from nautilus_trader.model.currencies import USD
+from nautilus_trader.model.currencies import GBP, USD
 from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.identifiers import InstrumentId, Symbol
 from nautilus_trader.model.instruments import Equity
@@ -163,3 +163,27 @@ class TestDefaultPathSubDollar:
         )
 
         assert result.price_increment == Price.from_str("0.0100")
+
+
+@pytest.mark.unit
+class TestDefaultPathLeavesNonUsdEquities:
+    """The US tick rule applies to USD equities only; a foreign listing keeps its own tick."""
+
+    def _gbp(self, precision: int, increment: str) -> Equity:
+        return Equity(
+            instrument_id=InstrumentId.from_str("VOD.LSE"),
+            raw_symbol=Symbol("VOD"),
+            currency=GBP,
+            price_precision=precision,
+            price_increment=Price.from_str(increment),
+            lot_size=Quantity.from_int(1),
+            isin=None,
+            ts_event=0,
+            ts_init=0,
+        )
+
+    def test_matching_precision_non_usd_equity_is_kept(self):
+        stored = self._gbp(2, "0.05")
+        bars = _flat(BarType.from_str("VOD.LSE-1-DAY-LAST-EXTERNAL"), "72.15", "0.95")
+
+        assert reconcile_equity_price_precision(stored, bars) is stored

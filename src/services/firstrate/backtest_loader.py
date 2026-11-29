@@ -16,7 +16,7 @@ from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.data import Bar
 from nautilus_trader.model.identifiers import InstrumentId, Symbol, Venue
 from nautilus_trader.model.instruments import Equity, Instrument
-from nautilus_trader.model.objects import Quantity
+from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 
 from src.core.fx_rates import conversion_pairs_for, fx_ticker
@@ -25,7 +25,7 @@ from src.services.crypto.coin_specs import get_coin_spec
 from src.services.crypto.instrument_builder import build_crypto_pair
 from src.services.exceptions import DataNotFoundError, UnknownCatalogError
 from src.services.firstrate.catalog_manager import CatalogManager
-from src.services.firstrate.equity_ticks import CENT_PLACES, window_price_increment
+from src.services.firstrate.equity_ticks import window_price_increment
 from src.services.firstrate.metadata_service import MetadataService
 from src.services.futures.contract_specs import get_contract_spec
 from src.services.futures.instrument_builder import build_futures_contract
@@ -60,7 +60,7 @@ def _infer_price_precision(bars) -> int:
         return 2
 
 
-def build_equity(nautilus_id: str, ticker: str, bars=None):
+def build_equity(nautilus_id: str, ticker: str, bars=None, price_increment: Price | None = None):
     """Synthesise an ``Equity`` instrument for the given nautilus_id.
 
     Uses ``InstrumentId.from_str`` to parse the venue — correctly handles
@@ -94,7 +94,7 @@ def build_equity(nautilus_id: str, ticker: str, bars=None):
         raw_symbol=inst_symbol,
         currency=USD,
         price_precision=precision,
-        price_increment=window_price_increment(bars, precision),
+        price_increment=price_increment or window_price_increment(bars, precision),
         lot_size=Quantity.from_int(1),
         isin=None,
         ts_event=0,
@@ -142,22 +142,24 @@ def reconcile_equity_price_precision(instrument, bars):
     engine rejects the mismatch. When ``instrument`` is an ``Equity`` whose precision differs
     from the bars', or whose tick is not the window's tick at that precision, it is rebuilt through
     :func:`build_equity` so this path and the named-catalog path derive precision and tick
-    identically. Anything else (non-``Equity`` instruments, empty bars, an already-matching
-    instrument) is returned unchanged.
+    identically. The tick check applies to USD equities only (the US rule); any other
+    equity keeps its own tick and is rebuilt only on a precision mismatch, as before.
+    Anything else (non-``Equity`` instruments, empty bars, an already-matching instrument)
+    is returned unchanged.
     """
     if not bars or not isinstance(instrument, Equity):
         return instrument
     precision = _infer_price_precision(bars)
-    if (
-        precision == instrument.price_precision
-        and precision >= CENT_PLACES
-        and instrument.price_increment == window_price_increment(bars, precision)
-    ):
+    if precision == instrument.price_precision and instrument.quote_currency != USD:
+        return instrument
+    increment = window_price_increment(bars, precision)  # raises for bars under 2 dp
+    if precision == instrument.price_precision and instrument.price_increment == increment:
         return instrument
     return build_equity(
         nautilus_id=str(instrument.id),
         ticker=instrument.id.symbol.value,
         bars=bars,
+        price_increment=increment,
     )
 
 
