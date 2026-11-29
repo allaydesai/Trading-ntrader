@@ -5,6 +5,11 @@
       IWM daily 3 dp and QQQ 1-minute 4 dp get tick 0.01 at the bars' precision; bars under
       2 dp are refused; the default catalog path ticks in cents.
 - [x] 1.2 `equity_price_increment()` in `build_equity`.
+- [x] 1.4 Unit (failing first): sub-$1 windows tick at 0.0001 (`test_equity_ticks.py`): early
+      split-adjusted TQQQ, a window entirely >= $1, the $1.00 boundary, intrabar lows, 2-3 dp.
+- [x] 1.5 `equity_ticks.py`: one tick per load window from the lowest bar low.
+- [x] 1.6 Integration: real `firstrate-etf` TQQQ 2010-2013 -> 0.0001, 2020-2024 -> 0.01
+      (`test_equity_tick_catalog.py`, skipped without the catalog); a 0.0001 limit fills.
 - [x] 1.3 Integration (`--forked`): 4-dp bars on a `0.0100` tick load and fill
       (`tests/integration/services/test_equity_tick_engine.py`).
 

@@ -12,8 +12,10 @@ were priced where the market cannot trade.
 
 - **Equities and ETFs** (`build_equity`, `src/services/firstrate/backtest_loader.py`, used
   by the named-catalog path and, through `reconcile_equity_price_precision`, by the default
-  catalog path): `price_increment` is one cent padded to the bars' precision (`0.0100` at
-  4 dp). The precision still follows the bars. Bars with fewer than 2 decimals are refused.
+  catalog path; rules in `src/services/firstrate/equity_ticks.py`): `price_increment` is one
+  cent, or 0.0001 when any bar loaded for the run has a low under $1 (SEC Rule 612), padded
+  to the bars' precision (`0.0100` at 4 dp). The precision still follows the bars. Bars with
+  fewer than 2 decimals are refused.
 - **Futures** (`build_futures_contract`, `src/services/futures/instrument_builder.py`):
   `price_increment` is the root's `tick_size` from `contract_specs.yaml`, padded to the
   series' precision (CL `0.010`). A precision too coarse for the tick is refused. An unknown
@@ -42,5 +44,4 @@ touched, so neither the live guard lists nor `FROZEN_VIEWS` apply.
 
 - FX (`10^-precision`, IB min tick 0.00005 kept in the spec for live) and crypto
   (`10^-precision`, Kraken tick kept in `info`); both are recorded decisions.
-- Sub-dollar equity ticks (0.0001 under $1, SEC Rule 612).
 - Re-running stored results.

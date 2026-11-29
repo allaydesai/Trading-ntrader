@@ -97,7 +97,8 @@ Market data stored as Parquet files under Nautilus catalog structure.
   continuous-series `FuturesContract`: id `{ROOT}.{VENUE}` (`ES.CME`), never-expiring window
   (activation 1970-01-01, expiration 2100-01-01 UTC), increment the exchange tick
   (`spec.tick_size`) padded to the bars' precision (CL `0.010`); the ratio-adjusted bars stay
-  off the tick grid and still load. Equities (`build_equity`) tick at 0.01, padded likewise.
+  off the tick grid and still load. Equities (`build_equity`) tick at 0.01, or 0.0001 when a loaded bar's low is
+  under $1 (`src/services/firstrate/equity_ticks.py`), padded likewise.
 - `build_instrument(asset_class, nautilus_id, ticker, bars)` in
   `src/services/firstrate/backtest_loader.py` is the seam the named-catalog loader uses:
   `FUTURES` rows get a futures contract, every other asset class the unchanged `build_equity`.
