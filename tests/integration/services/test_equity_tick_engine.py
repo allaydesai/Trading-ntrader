@@ -99,3 +99,64 @@ def test_sub_cent_bars_load_and_fill_on_a_cent_tick():
         assert Decimal(str(positions.iloc[0]["avg_px_close"])) >= Decimal("402.55")
     finally:
         engine.dispose()
+
+
+class _SubDollarConfig(StrategyConfig, frozen=True):
+    bar_type: str
+    limit: str
+
+
+class _SubDollarLimitBuy(Strategy):
+    """Rest a buy limit on the 0.0001 grid on bar 1."""
+
+    def __init__(self, config: _SubDollarConfig) -> None:
+        super().__init__(config)
+        self._done = False
+
+    def on_start(self) -> None:
+        self.subscribe_bars(BarType.from_str(self.config.bar_type))
+
+    def on_bar(self, bar: Bar) -> None:
+        if self._done:
+            return
+        self._done = True
+        instrument = self.cache.instrument(bar.bar_type.instrument_id)
+        price = instrument.make_price(Decimal(self.config.limit))
+        order = self.order_factory.limit(
+            bar.bar_type.instrument_id, OrderSide.BUY, Quantity.from_int(100), price
+        )
+        self.submit_order(order)
+
+
+def test_sub_dollar_window_fills_a_limit_on_the_fine_grid():
+    bar_type = BarType.from_str("TQQQ.NASDAQ-1-DAY-LAST-EXTERNAL")
+    start = pd.Timestamp("2010-03-01 21:00", tz="UTC").value
+    rows = [("0.4600", "0.4700", "0.4550", "0.4567"), ("0.4560", "0.4580", "0.4400", "0.4450")]
+    bars = [
+        Bar(bar_type, *(Price.from_str(p) for p in row), Quantity.from_int(10_000), ts, ts)
+        for row, ts in ((r, start + i * 86_400_000_000_000) for i, r in enumerate(rows))
+    ]
+    equity = build_equity("TQQQ.NASDAQ", "TQQQ", bars=bars)
+    assert equity.price_increment == Price.from_str("0.0001")
+
+    engine = BacktestEngine(BacktestEngineConfig(logging=LoggingConfig(log_level="ERROR")))
+    try:
+        engine.add_venue(
+            venue=Venue("NASDAQ"),
+            oms_type=OmsType.NETTING,
+            account_type=AccountType.CASH,
+            base_currency=USD,
+            starting_balances=[Money(1_000_000, USD)],
+        )
+        engine.add_instrument(equity)
+        engine.add_data(bars)
+        engine.add_strategy(
+            _SubDollarLimitBuy(_SubDollarConfig(bar_type=str(bar_type), limit="0.4475"))
+        )
+        engine.run()
+
+        fills = engine.trader.generate_order_fills_report()
+        assert len(fills) == 1
+        assert Decimal(str(fills.iloc[0]["avg_px"])) == Decimal("0.4475")
+    finally:
+        engine.dispose()

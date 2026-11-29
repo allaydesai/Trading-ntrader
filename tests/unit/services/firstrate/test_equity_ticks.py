@@ -1,0 +1,165 @@
+"""US equity ticks per load window: 0.0001 when the window trades under $1, else 0.01.
+
+SEC Rule 612 lets a quote under $1.00 tick at 0.0001 and requires whole cents at or above
+$1.00. A Nautilus instrument has one fixed ``price_increment``, so the tick is decided once
+from the bars a run loads: the lowest bar low in the window. See
+``openspec/changes/fix-instrument-tick-sizes/design.md``.
+"""
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from unittest.mock import MagicMock
+
+import pytest
+from nautilus_trader.model.currencies import USD
+from nautilus_trader.model.data import Bar, BarType
+from nautilus_trader.model.identifiers import InstrumentId, Symbol
+from nautilus_trader.model.instruments import Equity
+from nautilus_trader.model.objects import Price, Quantity
+
+from src.services.firstrate.backtest_loader import (
+    build_equity,
+    reconcile_equity_price_precision,
+)
+from src.services.firstrate.equity_ticks import (
+    US_EQUITY_TICK,
+    US_SUB_DOLLAR_TICK,
+    equity_tick,
+    window_min_low,
+    window_price_increment,
+)
+
+TQQQ_DAY = BarType.from_str("TQQQ.NASDAQ-1-DAY-LAST-EXTERNAL")
+SPY_DAY = BarType.from_str("SPY.ARCA-1-DAY-LAST-EXTERNAL")
+_TS = int(datetime(2010, 2, 11, tzinfo=timezone.utc).timestamp() * 1_000_000_000)
+
+
+def _bar(bar_type: BarType, o: str, h: str, low: str, c: str, i: int = 0) -> Bar:
+    """One bar; every price string must carry the same decimals."""
+    px = Price.from_str
+    ts = _TS + i * 86_400_000_000_000
+    return Bar(bar_type, px(o), px(h), px(low), px(c), Quantity.from_int(1000), ts, ts)
+
+
+def _flat(bar_type: BarType, *prices: str) -> list[Bar]:
+    return [_bar(bar_type, p, p, p, p, i) for i, p in enumerate(prices)]
+
+
+def _build(bar_type: BarType, bars: list[Bar]) -> Equity:
+    iid = bar_type.instrument_id
+    return build_equity(str(iid), iid.symbol.value, bars=bars)
+
+
+@pytest.mark.unit
+class TestEquityTickRule:
+    @pytest.mark.parametrize(
+        ("min_low", "tick"),
+        [
+            (0.1771, US_SUB_DOLLAR_TICK),  # TQQQ's split-adjusted low (2010)
+            (0.9999, US_SUB_DOLLAR_TICK),
+            (1.0, US_EQUITY_TICK),  # exactly $1.00 quotes in cents
+            (1.0001, US_EQUITY_TICK),
+            (471.12, US_EQUITY_TICK),
+            (None, US_EQUITY_TICK),  # no price to judge by: the cent
+        ],
+    )
+    def test_tick_by_lowest_price(self, min_low, tick):
+        assert equity_tick(min_low) == tick
+
+    @pytest.mark.parametrize("bars", [[], [MagicMock()], [MagicMock(), MagicMock()]])
+    def test_bars_without_readable_lows_have_no_min(self, bars):
+        assert window_min_low(bars) is None
+
+    def test_increment_pads_the_sub_dollar_tick(self):
+        assert window_price_increment(_flat(TQQQ_DAY, "0.177100"), 6) == Price.from_str("0.000100")
+
+
+@pytest.mark.unit
+class TestBuildEquityPerLoadWindow:
+    def test_early_split_adjusted_tqqq_ticks_at_a_hundredth_of_a_cent(self):
+        """TQQQ 2010-2013 (lows from 0.1771) crosses $1; the whole window gets 0.0001."""
+        bars = _flat(TQQQ_DAY, "0.1771", "0.5123", "1.2345")
+
+        result = _build(TQQQ_DAY, bars)
+
+        assert result.price_increment == Price.from_str("0.0001")
+        assert result.price_precision == 4
+
+    def test_tqqq_window_entirely_above_a_dollar_ticks_in_cents(self):
+        result = _build(TQQQ_DAY, _flat(TQQQ_DAY, "41.2345", "52.1234"))
+
+        assert result.price_increment == Price.from_str("0.0100")
+
+    def test_series_entirely_above_a_dollar_ticks_in_cents(self):
+        result = _build(SPY_DAY, _flat(SPY_DAY, "67.10", "471.12", "720.47"))
+
+        assert result.price_increment == Price.from_str("0.01")
+
+    def test_boundary_low_of_exactly_one_dollar_ticks_in_cents(self):
+        result = _build(TQQQ_DAY, _flat(TQQQ_DAY, "1.0000", "1.2345"))
+
+        assert result.price_increment == Price.from_str("0.0100")
+
+    def test_boundary_low_just_under_one_dollar_ticks_sub_cent(self):
+        result = _build(TQQQ_DAY, _flat(TQQQ_DAY, "0.9999", "1.2345"))
+
+        assert result.price_increment == Price.from_str("0.0001")
+
+    def test_the_bar_low_decides_not_the_close(self):
+        """A bar that dips to 0.99 intrabar and closes at 1.05 traded under $1."""
+        bars = [_bar(TQQQ_DAY, "1.0200", "1.0600", "0.9900", "1.0500")]
+
+        assert _build(TQQQ_DAY, bars).price_increment == Price.from_str("0.0001")
+
+    def test_low_in_a_later_bar_counts(self):
+        bars = _flat(TQQQ_DAY, "1.5000", "1.2000", "0.8000")
+
+        assert _build(TQQQ_DAY, bars).price_increment == Price.from_str("0.0001")
+
+    @pytest.mark.parametrize(("price", "increment"), [("0.45", "0.01"), ("0.451", "0.001")])
+    def test_sub_dollar_bars_under_4_decimals_use_their_finest_step(self, price, increment):
+        """0.0001 cannot be written at 2 or 3 decimals; the bars' own step is the finest."""
+        result = _build(TQQQ_DAY, _flat(TQQQ_DAY, price))
+
+        assert result.price_increment == Price.from_str(increment)
+        assert result.price_precision == len(price.split(".")[1])
+
+    def test_snapped_sub_dollar_price_stays_on_the_fine_grid(self):
+        result = _build(TQQQ_DAY, _flat(TQQQ_DAY, "0.4567"))
+
+        assert result.make_price(Decimal("0.4475")) == Price.from_str("0.4475")
+
+
+@pytest.mark.unit
+class TestDefaultPathSubDollar:
+    def _stored(self, increment: str) -> Equity:
+        return Equity(
+            instrument_id=InstrumentId.from_str("TQQQ.NASDAQ"),
+            raw_symbol=Symbol("TQQQ"),
+            currency=USD,
+            price_precision=4,
+            price_increment=Price.from_str(increment),
+            lot_size=Quantity.from_int(1),
+            isin=None,
+            ts_event=0,
+            ts_init=0,
+        )
+
+    def test_cent_tick_is_rebuilt_for_a_sub_dollar_window(self):
+        bars = _flat(TQQQ_DAY, "0.1771", "1.2345")
+
+        result = reconcile_equity_price_precision(self._stored("0.0100"), bars)
+
+        assert result.price_increment == Price.from_str("0.0001")
+
+    def test_matching_sub_dollar_tick_is_kept(self):
+        stored = self._stored("0.0001")
+
+        assert reconcile_equity_price_precision(stored, _flat(TQQQ_DAY, "0.1771")) is stored
+
+    def test_sub_cent_tick_is_rebuilt_for_a_window_above_a_dollar(self):
+        result = reconcile_equity_price_precision(
+            self._stored("0.0001"), _flat(TQQQ_DAY, "41.2345")
+        )
+
+        assert result.price_increment == Price.from_str("0.0100")

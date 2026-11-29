@@ -9,7 +9,6 @@ never falls back to IBKR or the default NAUTILUS_PATH catalog.
 
 import asyncio
 from datetime import datetime
-from decimal import Decimal
 
 import structlog
 from nautilus_trader.core.datetime import unix_nanos_to_dt
@@ -17,7 +16,7 @@ from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.data import Bar
 from nautilus_trader.model.identifiers import InstrumentId, Symbol, Venue
 from nautilus_trader.model.instruments import Equity, Instrument
-from nautilus_trader.model.objects import Price, Quantity
+from nautilus_trader.model.objects import Quantity
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 
 from src.core.fx_rates import conversion_pairs_for, fx_ticker
@@ -26,8 +25,9 @@ from src.services.crypto.coin_specs import get_coin_spec
 from src.services.crypto.instrument_builder import build_crypto_pair
 from src.services.exceptions import DataNotFoundError, UnknownCatalogError
 from src.services.firstrate.catalog_manager import CatalogManager
+from src.services.firstrate.equity_ticks import CENT_PLACES, window_price_increment
 from src.services.firstrate.metadata_service import MetadataService
-from src.services.futures.contract_specs import decimal_places, get_contract_spec
+from src.services.futures.contract_specs import get_contract_spec
 from src.services.futures.instrument_builder import build_futures_contract
 from src.services.fx.instrument_builder import build_fx_pair
 from src.services.fx.pair_specs import get_pair_spec
@@ -60,28 +60,6 @@ def _infer_price_precision(bars) -> int:
         return 2
 
 
-# US equities and ETFs quote in whole cents (SEC Rule 612 for prices at or above $1).
-US_EQUITY_TICK = Decimal("0.01")
-_US_EQUITY_TICK_PLACES = decimal_places(US_EQUITY_TICK)
-
-
-def equity_price_increment(precision: int) -> Price:
-    """The US equity tick (one cent) at ``precision``, e.g. ``0.0100`` at 4 decimals.
-
-    Nautilus requires ``price_increment.precision == price_precision`` and rejects a bar
-    whose precision differs from the instrument's, so the cent is padded to the bars'
-    precision rather than the precision being cut to the cent. Bars with fewer than two
-    decimals cannot carry a cent, so they are refused.
-    """
-    if precision < _US_EQUITY_TICK_PLACES:
-        raise ValueError(
-            f"Equity bars carry {precision} price decimals, too few for the "
-            f"{US_EQUITY_TICK} tick (need at least {_US_EQUITY_TICK_PLACES}); the catalog "
-            "stores each file at its most decimals, so such a file holds only round prices."
-        )
-    return Price(US_EQUITY_TICK, precision)
-
-
 def build_equity(nautilus_id: str, ticker: str, bars=None):
     """Synthesise an ``Equity`` instrument for the given nautilus_id.
 
@@ -91,8 +69,9 @@ def build_equity(nautilus_id: str, ticker: str, bars=None):
     When ``bars`` are provided the returned Equity's ``price_precision`` is
     inferred from ``bars[0].open.precision`` — required because FirstRate
     intraday bars carry precision=4 but ``TestInstrumentProvider.equity``
-    defaults to precision=2. The ``price_increment`` is the market's one-cent tick
-    (:func:`equity_price_increment`) whatever the bars' precision, so strategies that
+    defaults to precision=2. The ``price_increment`` is the market tick for the load
+    window (:func:`~src.services.firstrate.equity_ticks.window_price_increment`): 0.01, or
+    0.0001 when a bar's low is under $1, padded to the bars' precision, so strategies that
     snap order prices to it place them on the real grid.
     """
     inst_id = InstrumentId.from_str(nautilus_id)
@@ -115,7 +94,7 @@ def build_equity(nautilus_id: str, ticker: str, bars=None):
         raw_symbol=inst_symbol,
         currency=USD,
         price_precision=precision,
-        price_increment=equity_price_increment(precision),
+        price_increment=window_price_increment(bars, precision),
         lot_size=Quantity.from_int(1),
         isin=None,
         ts_event=0,
@@ -161,7 +140,7 @@ def reconcile_equity_price_precision(instrument, bars):
     The default (no ``--catalog``) path loads the instrument the importer stored in the
     catalog, which carries ``price_precision=2``; FirstRate bars carry 4 decimals and the
     engine rejects the mismatch. When ``instrument`` is an ``Equity`` whose precision differs
-    from the bars', or whose tick is not the cent at that precision, it is rebuilt through
+    from the bars', or whose tick is not the window's tick at that precision, it is rebuilt through
     :func:`build_equity` so this path and the named-catalog path derive precision and tick
     identically. Anything else (non-``Equity`` instruments, empty bars, an already-matching
     instrument) is returned unchanged.
@@ -171,8 +150,8 @@ def reconcile_equity_price_precision(instrument, bars):
     precision = _infer_price_precision(bars)
     if (
         precision == instrument.price_precision
-        and precision >= _US_EQUITY_TICK_PLACES
-        and instrument.price_increment == equity_price_increment(precision)
+        and precision >= CENT_PLACES
+        and instrument.price_increment == window_price_increment(bars, precision)
     ):
         return instrument
     return build_equity(
