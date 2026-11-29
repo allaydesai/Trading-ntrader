@@ -2,7 +2,7 @@
 
 ## Why
 
-Strategies (strategies PR #9, pinned here at `67426e5`) snap every order price to
+Strategies (strategies PR #9, merged as `67426e5`; pinned here at `fecc728`, which adds PR #10's test fix) snap every order price to
 `instrument.price_increment`, BUY down and SELL up. NTrader derived that increment from the
 bars' decimals, so it was not the market tick: IWM daily ticked at 0.001, QQQ/TQQQ/AAPL
 1-minute at 0.0001, ES and NQ at 0.01 instead of CME's 0.25. Orders snapped to that grid
@@ -20,7 +20,8 @@ were priced where the market cannot trade.
   `price_increment` is the root's `tick_size` from `contract_specs.yaml`, padded to the
   series' precision (CL `0.010`). A precision too coarse for the tick is refused. An unknown
   root already raises `FuturesSpecError`.
-- **Strategies submodule pin** moves to `67426e5` (side-based tick snapping).
+- **Strategies submodule pin** moves to `fecc728`: `67426e5` (side-based tick snapping) plus
+  PR #10 (the Riptide ES stop test on the 0.25 tick).
 - FX and crypto are unchanged (see design.md).
 
 ## Behaviour change

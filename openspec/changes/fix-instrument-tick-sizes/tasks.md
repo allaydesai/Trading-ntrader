@@ -24,7 +24,8 @@
       notes in the M1/M3 design docs.
 
 ## 3. Strategies pin
-- [x] 3.1 Bump `src/core/strategies/custom` to `67426e5`.
+- [x] 3.1 Bump `src/core/strategies/custom` to `67426e5`, then to `fecc728` (strategies PR #10:
+      the Riptide ES stop test on the 0.25 tick).
 
 ## 4. Verification
 - [x] 4.1 Re-run the c4c9c098 Bollinger SPY backtest and compare.

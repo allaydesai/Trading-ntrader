@@ -54,7 +54,8 @@ The other equity constructors (`TestInstrumentProvider.equity` in `backtest_runn
 `reconcile_equity_price_precision` rebuilds a stored `Equity` through `build_equity` when
 either its precision differs from the bars' or its tick is not the window's tick at that
 precision, so both load paths give the same instrument; an equity that already matches on
-both is returned unchanged.
+both is returned unchanged. The tick check is for USD equities only: a non-USD
+equity keeps its own tick and is rebuilt only on a precision mismatch, as before.
 
 ## Futures
 
