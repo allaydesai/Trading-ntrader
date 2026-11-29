@@ -21,10 +21,11 @@ in `backtest_loader.py`; `equity_price_increment(precision)` pads it and refuses
 `precision < 2`, because such bars cannot be fed to an instrument whose precision can hold a
 cent. `build_equity()` without bars still returns `TestInstrumentProvider.equity` (0.01 at
 2 dp). The other equity constructors (`TestInstrumentProvider.equity` in
-`backtest_runner.py`, `utils/mock_data.py`) already use 0.01 at 2 dp; instruments loaded
-from the catalog that came from IBKR carry IB's own min tick and are returned unchanged
-unless their precision differs from the bars', in which case they are rebuilt through
-`build_equity`.
+`backtest_runner.py`, `utils/mock_data.py`) already use 0.01 at 2 dp. On the default
+catalog path, `reconcile_equity_price_precision` rebuilds a stored `Equity` through
+`build_equity` when either its precision differs from the bars' or its tick is not the cent
+at that precision (e.g. a 4-dp equity ticking at 0.0001), so both load paths give the same
+instrument; an equity that already matches on both is returned unchanged.
 
 ## Futures
 
