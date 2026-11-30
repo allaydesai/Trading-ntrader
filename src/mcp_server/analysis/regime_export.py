@@ -4,6 +4,7 @@ The files are written from the stored ``regime_reports`` row, never recomputed, 
 carry the versions, builds and ``labels_hash`` the reading used. A ground-truth report's
 files carry ``hindsight: true`` and the stamp ``"hindsight, not tradeable"`` at the top.
 Writes go only to the folders in ``NTRADER_MCP_EXPORT_FOLDERS`` (``vault_directory``).
+A filter test (``kind = filter_test``, phase 6) is filed the same way with its own note.
 """
 
 import json
@@ -15,6 +16,7 @@ from uuid import UUID
 from src.core.regimes.verdicts import MODES, verdict_key
 from src.db.repositories.regime_repository_sync import SyncRegimeReportRepository
 from src.db.session_sync import get_sync_session
+from src.mcp_server.analysis.regime_filter import render_filter_markdown
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.export import refuse_existing, vault_directory
 from src.mcp_server.settings import McpSettings
@@ -273,17 +275,28 @@ def _multi_run_lines(report: dict[str, Any]) -> list[str]:
         found = [f"{c['family']} {c['bucket']} ({', '.join(r[:8] for r in c['runs'])})"
                  for c in block["verdicts"][mode]]  # fmt: skip
         lines.append(f"- uncovered_regime, {mode}: {'; '.join(found) or 'none'}")
-    lines += ["", "Loss buckets (a run's reliable_loss_bucket) and the combination there:", ""]
+    lines += [
+        "",
+        "Loss buckets (a run's reliable_loss_bucket) and the combination there "
+        "(its reliable_loss is raw, uncorrected: no Holm correction, design.md 6):",
+        "",
+    ]
     for loss in block["loss_buckets"]:
         runs = {m: ", ".join(r[:8] for r in loss["runs"][m]) or "–" for m in MODES}
         there = loss["combination"]
         covered = "–" if there is None else (
             f"mean {_cell(there['mean_daily_return'])} [{_cell(there['ci_low'])}, "
-            f"{_cell(there['ci_high'])}], reliable loss {_cell(there['reliable_loss'])}"
+            f"{_cell(there['ci_high'])}], reliable loss (raw, uncorrected) "
+            f"{_cell(there['reliable_loss'])}"
         )  # fmt: skip
         lines.append(f"- {loss['family']} {loss['bucket']}: raw {runs['raw']}, Holm "
                      f"{runs['holm']}; combination {covered}")  # fmt: skip
     return lines + (["- none"] if not block["loss_buckets"] else []) + [""]
+
+
+#: The report kinds the vault files: profiles and filter tests (a scorecard is read with
+#: get_regime_scorecard).
+_EXPORTED = ("profile", "filter_test")
 
 
 def _stored(report_id: str) -> dict[str, Any]:
@@ -301,12 +314,13 @@ def _stored(report_id: str) -> dict[str, Any]:
                 "unknown_report", f"No regime report {report_id}.", fix="Run "
                 "run_regime_attribution first."
             )  # fmt: skip
-        if row.kind != "profile":
+        if row.kind not in _EXPORTED:
             raise ToolFailure(
                 "not_a_profile",
-                f"Regime report {report_id} is a {row.kind}, not a profile.",
+                f"Regime report {report_id} is a {row.kind}, not a profile or filter test.",
                 fix="Read a detector scorecard with get_regime_scorecard; export_results("
-                "regime_report=...) files run_regime_attribution profiles.",
+                "regime_report=...) files run_regime_attribution profiles and "
+                "run_regime_filter_test results.",
             )
         return {
             "report_id": str(row.report_id),
@@ -336,7 +350,8 @@ def export_regime_report(
     refuse_existing(paths, slug=slug, folder=folder, overwrite=overwrite)
     report = _stored(report_id)
     _write(paths[0], json.dumps(report, indent=2))
-    _write(paths[1], render_markdown(report))
+    render = render_filter_markdown if report["kind"] == "filter_test" else render_markdown
+    _write(paths[1], render(report))
     return {
         "files": {"json": str(paths[0]), "markdown": str(paths[1])},
         "report_id": report["report_id"],

@@ -1,4 +1,5 @@
-"""Regime tools: build the stored calendar, read its labels (phase 1), profile runs (phase 2).
+"""Regime tools: build the stored calendar, read its labels (phase 1), profile runs (phase 2),
+test a detector-bucket filter against random removal (phase 6).
 
 Labels are computed only by ``build_regime_calendar`` and only ever read by date
 afterwards. Ground-truth output is hindsight: it carries ``hindsight: true`` and
@@ -10,7 +11,7 @@ from typing import Any
 
 from mcp.server import MCPServer
 
-from src.mcp_server.analysis import regime_calendar, regime_reports
+from src.mcp_server.analysis import regime_calendar, regime_filter, regime_reports
 from src.mcp_server.context import ServerContext
 from src.mcp_server.tools import call
 
@@ -19,6 +20,7 @@ TOOL_NAMES = (
     "get_regime_labels",
     "get_regime_scorecard",
     "run_regime_attribution",
+    "run_regime_filter_test",
 )
 
 
@@ -175,4 +177,49 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
             run_ids, label_set, benchmark_symbol, catalog, lag_days, min_days, min_trades,
             bootstrap_samples, seed, calendar_version, as_of_build, drift_scaling,
             report_version, detector_report,
+        )  # fmt: skip
+
+    @server.tool()
+    async def run_regime_filter_test(
+        run_id: str,
+        family: str,
+        bucket: str,
+        mode: str = "half",
+        label_set: str = "detector",
+        benchmark_symbol: str = "SPY",
+        catalog: str = "firstrate-etf",
+        lag_days: int | None = None,
+        min_days: int = 60,
+        min_trades: int = 20,
+        bootstrap_samples: int = 1000,
+        seed: int = 0,
+        calendar_version: int | None = None,
+        as_of_build: int | None = None,
+        validation_only: bool = False,
+    ) -> dict[str, Any]:
+        """Does gating one detector bucket beat removing random days? Stores the reading.
+
+        Detector labels only: label_set='ground_truth' is refused (ground_truth_refused).
+        family is a detector family (e.g. 'sma200/volatility'); bucket one of its buckets
+        ('down/high') or, for a trend family, 'counter_trend' / 'with_trend' (the days a
+        position is held from a trade entered against / with the trend at entry). The
+        run's labelled days are split in half by date; the bucket must be confirmed in the
+        first half (90% stationary-bootstrap interval entirely below zero, >= min_days days
+        and min_trades trades), else bucket_not_confirmed (filed, no baseline). The second
+        half's bucket days are scaled x0.5 (mode 'half') or x0 ('off'); its Sharpe and max
+        drawdown are compared with 1,000 seeded random versions scaling exactly as many
+        days in non-overlapping runs of the first half's median spell length (rounded half
+        up). Passes only when both beat the 95th percentile. status: fail, candidate (a
+        pass), or rule (a pass of the same bucket definition on another instrument or a
+        non-overlapping period is on record). validation_only=true labels it "no qualifying
+        bucket, run for validation only"; it is never promoted and never corroborates.
+        Stored as kind filter_test with the limits: scaling stored returns ignores
+        commission, intraday path and entry interaction; a pass still needs an engine run
+        with the gate built in (counted trials). export_results(regime_report=...) files it.
+        """
+        return await call(
+            regime_filter.run_regime_filter_test,
+            run_id, family, bucket, mode, label_set, benchmark_symbol, catalog, lag_days,
+            min_days, min_trades, bootstrap_samples, seed, calendar_version, as_of_build,
+            validation_only,
         )  # fmt: skip

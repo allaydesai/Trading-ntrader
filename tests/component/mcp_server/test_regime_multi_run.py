@@ -143,6 +143,8 @@ def test_the_vault_note_renders_the_several_runs_section():
     assert "#### Correlation: sma200/volatility" in note and "run-a × run-b" in note
     assert "#### Combination: sma200/volatility" in note and "Combination weights:" in note
     assert "- uncovered_regime, raw:" in note and "- uncovered_regime, holm:" in note
+    # PR #94 decision: the combination's reliable_loss gets no Holm correction, and says so
+    assert "its reliable_loss is raw, uncorrected" in note
     flat = _setup(flat=True)
     report |= to_jsonable(multi_run_payload(flat[0], runs, flat[1], flat[2], _params(4)))
     assert "Combination: **null** (zero_volatility; runs: run-b)" in render_markdown(report)

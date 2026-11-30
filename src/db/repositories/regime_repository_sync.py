@@ -250,6 +250,16 @@ class SyncRegimeReportRepository:
             )
         return self.session.scalars(stmt.order_by(RegimeReport.id.desc()).limit(1)).first()
 
+    def filter_tests(self) -> list[RegimeReport]:
+        """Every stored non-validation filter test that passed (``candidate`` or ``rule``),
+        oldest first: the rows a corroboration lookup can cite."""
+        stmt = select(RegimeReport).where(
+            RegimeReport.kind == "filter_test",
+            RegimeReport.result["status"].astext.in_(("candidate", "rule")),
+            func.coalesce(RegimeReport.result["validation_only"].astext, "false") != "true",
+        )
+        return list(self.session.scalars(stmt.order_by(RegimeReport.id)))
+
     def find_report(self, report_id: UUID) -> RegimeReport | None:
         """A stored report by its public id."""
         stmt = select(RegimeReport).where(RegimeReport.report_id == report_id)

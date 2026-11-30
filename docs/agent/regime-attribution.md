@@ -4,8 +4,9 @@ The design and plan are the OpenSpec change `openspec/changes/add-regime-attribu
 (`design.md`, `tasks.md`). This page is the working summary of what is built. Phase 1 (the
 calendar), phase 2 (the daily-view regime profile, `run_regime_attribution`), phase 3 (the
 detector panel and its scorecard, `get_regime_scorecard`), phase 4 (trade view, alignment,
-intervals and the fixed verdicts, `report_version=3`) and phase 5 (several runs: the
-equal-risk combination and `uncovered_regime`, `report_version=4`) are built; the phase 2 stop rule did
+intervals and the fixed verdicts, `report_version=3`), phase 5 (several runs: the
+equal-risk combination and `uncovered_regime`, `report_version=4`) and phase 6 (the filter
+test, `run_regime_filter_test`) are built; the phase 2 stop rule did
 not fire, and Allay gave the GO for phases 3-6 on 2026-11-27 (tasks.md 2.13).
 
 ## Calendar
@@ -358,8 +359,44 @@ version 4 report is version 3. Full shape: design.md section 6, D27-D30.
   `zero_volatility_runs`); fewer than two shared days, `too_few_shared_days`.
 - **`uncovered_regime`** (`multi_run.verdicts`, raw and Holm): two or more runs each have a
   `reliable_loss_bucket` in the same family and bucket. `loss_buckets` lists every bucket a
-  run loses reliably in, with the combination's row there (`reliable_loss`).
+  run loses reliably in, with the combination's row there (`reliable_loss`, **raw,
+  uncorrected**: the combination gets no Holm correction; the vault note says so).
 - **Vault note**: a "Several runs (phase 5)" section with the correlation tables, the weights
   and the combination's families, `uncovered_regime` and the loss buckets.
 
 Baseline readings: tasks.md 5.4.
+
+## Filter test (phase 6): `run_regime_filter_test`
+
+Code: core `src/core/regimes/filter_test.py` (pure; never imports ground truth); glue
+`src/mcp_server/analysis/regime_filter.py` (detector versions only; named forbidden in the
+boundary test, so it can never be permitted). Full rules: design.md section 7, D31-D36.
+
+- **Labels.** Detector only: `label_set="ground_truth"` is refused (`ground_truth_refused`)
+  before anything is read.
+- **Bucket.** `family` is a detector family of the calendar (`sma200/volatility`); `bucket`
+  one of its buckets (`down/high`: the days labelled so, lag 1 by default) or, for a trend
+  family, `counter_trend` / `with_trend`: the days a position is held from a trade entered
+  against / with the trend at entry (the phase 4 direction test's alignment).
+- **Test.** The family's labelled run days split in half by date (first `n // 2`). The first
+  half must confirm the bucket: stationary-bootstrap 90% interval entirely below zero, with
+  `min_days` days and `min_trades` trades; else the reading is filed with `status:
+  bucket_not_confirmed` and refused with that code, no baseline. Then the second half's bucket
+  days ×0.5 (`half`) or ×0 (`off`) vs 1,000 seeded random versions scaling exactly as many
+  days in non-overlapping runs of the first half's median spell length (rounded half up, min
+  1; only the last run shorter). Pass: filtered Sharpe and max drawdown both strictly above
+  the random versions' 95th percentile.
+- **Status.** `fail`, `candidate` (a pass) or `rule`: a stored pass of the same strategy,
+  family, bucket, mode, lag, catalog, detector definition and overrides (the reference
+  aside) on another instrument or a non-overlapping second half is on record
+  (`corroborated_by`). A bucket with no second-half day is filed and refused
+  `nothing_to_filter`. `validation_only=true` adds
+  `label: "no qualifying bucket, run for validation only"`, is never promoted and never
+  corroborates.
+- **Stored.** `regime_reports` row `kind = filter_test`, `hindsight: false`, with `limits`
+  (design.md 7: no commission, intraday path or entry interaction; a pass still needs an
+  engine run with the gate built in, counted as trials). `export_results(regime_report=<id>)`
+  writes its vault note.
+
+Phase 4 found no qualifying bucket; the 6.4 validation runs (SPY and QQQ 2001, the `sma200`
+direction gate's `counter_trend` days) are both `bucket_not_confirmed`: tasks.md 6.4.

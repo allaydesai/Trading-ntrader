@@ -472,10 +472,10 @@ async def test_an_unsized_trade_is_a_structured_refusal(server, store, bars, mon
     unsized record is simulated at the reader; the tool still answers with a code and fix."""
     await _call(server, "build_regime_calendar")
     run_id = seed_run(store, _run_days(bars["frame"], 300))
-    read = regime_reports._trades
+    read = regime_reports.load_trades
     monkeypatch.setattr(
         regime_reports,
-        "_trades",
+        "load_trades",
         lambda session, sleeve: [replace(t, quantity=0.0) for t in read(session, sleeve)],
     )
     data = await _call(

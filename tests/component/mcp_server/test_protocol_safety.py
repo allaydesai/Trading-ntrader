@@ -66,6 +66,8 @@ PINNED_TOOLS = frozenset(
         "run_regime_attribution",
         # regime attribution phase 3: the stored detector scorecard
         "get_regime_scorecard",
+        # regime attribution phase 6: the filter test, detector labels only
+        "run_regime_filter_test",
     }
 )
 #: The only tools whose names may say "session": they read, never manage one.

@@ -725,7 +725,7 @@ multi_run: {
   verdicts: {raw: [uncovered_regime], holm: [uncovered_regime]},
   loss_buckets: [{family, bucket, runs: {raw: [..], holm: [..]},
                   combination: null | {mean_daily_return, ci_low, ci_high, insufficient,
-                                       reliable_loss}}]
+                                       reliable_loss}}]   # raw, uncorrected (no Holm)
 }
 ```
 
@@ -747,7 +747,10 @@ multi_run: {
   each run's own Holm set, Q19). `loss_buckets` lists every bucket some run loses reliably in,
   with the combination's row there (`reliable_loss`: sufficient and its interval entirely
   below zero), the question "does the partner cover it?". The combination's row is
-  descriptive: it gets no Holm correction and no verdict of its own.
+  descriptive: it gets no Holm correction and no verdict of its own, so its `reliable_loss`
+  is **raw, uncorrected**, and the vault note says so beside it (PR #94 decision, applied in
+  phase 6 to the rendering and docs only; the stored version 4 payload is unchanged, so
+  every stored report still reproduces).
 
 ## 7. Filter test (phase 6, `run_regime_filter_test`)
 
@@ -776,6 +779,45 @@ Limits, stated in every report: scaling stored daily returns ignores the extra c
 resizing, intraday path, and how the strategy's entries interact with the gate. A filter that
 passes here still needs an engine run with the gate built into the strategy, which counts as
 trials (spec step 6) and is outside this change.
+
+**How it is built (phase 6, 2026-11-29, D31-D36).** Core `src/core/regimes/filter_test.py`
+(pure; never imports the ground-truth module), glue `src/mcp_server/analysis/regime_filter.py`
+(detector versions only, the repository's `detector_labels`), tool
+`run_regime_filter_test(run_id, family, bucket, mode="half", label_set="detector",
+benchmark_symbol, catalog, lag_days, min_days, min_trades, bootstrap_samples, seed,
+calendar_version, as_of_build, validation_only=False)`.
+
+- **Bucket** (D31): a detector family's label bucket (`sma200/volatility` `down/high`, the
+  days labelled so under the lag rule), or for a trend family a direction bucket,
+  `counter_trend` / `with_trend`: the days a position is held (carried in from the previous
+  close, or opened and closed within the day) from a trade entered against / with the trend
+  label in force on its entry day, the alignment the phase 4 direction test reads. A day
+  holding any trade of the group is flagged whole.
+- **Split and confirmation** (D32): the family's labelled run days in date order; the first
+  `n // 2` are the first half. The first half's bucket mean daily return gets the profile's
+  stationary-bootstrap 90% interval (mean block 10, over the first-half timeline, `seed`).
+  Confirmed only when the interval lies entirely below zero **and** the bucket has `min_days`
+  days and `min_trades` trades entered in the first half (the profile's sufficiency rule;
+  a conservative addition to the spec).
+- **Baseline** (D33): the random runs (lengths `[L, ..., L, rest]`, the short one last in
+  time) are placed uniformly over every non-overlapping arrangement in the second half (runs
+  may abut). 1,000 removals, fixed (not a parameter), drawn 200 at a time. Sharpe is mean /
+  sd (ddof 1) × √252; max drawdown is of the compounded curve from 1, a negative fraction.
+  "Beat" is strict: filtered > the 95th percentile (`numpy.percentile`, linear) of the random
+  versions' Sharpe, and filtered drawdown > their drawdowns' 95th percentile (shallower).
+- **Filing and status** (D34): every call is stored (`kind = filter_test`, `hindsight:
+  false`, the limits text above as `limits`). An unconfirmed bucket is filed with `status:
+  bucket_not_confirmed` and no baseline, then refused with that code (the report id in
+  `details`), so a refused trial is on record; a confirmed bucket with no second-half day
+  is filed and refused the same way as `nothing_to_filter`. A pass is `candidate`; it is
+  `rule` when a stored pass (`candidate` or `rule`, not `validation_only`) of the same
+  strategy, family, bucket, mode, lag, catalog, detector definition hash and overrides (the
+  reference aside: a second instrument is read against its own calendar, Q21) is on another
+  instrument or on a second-half window that does not overlap this one (`corroborated_by`
+  lists them; empty for anything but a non-validation pass).
+  `validation_only=true` adds `label: "no qualifying bucket, run for validation only"`, is
+  never promoted to `rule` and never corroborates another.
+- **Exit check** (D35): see tasks.md 6.4.
 
 ## 8. MCP tools (`src/mcp_server/tools/regimes.py`, `TOOL_NAMES`)
 
@@ -902,6 +944,26 @@ while the dashboard runs, integration tier `--forked`.
 | D28 | The combination is profiled with the run's interval machinery and sufficiency rule, its trades being every run's trades entered in the shared window; dollar, exposure and drift columns and the data-picked `cross` are left out. A combination that cannot be built (a zero-volatility run, or fewer than two shared days, `too_few_shared_days`) is `null` with `insufficient: true` and the reason | 5 |
 | D29 | `uncovered_regime` reads the spec's "two strategies lose in the same bucket" as two or more runs with a `reliable_loss_bucket` in the same family and bucket, raw and Holm separately; the combination's row there is reported beside it, never a condition of it | 5 |
 | D30 | The per-bucket correlation matrix delegates to `src/core/robustness/portfolio.py` `correlation` (rounded to 4 places) instead of its phase 2 copy; a run with an undefined (NaN) return still correlates with nothing, as before, rather than pandas' pairwise drop; the six stored multi-run reports' correlation recomputes byte for byte | 5 |
+| D31 | A filter-test bucket is a detector label bucket or, for a trend family, a direction bucket (`counter_trend` / `with_trend`): the days held by trades entered against / with the trend at entry (the phase 4 alignment) | 6 |
+| D32 | The split halves the family's labelled days (first `n // 2`); confirmation is the profile's stationary-bootstrap 90% interval over the first-half timeline, entirely below zero, with `min_days` days and `min_trades` trades entered | 6 |
+| D33 | Random runs are placed uniformly over non-overlapping arrangements, the short run last; 1,000 removals fixed; "beat the 95th percentile" is strict, drawdown a negative fraction (higher is shallower) | 6 |
+| D34 | Every filter test is filed, a refused one too (`bucket_not_confirmed`, `nothing_to_filter`); `rule` needs a stored non-validation pass of the same strategy, family, bucket, mode, lag, catalog, definition and overrides (reference aside) on another instrument or a non-overlapping second half; `validation_only` never promotes or corroborates | 6 |
+| D35 | Phase 4 found no qualifying bucket, so 6.4 ran once per case, validation only, on the nearest candidate (Bollinger SPY 2001 `614f5d10`, the `sma200` direction gate's `counter_trend` days) and the same gate on QQQ 2001 `0fb0d72f` (Allay's brief, 2026-11-29) | 6 |
+| D36 | The combination's `reliable_loss` (phase 5 `loss_buckets`) is labelled raw, uncorrected in the docs and the vault note; the stored payload is unchanged (PR #94) | 6 |
+
+**Follow-ups logged (not built; 2026-11-29):**
+
+- **Holm correction for the combination** (PR #94): `multi_run.loss_buckets[].combination
+  .reliable_loss` is raw. A Holm set over the combination's own bucket means would give it a
+  corrected reading beside the runs' own.
+- **Risk-measure sensitivity for the combination's weights** (PR #94): weights are 1 / sd over
+  the full window. Re-profile with another risk measure (downside deviation, max drawdown, or
+  expanding-window sd) to show how much the readings depend on it.
+- **Alignment direction from the trend label alone** (phase 4): in a crossed family
+  (`sma200/volatility`) a trade's with / counter-trend tag reads the trend half of the joined
+  label, so an entry day with a trend label but no volatility label is `unclassified`. Read
+  the direction from the trend label alone. The filter test's direction bucket uses the
+  same joined label, so it moves with this change.
 
 ## 13. Open questions for Allay
 
@@ -1004,3 +1066,18 @@ Allay answered these on 2026-11-26. Each entry keeps the question and records th
     on it?) are separate reports and separate questions, so each is corrected over its own
     families. Pooling both into one set per run is stricter; tasks.md 4.5 reports whether it
     would change any verdict.
+20. **Direction-bucket days (phase 6). OPEN (D31 applied).** The direction gate is a trade
+    rule (half-size counter-trend entries), and the filter test scales days. Phase 6 flags
+    every day a counter-trend trade is held, whole, tagged by the entry-day label (the phase 4
+    direction test's alignment). The alternative, tagging each day by the side held against
+    that day's own label, describes a different gate (one that resizes mid-trade). Neither
+    moved the 6.4 reading: the bucket was not confirmed on SPY or QQQ.
+21. **The reference as an override (phase 6). OPEN (kept as phase 2-5).** A run profiled or
+    filter-tested against its own symbol's calendar (QQQ) records `benchmark_symbol` under
+    `overrides`, so `declared_robustness_check` is true, as every stored QQQ and IWM profile
+    already does. Choosing the instrument's own calendar is arguably a selector, not a
+    robustness check; changing it would change how stored reports read, so it is left as is.
+22. **Filter tests outside a flagged bucket (phase 6). OPEN.** The tool does not check that
+    phase 4 flagged the bucket; spec says the filter test is only for a flagged strategy and
+    bucket. A run outside that rule should pass `validation_only=true` (as 6.4 did); the tool
+    could refuse otherwise once a flagged-bucket record exists to check against.
