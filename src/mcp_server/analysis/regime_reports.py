@@ -412,7 +412,9 @@ def _run_profile(
 def _trade_count_note(result: dict[str, Any], fields: dict[str, Any]) -> list[str]:
     """Version 3's exit check, said in words when a family's closed trades miss total_trades."""
     checks = [f["trades"].get("reconciliation") for f in result["families"].values()]
-    failed = [c for c in checks if c is not None and not c["reconciles"]]
+    if any(c is not None and c["reconciles"] is None for c in checks):
+        return ["The run's total_trades is not stored, so the trade view is not reconciled."]
+    failed = [c for c in checks if c is not None and c["reconciles"] is False]
     if not failed:
         return []
     return [
@@ -477,8 +479,8 @@ def _inputs(
         trades = _trades(session, sleeve)
         if given.get("drift_scaling") == "position":
             _check_sized(sleeve, trades)
-        note = None
-        if given.get("report_version") == 3:
+        note = None  # position scaling has already passed every eligibility check
+        if given.get("report_version") == 3 and given.get("drift_scaling") != "position":
             note = _comparator_note(session, sleeve, trades, *where)
         out[sleeve.run_id] = (_run_fields(sleeve), trades, note)
     return out
@@ -531,9 +533,7 @@ def run_regime_attribution(
             calendar_version, as_of_build,
         )  # fmt: skip
         if compared is not None:
-            found = load_comparison(
-                session, compared, [s.run_id for s in sleeves], reference, catalog, read
-            )
+            found = load_comparison(session, compared, given, [s.run_id for s in sleeves], read)
     closes = _benchmark_closes(load_reference_bars(catalog, reference), read)
     params, overrides = _params([s.run_id for s in sleeves], label_set, lag, given, read)
     runs, frames = [], {}

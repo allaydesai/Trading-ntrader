@@ -117,7 +117,8 @@ def _resampled_means(
     return out
 
 
-def _percentiles(values: np.ndarray, confidence: float) -> tuple[float, float] | None:
+def percentile_bounds(values: np.ndarray, confidence: float) -> tuple[float, float] | None:
+    """The two-sided percentile interval of the finite resampled values, if any."""
     kept = values[np.isfinite(values)]
     if not len(kept):
         return None
@@ -152,7 +153,7 @@ def _difference(
     row["point"] = float(returns[labels == a].mean() - returns[labels == b].mean())
     paired = first.original & second.original
     row["paired_rows"] = int(paired.sum())
-    bounds = _percentiles(first.values[paired] - second.values[paired], confidence)
+    bounds = percentile_bounds(first.values[paired] - second.values[paired], confidence)
     if bounds is not None:
         row["low"], row["high"] = bounds
         row["excludes_zero"] = bounds[0] > 0 or bounds[1] < 0
@@ -193,7 +194,7 @@ def bucket_intervals(
         )
     out: dict[str, dict[str, Any]] = {}
     for bucket, found in means.items():
-        bounds = None if found is None else _percentiles(found.values, confidence)
+        bounds = None if found is None else percentile_bounds(found.values, confidence)
         redraws = 0 if found is None else found.redraws
         out[bucket] = (
             {**empty, "redraws": redraws}

@@ -253,7 +253,8 @@ def test_holm_rejects_less_than_raw_across_families():
     out = _read(families)
     assert "reliable_loss_bucket" in _codes(out, "f4", "raw")
     assert "reliable_loss_bucket" not in _codes(out, "f4", "holm")
-    assert "no_regime_harm" in _codes(out, "f4", "holm")
+    # Holm not confirming a raw loss is no evidence of no harm: never more reassuring than raw
+    assert "no_regime_harm" not in _codes(out, "f4", "holm")
     assert len(out["tests"]) == 10
     test = next(t for t in out["tests"] if t["id"] == "f4:down")
     assert test["raw"] and not test["holm"] and test["p_holm"] == pytest.approx(0.4)
@@ -305,7 +306,20 @@ def test_ground_truth_reading_carries_the_stop_rule_raw_and_holm():
     }
     out = _read(families, stop_rule=True)
     assert out["stop_rule"]["raw"]["verdict"] == "dependence"
-    assert out["stop_rule"]["holm"]["verdict"] == "no_dependence"
+    # a raw dependence Holm cannot confirm is unresolved, never "no dependence" (Q12)
+    assert out["families"]["leg_minor"]["holm"]["outcome"] == "insufficient_evidence"
+    assert out["stop_rule"]["holm"]["verdict"] == "insufficient_evidence"
+
+
+def test_holm_never_turns_a_raw_dependence_into_regime_irrelevant():
+    unconfirmed = _read(
+        {"leg_major": _family([_row("up", *ABOVE, p=0.06), _row("down", *BELOW, p=0.06)]),
+         "ranging": _family([_row("ranging", *SPAN), _row("not_ranging", *SPAN)])},
+        stop_rule=True,
+    )  # fmt: skip
+    out = compare(unconfirmed, _det(), _card())
+    assert out["raw"]["conclusion"] == "detected_too_late"
+    assert out["holm"]["conclusion"] == "insufficient_evidence"
 
 
 # --- panel --------------------------------------------------------------------------------

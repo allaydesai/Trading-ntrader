@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
-from src.core.regimes.bootstrap import CONFIDENCE
+from src.core.regimes.bootstrap import CHUNK, CONFIDENCE, percentile_bounds, two_sided_p
 from src.core.robustness.bootstrap import profit_factor, statistic_interval, win_rate
 
 if TYPE_CHECKING:  # attribution imports this module
@@ -114,15 +114,16 @@ def trade_reconciliation(
     view: dict[str, Any], *, total_trades: int | None, trade_rows: int
 ) -> dict[str, Any]:
     """Spec exit check: the closed rows, ``unlabelled`` included, sum to the run's
-    ``total_trades``, and closed plus open trades are the stored trade rows."""
+    ``total_trades``, and closed plus open trades are the stored trade rows. ``reconciles``
+    is ``None`` when the run has no stored ``total_trades`` to check against."""
     closed_sum = sum(r["trades"] for r in view["rows"]) + view["unlabelled"]["trades"]
-    reconciles = closed_sum == view["closed_trades"] == total_trades
+    counted = closed_sum == view["closed_trades"] and closed_sum + view["open_trades"] == trade_rows
     return {
         "closed_sum": closed_sum,
         "total_trades": total_trades,
         "open_trades": view["open_trades"],
         "trade_rows": trade_rows,
-        "reconciles": reconciles and closed_sum + view["open_trades"] == trade_rows,
+        "reconciles": None if total_trades is None else counted and closed_sum == total_trades,
     }
 
 
@@ -157,17 +158,19 @@ def direction_test(
     if len(a) < 2 or len(b) < 2:
         return out
     rng = np.random.default_rng(seed)
-    draws = a[rng.integers(0, len(a), (samples, len(a)))].mean(axis=1) - b[
-        rng.integers(0, len(b), (samples, len(b)))
-    ].mean(axis=1)
-    tail = (1.0 - CONFIDENCE) / 2.0
-    low, high = np.quantile(draws, [tail, 1.0 - tail])
-    p_value = min(1.0, 2.0 * min(float(np.mean(draws <= 0)), float(np.mean(draws >= 0))))
+    chunks = []
+    for start in range(0, samples, CHUNK):  # memory CHUNK x trades, whatever the samples
+        size = min(CHUNK, samples - start)
+        with_means = a[rng.integers(0, len(a), (size, len(a)))].mean(axis=1)
+        chunks.append(with_means - b[rng.integers(0, len(b), (size, len(b)))].mean(axis=1))
+    draws = np.concatenate(chunks)
+    low, high = percentile_bounds(draws, CONFIDENCE) or (None, None)
+    p_value = two_sided_p(draws)
     return out | {
         "point": _round(float(a.mean() - b.mean()), 2),
-        "low": _round(float(low), 2),
-        "high": _round(float(high), 2),
-        "p_value": round(p_value, 6),
+        "low": _round(low, 2),
+        "high": _round(high, 2),
+        "p_value": None if p_value is None else round(p_value, 6),
     }
 
 

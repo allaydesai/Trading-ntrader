@@ -725,7 +725,17 @@ async def test_ground_truth_names_a_detector_report_for_the_comparison(server, s
 
 @pytest.mark.parametrize(
     "case",
-    ["not_a_uuid", "unknown", "ground_truth_report", "version_2", "other_runs", "detector_call"],
+    [
+        "not_a_uuid",
+        "unknown",
+        "ground_truth_report",
+        "version_2",
+        "other_runs",
+        "detector_call",
+        "other_min_trades",
+        "other_seed",
+        "robustness_check",
+    ],
 )
 async def test_a_bad_detector_report_is_refused(server, store, bars, case):
     run_id, detector = await _profiles(server, store, bars)
@@ -745,9 +755,34 @@ async def test_a_bad_detector_report_is_refused(server, store, bars, case):
         args["run_ids"] = [other]
     elif case == "detector_call":
         args["label_set"] = "detector"
+    elif case == "other_min_trades":
+        args["min_trades"] = 5
+    elif case == "other_seed":
+        args["seed"] = 1
+    elif case == "robustness_check":  # a lag-0 detector reading is a declared robustness check
+        lag0 = {"run_ids": [run_id], "report_version": 3, "lag_days": 0}
+        report = (await _call(server, "run_regime_attribution", lag0))["report_id"]
     data = await _call(server, "run_regime_attribution", {**args, "detector_report": report})
     assert data["ok"] is False and data["error"]["code"] == "invalid_detector_report", data
     assert data["error"]["fix"]
+
+
+async def test_a_run_without_stored_metrics_says_the_count_is_unavailable(server, store, bars):
+    await _call(server, "build_regime_calendar")
+    run_id = seed_run(store, _run_days(bars["frame"], 300))
+    with store() as session:
+        run = session.scalars(select(BacktestRun).where(BacktestRun.run_id == run_id)).one()
+        session.delete(
+            session.scalars(
+                select(PerformanceMetrics).where(PerformanceMetrics.backtest_run_id == run.id)
+            ).one()
+        )
+    data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 3})
+    (run,) = data["runs"]
+    for family in run["families"].values():
+        assert family["trades"]["reconciliation"]["reconciles"] is None
+    assert any("total_trades is not stored" in note for note in run["notes"])
+    assert not any("does not reconcile" in note for note in run["notes"])
 
 
 async def test_detector_report_needs_report_version_3(server, store, bars):

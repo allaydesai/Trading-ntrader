@@ -24,8 +24,11 @@ Holm's step-down correction over one test set per run and label set, at family-w
 ``FAMILY_ALPHA`` (0.10, the study's 90% convention). The tests are each sufficient bucket of
 each deciding family (mean daily return = 0, its stationary-bootstrap p-value) and each trend
 family's direction-gate difference. A test is Holm-significant when its adjusted p-value is
-at most alpha **and** its raw rule holds, so Holm is never looser than raw. The rules that
-test no null hypothesis (concentration, noise, drift) read the same under both.
+at most alpha **and** its raw rule holds, so Holm is never looser than raw, and Holm only
+withholds findings: ``no_regime_harm`` under Holm needs no raw loss bucket either, and a raw
+``strong_dependence`` Holm does not confirm is ``insufficient_evidence`` (never "no
+dependence", Q12). The rules that test no null hypothesis (concentration, noise, drift) read
+the same under both.
 
 Panel (``panel``): one row per trend definition; a verdict reached under at least
 ``HOLDS_ACROSS_MIN`` of the four ``holds_across_definitions``, otherwise it is
@@ -178,19 +181,29 @@ def _gate_code(family: dict[str, Any], test: dict[str, Any]) -> dict[str, Any]:
             "p_value": test["p_value"], "p_holm": test["p_holm"]}  # fmt: skip
 
 
-def _family_reading(
-    name: str, family: dict[str, Any], tests: dict[str, dict], mode: str, weight: float | None
-) -> dict[str, Any]:
-    rows = _sufficient(family)
-    significant = {
+def _sides(name: str, tests: dict[str, dict], mode: str) -> dict[str, str]:
+    """Each bucket's significant side (``below`` / ``above``) under ``mode``."""
+    return {
         t["bucket"]: t["side"]
         for t in tests.values()
         if t["family"] == name and t["kind"] == "bucket_mean" and t[mode]
     }
+
+
+def _family_reading(
+    name: str, family: dict[str, Any], tests: dict[str, dict], mode: str, weight: float | None
+) -> dict[str, Any]:
+    """One family's codes and outcome under ``mode``. Holm only withholds findings: a claim
+    of absence (``no_regime_harm``, ``no_dependence``) needs the raw reading to agree, and a
+    raw dependence Holm cannot confirm is ``insufficient_evidence`` (Q12), never "none"."""
+    rows = _sufficient(family)
+    significant, raw = _sides(name, tests, mode), _sides(name, tests, "raw")
     below = [r for r in rows if significant.get(r["bucket"]) == "below"]
     above = [r for r in rows if significant.get(r["bucket"]) == "above"]
+    raw_below = any(raw.get(r["bucket"]) == "below" for r in rows)
+    raw_strong = raw_below and any(raw.get(r["bucket"]) == "above" for r in rows)
     codes = [_bucket_code("reliable_loss_bucket", r) for r in below]
-    if len(rows) >= 2 and not below:
+    if len(rows) >= 2 and not below and not raw_below:
         codes.append({"code": "no_regime_harm", "buckets": [r["bucket"] for r in rows]})
     codes += _concentration(family, rows) + _noise(rows)
     gate = tests.get(f"{name}:direction_gate")
@@ -199,8 +212,10 @@ def _family_reading(
     codes += _drift(rows, weight)
     if len(rows) < 2:
         outcome = "insufficient_evidence"
+    elif below and above:
+        outcome = "strong_dependence"
     else:
-        outcome = "strong_dependence" if below and above else "no_dependence"
+        outcome = "insufficient_evidence" if raw_strong else "no_dependence"
     return {"outcome": outcome, "codes": codes}
 
 
@@ -276,10 +291,14 @@ def _stop_rule(
     return stop_rule_reading(view, deciding)
 
 
+def verdict_key(code: dict[str, Any]) -> str:
+    """A verdict as the panel compares it: its code, with its bucket when it names one."""
+    return f"{code['code']}:{code['bucket']}" if "bucket" in code else code["code"]
+
+
 def _verdict_keys(family_reading: dict[str, Any]) -> list[str]:
     keys = [f"outcome:{family_reading['outcome']}"]
-    for code in family_reading["codes"]:
-        keys.append(f"{code['code']}:{code['bucket']}" if "bucket" in code else code["code"])
+    keys += [verdict_key(code) for code in family_reading["codes"]]
     return list(dict.fromkeys(keys))
 
 

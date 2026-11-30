@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from src.core.regimes.verdicts import verdict_key
 from src.db.repositories.regime_repository_sync import SyncRegimeReportRepository
 from src.db.session_sync import get_sync_session
 from src.mcp_server.errors import ToolFailure
@@ -97,8 +98,7 @@ def _family_lines(name: str, family: dict[str, Any], scaled: bool = False) -> li
 
 
 def _codes(reading: dict[str, Any]) -> str:
-    names = [f"{c['code']}:{c['bucket']}" if "bucket" in c else c["code"] for c in reading["codes"]]
-    return ", ".join(names) or "none"
+    return ", ".join(verdict_key(c) for c in reading["codes"]) or "none"
 
 
 def _verdict_lines(run: dict[str, Any]) -> list[str]:
@@ -153,7 +153,8 @@ def _panel_lines(panel: dict[str, Any]) -> list[str]:
     lines += [*_table(rows, (("definition", "Definition"), ("raw", "Raw"), ("holm", "Holm"))), ""]
     for mode in ("raw", "holm"):
         held = [a for a in panel["across"][mode] if a["code"] == "holds_across_definitions"]
-        named = ", ".join(f"{a['verdict']} ({a['count']}/4)" for a in held) or "none"
+        of = panel["definitions"]
+        named = ", ".join(f"{a['verdict']} ({a['count']}/{of})" for a in held) or "none"
         lines += [f"- {mode}: holds_across_definitions: {named}; every other verdict is "
                   "definition_dependent"]  # fmt: skip
     return lines + [""]

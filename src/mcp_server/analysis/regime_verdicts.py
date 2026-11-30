@@ -63,16 +63,24 @@ def check_detector_report(
         raise _refuse(f"'{detector_report}' is not a report id.") from None
 
 
+#: Settings both profiles must share for their verdicts to be compared: the sufficiency
+#: rule and the resamples the intervals and p-values come from.
+_SHARED = ("min_days", "min_trades", "bootstrap_samples", "seed")
+
+
 def load_comparison(
-    session: Session, key: UUID, run_ids: list[str], reference: str, catalog: str, truth: Any
+    session: Session, key: UUID, given: dict[str, Any], run_ids: list[str], truth: Any
 ) -> dict[str, Any]:
     """The stored detector profile and the scorecard of its version pair with ``truth``
-    (the ground-truth version read), refused unless they match this call."""
+    (the ground-truth version read), refused unless they match this call: same runs,
+    reference, catalog and ``_SHARED`` settings, and no declared robustness check."""
+    reference, catalog = given["benchmark_symbol"], given["catalog"]
     reports = SyncRegimeReportRepository(session)
     row = reports.find_report(key)
     if row is None:
         raise _refuse(f"No regime report {key}.")
-    result = row.result or {}
+    result, stored = row.result or {}, row.params or {}
+    differing = [k for k in _SHARED if stored.get(k) != given[k]]
     problems = [
         p for p, bad in (
             ("is not a profile", row.kind != "profile"),
@@ -81,6 +89,9 @@ def load_comparison(
             ("profiles other runs", sorted(map(str, row.run_ids)) != sorted(run_ids)),
             ("reads another reference or catalog",
              (result.get("reference"), result.get("catalog")) != (reference, catalog)),
+            (f"was made with other {', '.join(differing)}", bool(differing)),
+            ("is a declared robustness check (its overrides: "
+             f"{result.get('overrides')})", bool(result.get("declared_robustness_check"))),
         ) if bad
     ]  # fmt: skip
     if problems:

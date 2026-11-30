@@ -155,3 +155,9 @@ def test_direction_test_compares_with_and_counter_trend_expectancy_only():
     assert out == direction_test(trades, directions, samples=500, seed=0)
     none = direction_test(trades[:30], directions[:30], samples=500, seed=0)
     assert none["p_value"] is None and none["counter_trend"] == 0
+
+
+def test_without_a_stored_trade_count_the_reconciliation_is_unknown():
+    view = trade_view([_trade(1.0), _trade(2.0, closed=False)], ["up", "up"], ("up",))
+    check = trade_reconciliation(view, total_trades=None, trade_rows=2)
+    assert check["reconciles"] is None and check["closed_sum"] == 1
