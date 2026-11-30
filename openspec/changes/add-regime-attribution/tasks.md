@@ -641,6 +641,26 @@ buckets.
 Acceptance: trade counts sum to the run's trade count. The alignment table, the panel table
 and the fixed verdicts are reported.
 
+Decided before phase 4 code (2026-11-29, under Allay's authority; PR #91 and #92 comments;
+`design.md` 5.8, D21-D26, Q18-Q19):
+
+1. **Multiplicity: Holm across families within each baseline** (Allay's "count detectors as
+   trials"). `verdicts.py` reports every verdict raw and Holm-adjusted, family-wise α 0.10
+   (the 90% convention, pinned `FAMILY_ALPHA`). Exploratory families (the scale × volatility
+   `cross`) are outside the Holm set and get no verdict.
+2. **The SPY-only Bollinger volatility effect** (`c4c9c098` +2.5 bp/day [+0.6, +4.5]; SPY 2001
+   `614f5d10` +1.4 [+0.4, +2.4]; not on QQQ `0fb0d72f` or IWM `2ad76f56`) is an **exploratory
+   lead**, labelled as such and never counted toward any verdict (D22).
+3. **Q7: ORB dropped by Allay on 2026-11-27.** Task 4.5 profiles no ORB run.
+4. **Q8: 3 / 6 / 12 × ATR20 wave thresholds kept, ranging ER < 0.2 as ground-truth v2**
+   (2026-11-27).
+5. Q15 (`drift_not_edge` = the run's average weight × each bucket's market return) and Q16
+   (the cross is exploratory) apply.
+6. Opt-in `report_version=3` (D23), so every stored version 1 and 2 report reproduces; the
+   ground truth vs detector conclusion is a ground-truth version 3 call naming a stored
+   detector version 3 report (`detector_report`, D26). "Rated well" on the scorecard:
+   agreement ≥ 0.70 and missed flips ≤ 25% of turns (D24, open as Q18).
+
 - [ ] 4.1 Unit (failing first): extend `test_attribution.py`:
   - Closed trades are bucketed by the label in force on the entry day (same lag rule).
     Trades entered on unlabelled days (warm-up, ground truth not yet final, past the catalog
@@ -666,8 +686,10 @@ and the fixed verdicts are reported.
       Insufficient buckets are never cited. The thresholds are pinned constants.
 - [ ] 4.4 Implement `src/core/regimes/verdicts.py` and the panel table (one row per trend
       definition).
-- [ ] 4.5 Integration: profile both baselines and, if Allay has pointed at them (Q7), the SPY ORB
-      runs. **Exit check**: trade counts sum to each run's `total_trades`. File the profiles.
+- [ ] 4.5 Integration: profile both baselines (and the other ground-truth baselines of 2b/2c:
+      `b9ead99e`, `e398e7d9`, `614f5d10`, `0fb0d72f`, `2ad76f56`). No ORB run: Allay dropped ORB
+      on 2026-11-27 (Q7). **Exit check**: trade counts sum to each run's `total_trades`. File
+      the profiles.
 
 ## 5. Phase 5: multiple runs (gated on 2.13 = go)
 
