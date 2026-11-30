@@ -178,3 +178,43 @@ def test_known_case_buy_and_hold_spy_is_more_volatile_in_every_high_bucket(repor
         assert vol["up/high"] > vol["up/low"], (name, vol)
         assert vol["down/high"] > vol["down/low"], (name, vol)
         assert family["reconciliation"]["reconciles"] is True
+
+
+#: SMA crossover short-only SPY 2015-2025, the trend baseline beside ``RUN`` (tasks.md 5.4).
+TREND = "8a12e455-0641-40e4-b11c-7df30a3aa59d"
+
+
+def _trend_present() -> bool:
+    try:
+        with create_engine(get_settings().database_url).connect() as conn:
+            found = conn.execute(
+                text("SELECT 1 FROM backtest_runs WHERE run_id = CAST(:r AS uuid)"), {"r": TREND}
+            ).first()
+    except Exception:
+        return False
+    return found is not None
+
+
+@requires_stored_spy
+@pytest.mark.skipif(not _trend_present(), reason=f"needs stored run {TREND[:8]}")
+def test_both_baselines_profiled_together(reports_schema):
+    """Spec scenario "two baselines" (tasks.md 5.4): a full-period correlation matrix, one
+    matrix per bucket and a profile column for the equal-risk combination."""
+    data = regime_reports.run_regime_attribution(
+        [TREND, RUN], bootstrap_samples=200, report_version=4
+    )
+    assert data["report_version"] == 4 and len(data["runs"]) == 2
+    block = data["multi_run"]
+    assert block["insufficient"] is False and block["shared_days"] > 2_000
+    weights = block["combination"]["weights"]
+    assert set(weights) == {TREND, RUN} and sum(weights.values()) == pytest.approx(1.0)
+    for name, family in block["combination"]["families"].items():
+        correlation = data["correlation"][name]
+        assert correlation["overall"][TREND][RUN] is not None
+        assert [b["bucket"] for b in correlation["buckets"]] == [
+            r["bucket"] for r in family["rows"]
+        ]
+        sufficient = [b for b in correlation["buckets"] if not b["insufficient"]]
+        assert sufficient and all(b["matrix"][TREND][RUN] is not None for b in sufficient)
+        assert family["total"]["days"] == block["shared_days"]
+    assert "full shared window" in data["definitions"]["combination"]
