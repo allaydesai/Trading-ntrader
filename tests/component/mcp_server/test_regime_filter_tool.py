@@ -28,6 +28,8 @@ from src.mcp_server.settings import McpSettings
 
 pytestmark = pytest.mark.component
 
+#: The settings every call here passes, recorded as overrides (cheaper than the defaults).
+SETTINGS = {"min_days": 20, "min_trades": 5, "bootstrap_samples": 200}
 RUN = "11111111-2222-3333-4444-555555555555"
 INITIAL = 100_000.0
 SESSIONS = list(pd.bdate_range("2018-01-02", periods=640).date)
@@ -129,7 +131,7 @@ def _wire(monkeypatch, *, symbol="SPY", bucket_return=-0.004, prior=()):
 
 async def _call(server, **args):
     args = {"run_id": RUN, "family": "sma200/volatility", "bucket": "down/high",
-            "min_days": 20, "min_trades": 5, "bootstrap_samples": 200, **args}  # fmt: skip
+            **SETTINGS, **args}  # fmt: skip
     async with Client(server) as client:
         result = await client.call_tool("run_regime_filter_test", args)
     assert not result.is_error, result.content
@@ -190,6 +192,7 @@ def _prior(*, symbol: str, validation_only: bool = False, status: str = "candida
         "kind": "filter_test", "status": status, "validation_only": validation_only,
         "bucket": {"family": "sma200/volatility", "bucket": "down/high"}, "mode": "off",
         "lag_days": 1, "calendar": [{"definition_hash": DETECTOR}],
+        "catalog": "firstrate-etf", "overrides": dict(SETTINGS),
         "run": {"run_id": "99999999-0000-0000-0000-000000000000",
                 "strategy": "bollinger_reversal", "symbol": symbol},
         "split": {"second": {"start": kw.get("start", "2019-03-01"),
@@ -226,6 +229,54 @@ async def test_a_pass_on_another_period_of_the_same_instrument_corroborates(serv
     assert data["status"] == "rule"
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"overrides": {**SETTINGS, "min_trades": 0}},  # a reading with relaxed settings
+        {"catalog": "other-catalog"},
+    ],
+)
+async def test_a_pass_under_other_settings_does_not_corroborate(server, monkeypatch, change):
+    prior = _prior(symbol="QQQ")
+    prior.result |= change
+    _wire(monkeypatch, prior=[prior])
+    data = await _call(server, mode="off")
+    assert data["status"] == "candidate" and data["corroborated_by"] == []
+
+
+async def test_a_failed_reading_lists_no_corroboration(server, monkeypatch):
+    reports = _wire(monkeypatch, bucket_return=+0.003, prior=[_prior(symbol="QQQ")])
+    await _call(server, mode="off")
+    assert reports.stored[0].result["corroborated_by"] == []
+
+
+async def test_an_empty_second_half_is_filed_then_refused(server, monkeypatch):
+    reports = _wire(monkeypatch)
+    original = regime_filter.ft.filter_test
+
+    def first_half_only(days, returns, flags, entries, **kw):
+        flags = flags.copy()
+        flags[len(days) // 2 :] = False  # the bucket never occurs in the second half
+        return original(days, returns, flags, entries, **kw)
+
+    monkeypatch.setattr(regime_filter.ft, "filter_test", first_half_only)
+    data = await _call(server)
+    assert data["ok"] is False and data["error"]["code"] == "nothing_to_filter"
+    [row] = reports.stored
+    assert row.result["status"] == "nothing_to_filter"
+    assert data["error"]["details"]["report_id"] == str(row.report_id)
+
+
+async def test_a_run_with_too_few_labelled_days_names_the_calendar(server, monkeypatch):
+    sleeve, trades = _run()
+    sleeve.equity = sleeve.equity.iloc[:1]
+    monkeypatch.setattr(regime_filter, "load_sleeves", lambda *a, **k: [sleeve])
+    monkeypatch.setattr(regime_filter, "load_trades", lambda session, s: trades)
+    monkeypatch.setattr(regime_filter, "SyncRegimeReportRepository", _reports())
+    data = await _call(server)
+    assert data["error"]["code"] == "no_labelled_days" and "calendar" in data["error"]["fix"]
+
+
 async def test_a_different_mode_does_not_corroborate(server, monkeypatch):
     _wire(monkeypatch, prior=[_prior(symbol="QQQ")])
     data = await _call(server, mode="half")
@@ -257,3 +308,5 @@ async def test_the_vault_note_states_the_limits_and_the_label(server, monkeypatc
     assert note.startswith(f"> **{VALIDATION_LABEL}**")
     assert LIMITS in note
     assert "95th percentile" in note and "candidate" in note
+    assert "reference: SPY (firstrate-etf)" in note and "labels_hash" in note
+    assert "overrides: " in note

@@ -227,12 +227,21 @@ def test_the_whole_test_is_seeded():
     assert _run(days, returns, flags)["baseline"] != _run(days, returns, flags, seed=1)["baseline"]
 
 
-def test_a_second_half_without_flagged_days_is_refused():
+def test_a_second_half_without_flagged_days_has_nothing_to_filter():
+    """Still a result (the caller files it): confirmed first, but nothing to scale later."""
     days, returns, flags = _series(400, -0.004)
     flags = flags.copy()
     flags[200:] = False
-    with pytest.raises(ValueError, match="no flagged day"):
-        _run(days, returns, flags)
+    result = _run(days, returns, flags)
+    assert result["confirmation"]["confirmed"] is True
+    assert result["status"] == "nothing_to_filter" and result["baseline"] is None
+
+
+def test_an_unconfirmed_bucket_outranks_an_empty_second_half():
+    days, returns, flags = _series(400, +0.002)
+    flags = flags.copy()
+    flags[200:] = False
+    assert _run(days, returns, flags)["status"] == "bucket_not_confirmed"
 
 
 def test_limits_text_is_design_section_7():
