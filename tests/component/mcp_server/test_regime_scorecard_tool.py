@@ -58,7 +58,8 @@ def _reports(card):
         def __init__(self, session):
             pass
 
-        def latest_scorecard(self, ids):
+        def latest_scorecard(self, ids, scorecard_version):
+            assert scorecard_version == regime_calendar.SCORECARD_VERSION  # current cards only
             FakeReports.asked.append(ids)
             if card is None or ids != [11, 12]:
                 return None

@@ -56,16 +56,25 @@ _EARLIEST = datetime(1970, 1, 1, tzinfo=timezone.utc)  # Nautilus times are unsi
 _LATEST = datetime(2100, 1, 1, tzinfo=timezone.utc)
 #: The scorecard grades the label a strategy could act on (design.md D11).
 SCORECARD_LAG = 1
+#: The grading rules' version, recorded in every stored card. 2: lag measured from the
+#: turning point to the detector's flip (source spec). Cards stored at an earlier version
+#: (1, or no key: lag from the leg's first day to agreement, commit 34798e4) are never
+#: served, and a build re-grades any version pair that has no card at this one.
+SCORECARD_VERSION = 2
 SCORECARD_DEFINITIONS = {
     "lag": "the detector label of the previous reference session (lag 1), the one a "
     "strategy could act on; the lag is taken in the detector's sessions, then the two "
     "calendars meet by date",
     "agreement": "share of days with both labels on which they are equal; trend detectors "
     "against each wave scale's leg, volatility against the ground-truth volatility level",
-    "median_lag": "sessions from the first day of a ground-truth leg (a turn) to the first "
-    "day the detector shows the leg's direction (0 if it already does), median over the "
-    "detected legs; legs starting in the detector's warm-up are not graded",
-    "missed_flips": "graded legs that end before the detector ever shows their direction",
+    "median_lag": "sessions from a ground-truth turning point (the extreme, the old leg's "
+    "last day) to the detector's flip into the new leg's direction, median over the flips "
+    "found; a flip inside the previous leg is early (negative); turning points in the "
+    "detector's warm-up are not graded",
+    "missed_flips": "graded turns where the detector still shows the old direction and "
+    "never flips inside the new leg",
+    "held": "graded turns where the detector already showed the new direction through the "
+    "whole previous leg, so it made no flip at this turn (neither a lag nor a miss)",
     "flips_per_year": "detector label changes between consecutive labelled sessions, per "
     "252 labelled sessions",
 }
@@ -406,7 +415,8 @@ def _store_scorecard(
     changed, or when this pair of versions has no scorecard yet; ``None`` otherwise."""
     truth, detector = versions["ground_truth"], versions["detector"]
     reports = SyncRegimeReportRepository(repo.session)
-    if not force and reports.latest_scorecard([truth.id, detector.id]) is not None:
+    ids = [truth.id, detector.id]
+    if not force and reports.latest_scorecard(ids, SCORECARD_VERSION) is not None:
         return None
     rows = {
         "ground_truth": repo.ground_truth_labels(truth),
@@ -425,6 +435,7 @@ def _store_scorecard(
         "hindsight": True,
         "stamp": STAMP,
         "kind": "scorecard",
+        "scorecard_version": SCORECARD_VERSION,
         "reference": truth.reference,
         "catalog": truth.catalog,
         "calendar": [_card_stamp(v, hashes[v.label_set]) for v in (truth, detector)],
@@ -446,6 +457,7 @@ def _store_scorecard(
             "benchmark_symbol": truth.reference,
             "catalog": truth.catalog,
             "lag_days": SCORECARD_LAG,
+            "scorecard_version": SCORECARD_VERSION,
             "overrides": {},
         },  # fmt: skip
         result=to_jsonable(result),
@@ -482,7 +494,8 @@ def get_regime_scorecard(
         truth = calendar_version_for(repo, (reference, catalog, "ground_truth"),
                                      ground_truth_version)  # fmt: skip
         detector = calendar_version_for(repo, (reference, catalog, "detector"), detector_version)
-        row = SyncRegimeReportRepository(session).latest_scorecard([truth.id, detector.id])
+        reports = SyncRegimeReportRepository(session)
+        row = reports.latest_scorecard([truth.id, detector.id], SCORECARD_VERSION)
         if row is None:
             raise ToolFailure(
                 "no_scorecard",

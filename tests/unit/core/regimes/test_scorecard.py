@@ -28,26 +28,50 @@ def test_agreement_counts_only_days_where_both_labels_exist():
     assert agreement([N, N], [u, d]) == {"days": 0, "agreement": None}
 
 
-def test_turn_lag_is_sessions_from_leg_start_to_detector_agreeing():
+def test_turn_lag_is_sessions_from_the_turning_point_to_the_detectors_flip():
+    """spec: median sessions between a ground-truth turning point and the detector's flip.
+    A leg's turning point is the extreme, the last day of the leg before it."""
     #            0  1  2  3  4  5  6  7  8  9
     truth = [N, u, u, u, u, d, d, d, u, u]
     detector = [N, N, u, u, u, u, d, d, d, d]
-    # Leg 1-4 (up) starts before the detector has a label: not graded.
-    # Leg 5-7 (down): the detector shows down from 6, a lag of 1.
-    # Leg 8-9 (up): the detector never shows up inside the leg, a missed flip.
+    # Leg 1-4 (up): its turning point (day 0) has no detector label, so it is not graded.
+    # Leg 5-7 (down), turning point day 4: the detector flips down on day 6, a lag of 2.
+    # Leg 8-9 (up), turning point day 7: the detector never flips up inside the leg: missed.
     assert turn_lags(detector, truth) == {
-        "turns": 2, "detected": 1, "missed_flips": 1, "median_lag": 1.0,
+        "turns": 2, "detected": 1, "missed_flips": 1, "held": 0, "median_lag": 2.0,
     }  # fmt: skip
 
 
-def test_turn_lag_is_zero_when_the_detector_already_agrees_and_median_over_turns():
+def test_turn_lag_median_over_the_graded_turns():
     truth = [u, u, d, d, d, d, u, u, u, u, d, d, d, d, d]
     detector = [u, u, d, d, d, d, d, d, d, u, u, u, d, d, d]
-    # Legs: up 0-1 lag 0; down 2-5 lag 0; up 6-9 lag 3; down 10-14 lag 2.
+    # Leg 0-1 starts the series (no turning point). Down 2-5: turn 1, flip 2, lag 1.
+    # Up 6-9: turn 5, flip 9, lag 4. Down 10-14: turn 9, flip 12, lag 3.
     assert turn_lags(detector, truth) == {
-        "turns": 4, "detected": 4, "missed_flips": 0, "median_lag": 1.0,
+        "turns": 3, "detected": 3, "missed_flips": 0, "held": 0, "median_lag": 3.0,
     }  # fmt: skip
     assert turn_lags([N, N], [u, u])["median_lag"] is None
+
+
+def test_a_flip_inside_the_previous_leg_is_an_early_negative_lag():
+    truth = [u, u, u, u, d, d, d, d, u, u, u, d, d, d]
+    detector = [u, u, d, d, d, d, u, u, u, u, u, u, u, u]
+    # Down 4-7, turn 3: the detector flipped down on day 2, one session early (-1).
+    # Up 8-10, turn 7: it flipped up on day 6 (-1). Down 11-13, turn 10: never flips: missed.
+    assert turn_lags(detector, truth) == {
+        "turns": 3, "detected": 2, "missed_flips": 1, "held": 0, "median_lag": -1.0,
+    }  # fmt: skip
+
+
+def test_a_detector_that_held_the_direction_through_the_previous_leg_did_not_flip():
+    """No flip at that turn: it is neither a lag of 0 nor a detection (it is ``held``)."""
+    truth = [d, d, u, u, u, d, d, d, u, u]
+    detector = [u] * 10
+    # Up 2-4 and up 8-9: the detector showed up through each previous down leg: held.
+    # Down 5-7, turn 4: it never flips down: missed.
+    assert turn_lags(detector, truth) == {
+        "turns": 3, "detected": 0, "missed_flips": 1, "held": 2, "median_lag": None,
+    }  # fmt: skip
 
 
 def test_flips_per_year_over_labelled_sessions():
@@ -78,11 +102,12 @@ def test_scorecard_grades_the_lag_1_detector_against_every_scale():
     # The detector equals the truth on the same day, so lag 1 is a session behind.
     minor = sma["scales"]["minor"]
     assert minor["days"] == 11 and minor["agreement"] == pytest.approx(9 / 11)
-    assert minor["median_lag"] == 1.0 and minor["missed_flips"] == 0
+    # Each turning point is the extreme; the lag-1 detector flips two sessions after it.
+    assert minor["median_lag"] == 2.0 and minor["missed_flips"] == 0 and minor["turns"] == 2
     assert sma["scales"]["intermediate"] == minor
     assert sma["scales"]["major"] == {
         "days": 0, "agreement": None, "turns": 0, "detected": 0, "missed_flips": 0,
-        "median_lag": None,
+        "held": 0, "median_lag": None,
     }  # fmt: skip
     assert sma["flips"] == 2 and sma["sessions"] == 11
     lag0 = scorecard(days, _truth(legs, vols), days, detector, lag=0)

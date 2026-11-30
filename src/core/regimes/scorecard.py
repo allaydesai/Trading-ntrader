@@ -7,11 +7,15 @@ detector calendar's own sessions, then the two calendars meet by session date.
 - **Agreement**: the share of days, where both labels exist, on which they are equal. Every
   trend detector against every ground-truth wave scale; ``volatility`` against the
   ground-truth volatility level (agreement only).
-- **Lag at turns**: each ground-truth leg (a run of equal non-null labels) starts at a turn.
-  Its lag is the number of sessions from the leg's first day to the first day the detector
-  shows the leg's direction (0 when it already does). A leg that ends before the detector
-  ever shows its direction is a **missed flip**. Legs whose first day has no detector label
-  (warm-up) are not graded. The median is over the detected legs.
+- **Lag at turns** (source spec: "median trading days between a ground-truth turning point
+  and the detector's flip"): each ground-truth leg (a run of equal non-null labels) follows a
+  turning point, the extreme on the day before it (the old leg's last day). The lag is the
+  sessions from that turning point to the detector's flip into the leg's direction. A
+  detector still showing the old direction at the turn that never flips inside the leg is a
+  **missed flip**. One already showing the new direction flipped early, inside the previous
+  leg (a negative lag), or held that direction through the whole previous leg: **held**, no
+  flip at this turn, so neither a lag nor a miss. A turning point with no detector label
+  (warm-up), or with no data before it, is not graded. The median is over the flips found.
 - **Flips per year**: changes of the detector's label between consecutive labelled sessions,
   per 252 labelled sessions. The ground truth's own rate per scale is reported beside it.
 
@@ -57,23 +61,42 @@ def _legs(truth: list[Any]) -> list[tuple[int, int, Any]]:
     return legs
 
 
+def _flip_before(detector: list[Any], label: Any, turn: int, since: int) -> int | None:
+    """The detector's latest flip into ``label`` on a day in ``[since, turn]``, if any."""
+    for i in range(turn, max(since, 1) - 1, -1):
+        if detector[i] == label and detector[i - 1] not in (label, None):
+            return i
+    return None
+
+
 def turn_lags(detector: list[Any], truth: list[Any]) -> dict[str, Any]:
-    """Lag at each graded ground-truth turn, its median, and the missed flips."""
+    """Lag at each graded ground-truth turning point, its median, and the misses."""
     lags: list[int] = []
-    turns = missed = 0
+    turns = missed = held = 0
+    previous: tuple[int, int, Any] | None = None
     for start, end, label in _legs(truth):
-        if detector[start] is None:
+        turn = start - 1  # the turning point: the extreme, the old leg's last day
+        since = previous[0] if previous and previous[1] == turn else start
+        previous = (start, end, label)
+        if turn < 0 or detector[turn] is None:
             continue
         turns += 1
-        hit = next((i for i in range(start, end + 1) if detector[i] == label), None)
-        if hit is None:
+        if detector[turn] != label:  # still showing the old leg: wait for its flip
+            flip = next((i for i in range(start, end + 1) if detector[i] == label), None)
+        else:  # already showing the new leg: an early flip, or it never left (held)
+            flip = _flip_before(detector, label, turn, since)
+            if flip is None:
+                held += 1
+                continue
+        if flip is None:
             missed += 1
         else:
-            lags.append(hit - start)
+            lags.append(flip - turn)
     return {
         "turns": turns,
         "detected": len(lags),
         "missed_flips": missed,
+        "held": held,
         "median_lag": float(np.median(lags)) if lags else None,
     }
 

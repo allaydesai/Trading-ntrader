@@ -235,9 +235,15 @@ class SyncRegimeReportRepository:
         self.session.flush()
         return row
 
-    def latest_scorecard(self, version_ids: list[int]) -> RegimeReport | None:
-        """The newest scorecard report that read every one of ``version_ids``."""
-        stmt = select(RegimeReport).where(RegimeReport.kind == "scorecard")
+    def latest_scorecard(
+        self, version_ids: list[int], scorecard_version: int
+    ) -> RegimeReport | None:
+        """The newest scorecard report graded at ``scorecard_version`` that read every one
+        of ``version_ids``."""
+        stmt = select(RegimeReport).where(
+            RegimeReport.kind == "scorecard",
+            RegimeReport.params.contains({"scorecard_version": scorecard_version}),
+        )
         for version_id in version_ids:
             stmt = stmt.where(
                 RegimeReport.calendar_version_ids.contains([{"version_id": version_id}])

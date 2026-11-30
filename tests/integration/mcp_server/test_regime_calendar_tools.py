@@ -497,3 +497,23 @@ async def test_get_regime_scorecard_refuses_a_pair_no_build_graded(server, store
     data = await _call(server, "get_regime_scorecard", args)
     assert data["ok"] is False and data["error"]["code"] == "no_scorecard"
     assert "build_regime_calendar" in data["error"]["fix"]
+
+
+async def test_a_card_graded_at_an_older_scorecard_version_is_regraded(
+    server, store, bars, monkeypatch
+):
+    """A card stored under older grading rules is never served; the next build of that
+    version pair grades it again at the current rules, though no calendar version changed."""
+    await _call(server, "build_regime_calendar")
+    (old,) = _scorecards(store)
+    assert old.params["scorecard_version"] == regime_calendar.SCORECARD_VERSION
+    monkeypatch.setattr(regime_calendar, "SCORECARD_VERSION", old.params["scorecard_version"] + 1)
+    refused = await _call(server, "get_regime_scorecard")
+    assert refused["error"]["code"] == "no_scorecard"  # the older-rules card is not served
+    data = await _call(server, "build_regime_calendar")
+    assert {v["action"] for v in data["versions"].values()} == {"up_to_date"}
+    assert data["scorecard"] is not None
+    served = await _call(server, "get_regime_scorecard")
+    assert served["report_id"] == data["scorecard"]["report_id"] != str(old.report_id)
+    assert served["scorecard_version"] == old.params["scorecard_version"] + 1
+    assert (await _call(server, "build_regime_calendar"))["scorecard"] is None
