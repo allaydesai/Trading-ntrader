@@ -241,12 +241,18 @@ def average_position_weight(
     return float(weights.mean()) if len(weights) else 0.0
 
 
+def held(days: list[date], trades: list[TradeRecord]) -> np.ndarray:
+    """Day x trade mask: the trade's position was carried in from the previous close, or
+    opened and closed within the day."""
+    if not trades or not days:
+        return np.zeros((len(days), len(trades)), dtype=bool)
+    carried, inside, _ = _positions(days, trades)
+    return carried | inside
+
+
 def exposed_days(days: list[date], trades: list[TradeRecord]) -> np.ndarray:
     """Per day: whether any position was carried in, or opened and closed within the day."""
-    if not trades or not days:
-        return np.zeros(len(days), dtype=bool)
-    carried, inside, _ = _positions(days, trades)
-    return (carried | inside).any(axis=1)
+    return np.asarray(held(days, trades).any(axis=1), dtype=bool)
 
 
 def benchmark_returns(days: list[date], closes: pd.Series) -> np.ndarray:
