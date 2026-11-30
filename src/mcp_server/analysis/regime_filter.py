@@ -7,14 +7,16 @@ anything is read, and this module reads detector versions only: it never imports
 ground-truth module nor calls the repository's ground-truth reader, and it is named as
 forbidden in ``tests/unit/governance/test_regime_ground_truth_boundary.py``.
 
-A bucket that the first half does not confirm is filed (so every test run is on record) and
-then refused with ``bucket_not_confirmed``. A pass is ``candidate``; it is ``rule`` once a
-stored pass of the same bucket definition (strategy, family, bucket, mode, lag, detector
-definition) on another instrument, or on a second-half window that does not overlap this
+A bucket that the first half does not confirm, or that has no day in the second half, is
+filed (so every test run is on record) and then refused with ``bucket_not_confirmed`` or
+``nothing_to_filter``. A pass is ``candidate``; it is ``rule`` once a stored pass of the
+same bucket definition (strategy, family, bucket, mode, lag, catalog, detector definition
+and settings) on another instrument, or on a second-half window that does not overlap this
 one, is on record. A ``validation_only`` run is labelled so, is never promoted to ``rule``
 and never corroborates another.
 """
 
+import json
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -63,9 +65,9 @@ DEFINITIONS = {
     "(rounded half up, minimum 1; only the last run shorter), placed uniformly",
     "pass": "the filtered Sharpe and max drawdown both strictly above the 95th percentile "
     "of the random versions'",
-    "status": "bucket_not_confirmed, fail, candidate (a pass), or rule (a pass with another "
-    "instrument's or a non-overlapping period's pass of the same bucket definition on "
-    "record; validation_only runs never count)",
+    "status": "bucket_not_confirmed, nothing_to_filter, fail, candidate (a pass), or rule (a "
+    "pass with another instrument's or a non-overlapping period's pass of the same bucket "
+    "definition, catalog and settings on record; validation_only runs never count)",
 }
 
 
@@ -153,12 +155,19 @@ def _test(inputs: tuple, given: dict[str, Any]) -> dict[str, Any]:
             min_trades=given["min_trades"], bootstrap_samples=given["bootstrap_samples"],
             seed=given["seed"],
         )  # fmt: skip
-    except ValueError as refused:
+    except ValueError as refused:  # split_by_date: fewer than two labelled days
         raise ToolFailure(
-            "nothing_to_filter",
-            f"{refused}.",
-            fix="Pick a bucket the run is in during the second half of its labelled days.",
+            "no_labelled_days",
+            f"The run has too few days labelled by this calendar ({refused}).",
+            fix="Use a calendar version (or build) that covers the run's dates: "
+            "build_regime_calendar extends it, calendar_version pins another.",
         ) from None
+
+
+def _settings(result: dict[str, Any]) -> dict[str, Any]:
+    """The overrides a reading was made under, the reference aside: the instrument's own
+    calendar is how a second instrument is read (design.md D34, Q21)."""
+    return {k: v for k, v in (result.get("overrides") or {}).items() if k != "benchmark_symbol"}
 
 
 def _overlaps(a: dict[str, Any], b: dict[str, Any]) -> bool:
@@ -167,7 +176,8 @@ def _overlaps(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 def _corroborating(prior: list[RegimeReport], result: dict[str, Any]) -> list[str]:
     """Stored passes of the same bucket definition on another instrument or period."""
-    same = ("bucket", "mode", "lag_days")
+    same = ("bucket", "mode", "lag_days", "catalog")
+    settings = _settings(result)
     found = []
     for row in prior:
         other = row.result
@@ -175,6 +185,7 @@ def _corroborating(prior: list[RegimeReport], result: dict[str, Any]) -> list[st
             other.get("status") not in ("candidate", "rule")
             or other.get("validation_only")
             or any(other.get(k) != result[k] for k in same)
+            or _settings(other) != settings
             or other["calendar"][0]["definition_hash"] != result["calendar"][0]["definition_hash"]
             or other["run"]["strategy"] != result["run"]["strategy"]
         ):
@@ -270,11 +281,21 @@ def run_regime_filter_test(
         prior = SyncRegimeReportRepository(session).filter_tests()
     test = _test(_flags(sleeve, trades, read, (family, bucket), lag), given)
     payload = _payload(sleeve, read, given, lag, test)
-    found = [] if given["validation_only"] else _corroborating(prior, payload)
+    passed = payload["passed"] and not given["validation_only"]
+    found = _corroborating(prior, payload) if passed else []
     payload["corroborated_by"] = found
-    if payload["status"] == "candidate" and found:
+    if found:
         payload["status"] = ft.status(True, corroborated=True)
     stored = _store(payload, read, sleeve.run_id)
+    if payload["status"] == "nothing_to_filter":
+        raise ToolFailure(
+            "nothing_to_filter",
+            f"{family} {bucket} has no day in the second half of the labelled days, so there "
+            "is nothing to scale; no baseline was drawn.",
+            fix="Pick a bucket the run is in during the second half. The refusal is filed "
+            "(details.report_id).",
+            details={"report_id": stored["report_id"]},
+        )
     if payload["status"] == "bucket_not_confirmed":
         confirmation = payload["confirmation"]
         raise ToolFailure(
@@ -332,6 +353,10 @@ def render_filter_markdown(report: dict[str, Any]) -> str:
             f"data_end {c['data_end']}, definition `{c['definition_hash'][:12]}`"
             for c in report["calendar"]
         ],
+        f"- reference: {report['reference']} ({report['catalog']}), labels_hash "
+        f"`{report['labels_hash']}`",
+        f"- overrides: {json.dumps(report['overrides']) if report['overrides'] else 'none'}"
+        + (" (declared robustness check)" if report.get("declared_robustness_check") else ""),
         f"- status: **{report['status']}**",
         "",
         f"First half {report['split']['first']['start']} → {report['split']['first']['end']}: "
@@ -350,7 +375,10 @@ def render_filter_markdown(report: dict[str, Any]) -> str:
 def _baseline_lines(report: dict[str, Any]) -> list[str]:
     second, baseline = report["second_half"], report["baseline"]
     if baseline is None:
-        return ["No baseline was drawn (the bucket was not confirmed).", ""]
+        why = {"nothing_to_filter": "no bucket day in the second half"}.get(
+            report["status"], "the bucket was not confirmed"
+        )
+        return [f"No baseline was drawn ({why}).", ""]
     split = report["split"]["second"]
     cells = [
         ("Unfiltered", second["unfiltered"]["sharpe"], second["unfiltered"]["max_drawdown"]),

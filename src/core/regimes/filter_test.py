@@ -34,7 +34,6 @@ from datetime import date
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from src.core.regimes.attribution import (
     Calendar,
@@ -42,8 +41,10 @@ from src.core.regimes.attribution import (
     families_of,
     family_labels,
     held,
+    utc_date,
 )
 from src.core.regimes.bootstrap import CHUNK, CONFIDENCE, bucket_intervals
+from src.core.regimes.trade_view import alignment_group
 from src.core.robustness.bootstrap import TRADING_DAYS
 
 #: Filter modes and the factor each scales a flagged day's return by.
@@ -82,12 +83,9 @@ def _check_bucket(calendar: Calendar, family: str, bucket: str) -> tuple[str, ..
     return order
 
 
-def _direction(trade: TradeRecord, label: str | None) -> str | None:
-    trend = label.split("/")[0] if label else None
-    if trend not in ("up", "down"):
-        return None
-    long = trade.side.upper() == "BUY"
-    return "with_trend" if long == (trend == "up") else "counter_trend"
+def _direction(trade: TradeRecord, label: str | None) -> str:
+    """The trade's alignment at entry, read off the trend half of the entry-day label."""
+    return alignment_group(trade.side, label.split("/")[0] if label else None)
 
 
 def bucket_flags(
@@ -100,7 +98,7 @@ def bucket_flags(
     _check_bucket(calendar, family, bucket)
     day_labels = family_labels(days, calendar, family, lag=lag)
     labelled = np.array([b is not None for b in day_labels], dtype=bool)
-    entry_days = [pd.Timestamp(t.entry).tz_convert("UTC").date() for t in trades]
+    entry_days = [utc_date(t.entry) for t in trades]
     entry_labels = family_labels(entry_days, calendar, family, lag=lag)
     if bucket in DIRECTION_BUCKETS:
         chosen = [i for i, t in enumerate(trades) if _direction(t, entry_labels[i]) == bucket]
@@ -151,7 +149,8 @@ def removal_starts(
     if free < 0:
         raise ValueError("the runs are longer than the timeline")
     slots = free + count
-    picks = np.sort(np.argsort(rng.random((samples, slots)), axis=1)[:, :count], axis=1)
+    keys = rng.random((samples, slots))
+    picks = np.sort(np.argpartition(keys, count - 1, axis=1)[:, :count], axis=1)
     before = np.concatenate([[0], np.cumsum(lengths)[:-1]])
     return picks - np.arange(count) + before
 
@@ -313,7 +312,8 @@ def filter_test(
 ) -> dict[str, Any]:  # fmt: skip
     """The filter test over a run's labelled ``days`` (their ``returns`` and bucket
     ``flags``; ``entries``: the bucket's trades' entry dates). ``status`` is
-    ``bucket_not_confirmed``, ``fail`` or ``candidate`` (the caller upgrades a corroborated
+    ``bucket_not_confirmed``, ``nothing_to_filter`` (no bucket day in the second half),
+    ``fail`` or ``candidate`` (the caller upgrades a corroborated
     pass to ``rule``)."""
     if mode not in SCALES:
         raise ValueError(f"unknown mode '{mode}'; use {sorted(SCALES)}")
@@ -321,8 +321,6 @@ def filter_test(
     ordered = [days[i] for i in order]
     returns, flags = np.asarray(returns, float)[order], np.asarray(flags, bool)[order]
     half, split = _split(ordered)
-    if not flags[half:].any():
-        raise ValueError("no flagged day in the second half: nothing to filter")
     out: dict[str, Any] = {"mode": mode, "scale": SCALES[mode], "split": split}
     entered = sum(1 for d in entries if d <= split["first"]["end"])
     out["confirmation"] = confirm(
@@ -335,9 +333,13 @@ def filter_test(
         "median": float(np.median(spells)) if spells else None,
         "run_length": run_length(spells),
     }
-    if not out["confirmation"]["confirmed"]:
-        return out | {"second_half": None, "baseline": None, "passed": False,
-                      "status": "bucket_not_confirmed"}  # fmt: skip
+    for refused, holds in (
+        ("bucket_not_confirmed", not out["confirmation"]["confirmed"]),
+        ("nothing_to_filter", not flags[half:].any()),
+    ):
+        if holds:
+            return out | {"second_half": None, "baseline": None, "passed": False,
+                          "status": refused}  # fmt: skip
     return out | _second_half(
         returns[half:], flags[half:], out["spells"]["run_length"], SCALES[mode],
         removals=removals, seed=seed,

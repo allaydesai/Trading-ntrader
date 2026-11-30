@@ -105,7 +105,9 @@ def trade_view(
     }
 
 
-def _alignment_group(side: str, direction: str | None) -> str:
+def alignment_group(side: str, direction: str | None) -> str:
+    """``with_trend`` (BUY under up, SELL under down), ``counter_trend``, or ``unclassified``
+    with no trend direction."""
     if direction not in ("up", "down"):
         return "unclassified"
     long = side.upper() == "BUY"
@@ -133,7 +135,7 @@ def _groups(trades: list["TradeRecord"], directions: list[str | None]) -> dict[s
     groups: dict[str, list[float]] = {"with_trend": [], "counter_trend": [], "unclassified": []}
     for trade, direction in zip(trades, directions):
         if trade.exit is not None:
-            groups[_alignment_group(trade.side, direction)].append(trade.pnl)
+            groups[alignment_group(trade.side, direction)].append(trade.pnl)
     return groups
 
 

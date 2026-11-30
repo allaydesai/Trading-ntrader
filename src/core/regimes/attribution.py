@@ -175,7 +175,8 @@ def labels_in_force(days: list[date], calendar: Calendar, key: str, *, lag: int)
     return out
 
 
-def _utc_date(stamp: datetime) -> date:
+def utc_date(stamp: datetime) -> date:
+    """A stored UTC timestamp's date (a trade's entry or exit day)."""
     return pd.Timestamp(stamp).tz_convert("UTC").date()
 
 
@@ -185,9 +186,9 @@ def _positions(
     """``(carried, inside, sign)``: day x trade masks of positions carried in from the
     previous close and of round trips opened and closed within the day, and each side."""
     day = np.array(days, dtype="datetime64[D]")[:, None]
-    entry = np.array([_utc_date(t.entry) for t in trades], dtype="datetime64[D]")[None, :]
+    entry = np.array([utc_date(t.entry) for t in trades], dtype="datetime64[D]")[None, :]
     far = np.datetime64("9999-12-31")
-    exits = [far if t.exit is None else np.datetime64(_utc_date(t.exit)) for t in trades]
+    exits = [far if t.exit is None else np.datetime64(utc_date(t.exit)) for t in trades]
     exit_ = np.array(exits, dtype="datetime64[D]")[None, :]
     carried = (entry < day) & (exit_ >= day)
     inside = (entry == day) & (exit_ == day)
@@ -541,7 +542,7 @@ def profile(
         "total_trades": total_trades,
     }  # fmt: skip
     families: dict[str, dict[str, Any]] = {}
-    entries = [_utc_date(t.entry) for t in trades]
+    entries = [utc_date(t.entry) for t in trades]
     for name, order in families_of(calendar).items():
         day_buckets = family_labels(days, calendar, name, lag=lag)
         entry_buckets = family_labels(entries, calendar, name, lag=lag)
@@ -709,7 +710,7 @@ def _combination(
     mixed = series.to_numpy(float)
     equity = pd.Series(np.cumprod(1.0 + mixed), index=stamped.index, name="equity")
     shared = set(days)
-    entries = [_utc_date(t.entry) for run in trades.values() for t in run]
+    entries = [utc_date(t.entry) for run in trades.values() for t in run]
     entries = [d for d in entries if d in shared]
     families = {}
     for name, order in families_of(calendar).items():
