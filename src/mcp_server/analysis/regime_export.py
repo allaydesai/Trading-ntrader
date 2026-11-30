@@ -83,10 +83,14 @@ def _family_lines(name: str, family: dict[str, Any], scaled: bool = False) -> li
 
 
 def _stop_rule_line(rule: dict[str, Any]) -> str:
-    dependent = ", ".join(rule["dependent_families"]) or "none"
+    def named(key: str) -> str:
+        return ", ".join(rule.get(key, [])) or "none"
+
     leads = ", ".join(f"{n} {r['outcome']}" for n, r in rule["exploratory"].items()) or "none"
     return (
-        f"Stop rule (Q16): **{rule['verdict']}** (strong_dependence in: {dependent}; "
+        f"Stop rule (Q16): **{rule['verdict']}** (strong_dependence in: "
+        f"{named('dependent_families')}; insufficient_evidence in: "
+        f"{named('insufficient_families')}; missing: {named('missing_families')}; "
         f"exploratory, not counted: {leads})"
     )
 

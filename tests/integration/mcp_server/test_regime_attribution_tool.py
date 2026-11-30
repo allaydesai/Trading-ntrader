@@ -565,5 +565,13 @@ async def test_the_vault_note_marks_the_cross_exploratory_only_in_version_2(
         await _call(server, "export_results", {"slug": slug, "regime_report": data["report_id"]})
     v1, v2 = ((folder / f"{s}.regime.md").read_text() for s in ("v1", "v2"))
     assert "exploratory" not in v1 and "Stop rule" not in v1
-    assert "Stop rule (Q16): **" in v2
+    assert "Stop rule (Q16): **" in v2 and "insufficient_evidence in: " in v2
     assert "#### cross (scale: " in v2 and "exploratory, not in the stop rule" in v2
+
+
+async def test_a_detector_report_version_2_carries_no_stop_rule_definition(server, store, bars):
+    await _call(server, "build_regime_calendar")
+    run_id = seed_run(store, _run_days(bars["frame"], 300))
+    data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 2})
+    assert data["ok"] is True and data["report_version"] == 2
+    assert "stop_rule" not in data["definitions"] and "stop_rule" not in data["runs"][0]

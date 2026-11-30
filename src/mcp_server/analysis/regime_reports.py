@@ -521,7 +521,8 @@ def _definitions(read: _Read, params: dict) -> dict[str, str]:
         "trades": "closed trades by the label in force on their entry day; open apart",
     }
     definitions |= _POSITION_DRIFT if _scaling(params) else {}
-    return definitions | ({"stop_rule": _STOP_RULE} if _version(params) else {})
+    verdict = _version(params) and read.calendar.label_set == "ground_truth"
+    return definitions | ({"stop_rule": _STOP_RULE} if verdict else {})
 
 
 def _version(params: dict) -> dict[str, Any]:

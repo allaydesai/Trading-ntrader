@@ -18,6 +18,7 @@ Ten sessions (two weeks) is the spec's block size; geometric lengths make the re
 series stationary, which a fixed block length does not.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -221,24 +222,25 @@ def dependence_outcome(rows: list[dict[str, Any]]) -> dict[str, Any]:
 EXPLORATORY_FAMILIES = ("cross",)
 
 
-def stop_rule_reading(families: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def stop_rule_reading(
+    families: dict[str, dict[str, Any]], deciding_families: Iterable[str]
+) -> dict[str, Any]:
     """One run's stop-rule verdict over its ground-truth families (design.md 5.4, Q16).
 
-    ``dependence`` when a single family has ``strong_dependence``; otherwise
-    ``insufficient_evidence`` when any single family lacks evidence (Q12: never read as no
-    dependence); otherwise ``no_dependence``. The exploratory families are listed apart and
-    move nothing.
+    ``deciding_families`` are the single label families the profile computes (the caller
+    passes its own family map, so the set is pinned to the code). ``dependence`` when one
+    has ``strong_dependence``; otherwise ``insufficient_evidence`` when one lacks evidence or
+    is missing (Q12: never read as no dependence); otherwise ``no_dependence``. The
+    exploratory families are listed apart and move nothing.
     """
-    deciding = {
-        name: family["outcome"]["outcome"]
-        for name, family in families.items()
-        if name not in EXPLORATORY_FAMILIES
-    }
+    names = list(deciding_families)
+    deciding = {n: families[n]["outcome"]["outcome"] for n in names if n in families}
+    missing = [n for n in names if n not in families]
     dependent = [n for n, o in deciding.items() if o == "strong_dependence"]
     insufficient = [n for n, o in deciding.items() if o == "insufficient_evidence"]
     if dependent:
         verdict = "dependence"
-    elif insufficient:
+    elif insufficient or missing or not deciding:
         verdict = "insufficient_evidence"
     else:
         verdict = "no_dependence"
@@ -252,5 +254,6 @@ def stop_rule_reading(families: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "deciding": deciding,
         "dependent_families": dependent,
         "insufficient_families": insufficient,
+        "missing_families": missing,
         "exploratory": exploratory,
     }

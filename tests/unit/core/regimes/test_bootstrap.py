@@ -195,29 +195,60 @@ def test_draws_are_chunked_so_memory_does_not_scale_with_samples(monkeypatch):
 # -- stop-rule reading (design.md Q16, report_version 2) --------------------------------
 
 
+_SINGLE = ("leg_minor", "leg_intermediate", "leg_major", "ranging", "volatility")
+
+
+def _reading(families):
+    return stop_rule_reading(families, _SINGLE)
+
+
 def _families(**outcomes):
     return {name: {"outcome": {"outcome": o}} for name, o in outcomes.items()}
 
 
+def _all(**outcomes):
+    """Every single family, no_dependence unless named."""
+    return _families(**{**{n: "no_dependence" for n in _SINGLE}, **outcomes})
+
+
 def test_a_single_family_with_strong_dependence_is_dependence():
-    out = stop_rule_reading(
-        _families(leg_minor="strong_dependence", ranging="no_dependence", cross="no_dependence")
-    )
+    out = _reading(_all(leg_minor="strong_dependence", cross="no_dependence"))
     assert out["verdict"] == "dependence"
-    assert out["deciding"] == {"leg_minor": "strong_dependence", "ranging": "no_dependence"}
+    assert out["deciding"]["leg_minor"] == "strong_dependence" and "cross" not in out["deciding"]
     assert out["dependent_families"] == ["leg_minor"]
 
 
 def test_strong_dependence_in_the_cross_alone_is_exploratory_not_dependence():
-    families = _families(leg_minor="no_dependence", volatility="no_dependence")
+    families = _all()
     families["cross"] = {"outcome": {"outcome": "strong_dependence"}, "scale": "minor"}
-    out = stop_rule_reading(families)
+    out = _reading(families)
     assert out["verdict"] == "no_dependence"
     assert "cross" not in out["deciding"] and out["dependent_families"] == []
     assert out["exploratory"] == {"cross": {"outcome": "strong_dependence", "scale": "minor"}}
 
 
 def test_an_insufficient_family_without_dependence_is_insufficient_evidence():
-    out = stop_rule_reading(_families(leg_minor="insufficient_evidence", ranging="no_dependence"))
+    out = _reading(_families(leg_minor="insufficient_evidence", ranging="no_dependence"))
     assert out["verdict"] == "insufficient_evidence"
     assert out["insufficient_families"] == ["leg_minor"]
+
+
+def test_missing_deciding_families_are_insufficient_evidence_never_no_dependence():
+    """Q12: a family that is absent is missing evidence, so the verdict can't be
+    no_dependence."""
+    out = _reading(_families(leg_minor="no_dependence", cross="no_dependence"))
+    assert out["verdict"] == "insufficient_evidence"
+    assert "leg_major" in out["missing_families"]
+    assert _reading({})["verdict"] == "insufficient_evidence"
+
+
+def test_the_deciding_families_are_the_ground_truth_families():
+    from src.core.regimes.attribution import GROUND_TRUTH_FAMILIES
+
+    assert set(GROUND_TRUTH_FAMILIES) == set(_SINGLE)
+    out = _reading(_families(**{n: "no_dependence" for n in GROUND_TRUTH_FAMILIES}))
+    assert out["verdict"] == "no_dependence" and set(out["deciding"]) == set(GROUND_TRUTH_FAMILIES)
+    extra = _reading(
+        _families(**{n: "no_dependence" for n in GROUND_TRUTH_FAMILIES}, other="strong_dependence")
+    )
+    assert extra["verdict"] == "no_dependence" and "other" not in extra["deciding"]

@@ -470,3 +470,9 @@ def test_position_scaled_drift_refuses_a_trade_without_a_quantity():
     unsized = [*trades[:-1], TradeRecord(trades[-1].entry, None, "BUY", 0.0)]
     with pytest.raises(ValueError, match="quantity"):
         profile(frame, calendar, unsized, closes, lag=1, samples=10, drift_scaling="position")
+
+
+def test_report_version_must_be_an_int():
+    for bad in (True, 2.0):
+        with pytest.raises(ValueError, match="report_version"):
+            _default_profiles(report_version=bad)

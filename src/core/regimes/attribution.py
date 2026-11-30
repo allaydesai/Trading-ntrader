@@ -411,7 +411,7 @@ def profile(
         raise ValueError("ground-truth labels take no lag (lag_not_allowed)")
     if drift_scaling not in DRIFT_SCALINGS:
         raise ValueError(f"drift_scaling must be one of {DRIFT_SCALINGS}")
-    if report_version not in REPORT_VERSIONS:
+    if type(report_version) is not int or report_version not in REPORT_VERSIONS:
         raise ValueError(f"report_version must be one of {REPORT_VERSIONS}")
     if drift_scaling == "position" and any(not t.quantity > 0 for t in trades):
         raise ValueError("position-scaled drift needs every trade's quantity (> 0)")
@@ -459,7 +459,7 @@ def _version_2(result: dict[str, Any]) -> dict[str, Any]:
     }
     out = {**result, "report_version": 2, "families": families}
     if result["label_set"] == "ground_truth":
-        out["stop_rule"] = stop_rule_reading(families)
+        out["stop_rule"] = stop_rule_reading(families, GROUND_TRUTH_FAMILIES)
     return out
 
 
