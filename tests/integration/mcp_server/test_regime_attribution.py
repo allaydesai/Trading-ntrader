@@ -124,3 +124,39 @@ def test_the_stored_report_round_trips(reports_schema):
             "build_no": data["calendar"][0]["build_no"],
         }
     ]
+
+
+#: Buy-and-hold SPY 2001-2025 (tasks.md 3.7), run through the MCP worker at ``34798e4``.
+BUY_AND_HOLD = "b1937b7c-2a6f-48d3-85b9-1995975dc976"
+CROSSED = ("sma200/volatility", "sma50/volatility", "channel100/volatility", "swing5/volatility")
+
+
+def _buy_and_hold_present() -> bool:
+    try:
+        with create_engine(get_settings().database_url).connect() as conn:
+            return (
+                conn.execute(
+                    text("SELECT 1 FROM backtest_runs WHERE run_id = CAST(:r AS uuid)"),
+                    {"r": BUY_AND_HOLD},
+                ).first()
+                is not None
+            )
+    except Exception:
+        return False
+
+
+@requires_stored_spy
+@pytest.mark.skipif(not _buy_and_hold_present(), reason="needs the buy-and-hold SPY run")
+def test_known_case_buy_and_hold_spy_is_more_volatile_in_every_high_bucket(reports_schema):
+    """Spec "known case" (tasks.md 3.7): under every detector, the lag-1 High bucket is more
+    volatile than the Low bucket of the same trend direction. Misaligned dates would blur
+    the volatility split; an unshifted check would pass trivially."""
+    data = regime_reports.run_regime_attribution([BUY_AND_HOLD], bootstrap_samples=200)
+    assert data["lag_days"] == 1
+    (run,) = data["runs"]
+    assert tuple(run["families"]) == CROSSED
+    for name, family in run["families"].items():
+        vol = {r["bucket"]: r["ann_volatility"] for r in family["rows"]}
+        assert vol["up/high"] > vol["up/low"], (name, vol)
+        assert vol["down/high"] > vol["down/low"], (name, vol)
+        assert family["reconciliation"]["reconciles"] is True
