@@ -18,6 +18,7 @@ AI agent implementation reference docs (progressive disclosure by topic):
 | Data pipeline | [agent/data-pipeline.md](agent/data-pipeline.md) |
 | Web UI patterns | [agent/web-ui.md](agent/web-ui.md) |
 | Database & persistence | [agent/persistence.md](agent/persistence.md) |
+| Regime calendar & attribution | [agent/regime-attribution.md](agent/regime-attribution.md) |
 | Testing | [agent/testing.md](agent/testing.md) |
 | Conventions | [agent/conventions.md](agent/conventions.md) |
 
