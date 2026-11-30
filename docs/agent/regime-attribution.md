@@ -164,7 +164,10 @@ scorecard` (`hindsight: true`, `label_set` NULL: both are read), naming both ver
 builds and their `labels_hash`. It is stored whenever either version changes, or when the
 version pair has no card at the current `scorecard_version` (2); `get_regime_scorecard`
 (default: each label set's default-definition version) returns the newest current card and
-refuses `no_scorecard` with a fix otherwise. Each trend detector's **lag-1** label (the
+refuses `no_scorecard` with a fix otherwise; `stale: true` (with a note) means a version has
+moved past the build the card graded. `export_results` files profiles only (`not_a_profile`
+for a scorecard id). A rerun pinned to detector v1 reproduces a phase 2 report's numbers but
+records `calendar_version` as an override (D20). Each trend detector's **lag-1** label (the
 previous session's, design.md D11) is graded against each wave scale:
 
 - **agreement**: share of days with both labels on which they match;
@@ -293,4 +296,6 @@ effect holds on SPY only. Allay's GO for phases 3-6: 2026-11-27 7:31 PM ET.
 profile `680e3d0b`, detector v2, lag 1): within each trend direction the High bucket is more
 volatile than the Low one for every detector (e.g. `sma200` up 0.145 vs 0.118, down 0.324 vs
 0.205). `down/low` beats `up/high` for every detector but `swing5`, at any lag; whether the
-spec's "both High buckets above both Low buckets" asks for that too is design.md Q17 (open).
+spec's "both High buckets above both Low buckets" asks for that too was decided as no
+(design.md Q17, D19): the strict reading fails even with same-day labels, so it cannot detect
+misaligned dates, and the per-direction reading is the gate.

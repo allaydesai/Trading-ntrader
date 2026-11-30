@@ -624,14 +624,17 @@ buckets.
       | `swing5` | 0.227 | 0.129 | 0.261 | 0.144 |
 
       High > Low within each direction for every detector, and every family reconciles.
-      **Open (Allay):** read literally, the acceptance line above ("both High buckets than in
+      **Decided (D19, Q17; accepted under Allay's authority, 2026-11-29):** read literally, the acceptance line above ("both High buckets than in
       both Low buckets") also asks `up/high` > `down/low`. That holds for `swing5` only:
       `down/low` (0.18-0.21) beats `up/high` (0.145-0.153) for the other three. It is the
       market, not the dates: even same-day labels (lag 0, the best alignment possible) give
       `up/high` 0.154 < `down/low` 0.177 on SPY's own returns, while shifting the labels 60
       sessions (misaligned on purpose) collapses the split (`up/high` 0.158 < `up/low`
-      0.163; high 0.209 vs low 0.173 overall, against 0.244 vs 0.131 at lag 1). The test
-      (`test_regime_attribution.py`) asserts the per-direction reading.
+      0.163; high 0.209 vs low 0.173 overall, against 0.244 vs 0.131 at lag 1). The strict
+      reading fails even at perfect alignment, so it cannot detect misaligned dates; the
+      per-direction reading is the gate. The test (`test_regime_attribution.py`) asserts it.
+      Review fixes (`bdb6fef`) re-verified: every stored v1 and v2 label recomputes
+      identically (all ten builds `up_to_date`).
 
 ## 4. Phase 4: trade view, alignment, intervals and verdicts (gated on 2.13 = go)
 

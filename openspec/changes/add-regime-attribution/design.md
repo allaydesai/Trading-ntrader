@@ -759,6 +759,8 @@ while the dashboard runs, integration tier `--forked`.
 | D15 | Lag at turns is measured from the turning point to the detector's flip (source spec wording). A detector already showing the new direction flipped early (negative lag) or, if it held that direction through the whole previous leg, is counted as `held`: no flip, so neither a lag of 0 nor a miss | 3 |
 | D16 | A stored scorecard records `scorecard_version` (2). A build stores a card whenever a calendar version changes **or** the version pair has no card at the current scorecard version, so pre-phase-3 calendars and cards graded under older rules get one on their next build. Only current-version cards are served. The ten cards stored at `34798e4` (lag from the leg's first day, no version key) stay in the append-only table, unserved | 3 |
 | D17 | Detector version 1 stays reachable by switching the phase 3 rules off (`{"sma50": null, "channel100": null, "swing5": null, "volatility": null}`), not by a separate model: same hash, one-key rows | 3 |
+| D19 | The known-case exit check (3.7) is `*/high` > `*/low` within each trend direction, for every detector. The strict "every High above every Low" result is recorded (fails for `sma200`, `sma50`, `channel100`, at any lag) but is not the gate, because it cannot tell aligned dates from misaligned ones (Q17) | 3 |
+| D20 | A rerun pinned to detector v1 reproduces every number of a phase 2 report, but records `calendar_version` as an override (`declared_robustness_check: true`): v1 is no longer the default definition, as ground-truth v1 after Q14. `get_regime_scorecard` adds `stale: true` and a note when a version has moved past the build its newest card graded | 3 |
 | D18 | Crossed detector families are named `<detector>/volatility` (buckets `up/high` …); a version 1 calendar keeps the single `sma200` family, so phase 2 reports reproduce | 3 |
 
 ## 13. Open questions for Allay
@@ -836,7 +838,9 @@ Allay answered these on 2026-11-26. Each entry keeps the question and records th
     Bollinger runs show `strong_dependence` only in `cross`, whose scale is picked from the
     data (widest up − down gap, minor on SPY, major on QQQ), never in a single family. Does a
     data-picked cross count as "dependence" for the stop rule, or only as a lead for phase 4?
-17. **Known-case reading (phase 3 exit check, 3.7). OPEN.** Implemented and tested as
+17. **Known-case reading (phase 3 exit check, 3.7). RESOLVED (2026-11-29, accepted under
+    Allay's authority in the phase 3 brief): the per-direction reading stands (D19).**
+    Implemented and tested as
     `*/high` > `*/low` **within each trend direction** (`up/high` > `up/low`, `down/high` >
     `down/low`). It holds for every detector on the buy-and-hold SPY run `b1937b7c`. The spec's
     wording "higher volatility in the two High buckets than in the two Low buckets" can also be
@@ -844,4 +848,6 @@ Allay answered these on 2026-11-26. Each entry keeps the question and records th
     `channel100`: SPY's `down/low` days (0.18-0.21 annualised) are more volatile than its
     `up/high` days (0.145-0.153). Same-day labels give the same order, and a deliberate 60-
     session misalignment collapses the per-direction split, so the failure is the market's
-    (down-trend volatility), not dates. Does the per-direction reading stand?
+    (down-trend volatility), not dates. The strict reading cannot detect misalignment: it
+    fails at the best alignment there is (lag 0), so it would block the phase on a market
+    fact; the per-direction reading collapses under a 60-session shift, so it does.
