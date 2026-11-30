@@ -210,6 +210,14 @@ def test_drift_not_edge_when_the_bucket_return_is_no_higher_than_average_weight_
     assert out["drift_comparator"]["mean_position_weight"] == 0.1
 
 
+def test_drift_not_edge_reads_profitable_buckets_only():
+    """ "The profit in that bucket is market drift": a losing bucket has no profit to
+    discount, even when it loses more than the comparator (a short run in an up leg)."""
+    rows = [_row("up", *SPAN, ann=-0.05, bench=0.2), _row("down", *SPAN, ann=-0.01, bench=-0.3)]
+    out = _read({"f": _family(rows)}, mean_weight=-0.1)  # comparators -0.02 and +0.03
+    assert "drift_not_edge" not in _codes(out, "f")
+
+
 def test_drift_not_edge_is_unavailable_without_a_position_weight():
     rows = [_row("up", *SPAN, ann=-0.5, bench=0.2), _row("down", *SPAN)]
     out = _read({"f": _family(rows)}, mean_weight=None, weight_note="the run trades QQQ")

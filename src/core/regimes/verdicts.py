@@ -16,8 +16,8 @@ Per family (``reading``):
 - ``direction_gate_candidate`` (trend families): with-trend and counter-trend each hold
   ``min_trades`` closed trades, with-trend expectancy is higher and the two intervals do not
   overlap. Unclassified trades never count.
-- ``drift_not_edge``: a sufficient bucket returns no more than the run's average position
-  weight times the bucket's benchmark return (Q15).
+- ``drift_not_edge``: a sufficient bucket's profit (a positive annualised return) is no more
+  than the run's average position weight times the bucket's benchmark return (Q15).
 
 **Multiplicity (D21).** Every verdict is reported ``raw`` (the 90% rules above) and ``holm``:
 Holm's step-down correction over one test set per run and label set, at family-wise
@@ -156,7 +156,10 @@ def _noise(rows: list[dict[str, Any]]) -> list[dict]:
 def _drift(rows: list[dict[str, Any]], weight: float | None) -> list[dict]:
     out = []
     for row in rows if weight is not None else []:
+        # "the profit in that bucket is market drift": a losing bucket has none to discount
         if row["ann_return"] is None or row["benchmark_ann_return"] is None:
+            continue
+        if not row["ann_return"] > 0:
             continue
         comparator = weight * row["benchmark_ann_return"]
         if row["ann_return"] <= comparator:

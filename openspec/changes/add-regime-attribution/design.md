@@ -615,7 +615,7 @@ sufficient buckets (5.4), and is computed for every family except the explorator
 | `fragile_concentration` | the run's total P&L is positive and one sufficient bucket holds > 70% of it (`pnl_share`) on < 30% of the labelled days (`time_share`) |
 | `differences_are_noise` | at least two buckets are sufficient and every pair of their 90% intervals overlaps |
 | `direction_gate_candidate` | trend families only: with-trend and counter-trend each hold ≥ `min_trades` closed trades, with-trend expectancy is higher, and the two 90% expectancy intervals do not overlap (`unclassified` trades never count) |
-| `drift_not_edge` | a sufficient bucket's annualised return ≤ the run's mean position weight × the bucket's benchmark annualised return (Q15) |
+| `drift_not_edge` | a sufficient bucket made a profit (annualised return > 0) that is ≤ the run's mean position weight × the bucket's benchmark annualised return (Q15). A losing bucket has no profit to discount, so it is never flagged |
 | `insufficient_evidence` | fewer than two buckets are sufficient, so `no_regime_harm` and `differences_are_noise` cannot fire (Q12); the rules that cite one bucket still can |
 
 - **Trade-view intervals.** Each trade-view row and alignment group gets a 90% i.i.d.
@@ -841,7 +841,7 @@ while the dashboard runs, integration tier `--forked`.
 | D22 | The SPY-only Bollinger volatility effect is an exploratory lead: listed, labelled, never counted toward any verdict. Any paired difference that excludes zero is listed the same way | 4 |
 | D23 | `report_version=3` (opt-in) adds the trade-view intervals and reconciliation, bucket p-values, verdicts (raw and Holm), leads and, for detector reports, the panel; versions 1 and 2 are unchanged | 4 |
 | D24 | "Rated well at that scale": agreement ≥ 0.70 and missed flips ≤ 25% of graded turns (volatility: agreement ≥ 0.70). Pinned constants, set before any phase 4 profile was read (Q18) | 4 |
-| D25 | `drift_not_edge` uses Q15's comparator, the mean position weight over all run days × the bucket's benchmark return, for long and short strategies alike; unavailable (and said so) when 5.6b's eligibility fails | 4 |
+| D25 | `drift_not_edge` uses Q15's comparator, the mean position weight over all run days × the bucket's benchmark return, for long and short strategies alike, and reads profitable buckets only (the spec's "the profit in that bucket is market drift"); unavailable (and said so) when 5.6b's eligibility fails | 4 |
 | D26 | The ground-truth vs detector conclusion is computed by a ground-truth `report_version=3` call that names a stored detector report (`detector_report`), so detector reports never read hindsight; the scorecard is the stored card of that version pair | 4 |
 
 ## 13. Open questions for Allay

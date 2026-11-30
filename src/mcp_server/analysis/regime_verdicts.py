@@ -38,8 +38,8 @@ DEFINITION = (
     "< 30% of labelled days; differences_are_noise: >= 2 sufficient buckets, every pair of "
     "intervals overlapping; direction_gate_candidate: with- and counter-trend each >= "
     "min_trades closed trades, with-trend expectancy higher, 90% expectancy intervals apart; "
-    "drift_not_edge: a sufficient bucket's annualised return <= the run's mean position "
-    "weight x its benchmark return (Q15). Exploratory results (the cross, paired "
+    "drift_not_edge: a sufficient bucket's annualised return > 0 and <= the run's mean "
+    "position weight x its benchmark return (Q15). Exploratory results (the cross, paired "
     "differences) are leads, never verdicts. Detector reports add the panel: a verdict under "
     ">= 3 of the 4 trend definitions holds_across_definitions, else definition_dependent"
 )
