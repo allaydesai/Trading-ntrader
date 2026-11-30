@@ -667,11 +667,8 @@ async def test_version_3_reconciles_trades_and_reports_verdicts(server, store, b
     # the run trades SPY, an ETF: the Q15 comparator is available
     weight = run["verdicts"]["drift_comparator"]["mean_position_weight"]
     assert weight is not None and weight != 0
-    assert (
-        "verdicts" in detector["definitions"]
-        and "hindsight" not in detector
-        or (detector["hindsight"] is False)
-    )
+    assert "verdicts" in detector["definitions"]
+    assert detector["hindsight"] is False
 
 
 async def test_a_trade_count_mismatch_is_reported_not_hidden(server, store, bars):

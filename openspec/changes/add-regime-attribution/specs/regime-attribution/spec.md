@@ -213,9 +213,14 @@ parameters.
 - **THEN** its bucketed closed trades sum to 117 and it reports 1 open trade
 
 #### Scenario: drift
-- **WHEN** a run's return in a sufficient bucket is no higher than its average position
-  weight over the run times the benchmark return in that bucket (Q15)
+- **WHEN** a run made a profit in a sufficient bucket (annualised return above zero) that is
+  no higher than its average position weight over the run times the benchmark return in
+  that bucket (Q15)
 - **THEN** the verdicts include `drift_not_edge` for that bucket
+
+#### Scenario: a losing bucket is not drift
+- **WHEN** a sufficient bucket's annualised return is zero or below
+- **THEN** it is never flagged `drift_not_edge`, whatever the comparator
 
 #### Scenario: verdicts are reported raw and Holm-corrected
 - **WHEN** a run is profiled with `report_version=3`

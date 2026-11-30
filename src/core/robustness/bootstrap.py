@@ -18,6 +18,8 @@ TRADING_DAYS = 252
 #: Below this many trades, intervals are too wide to prove anything (S4.2).
 MIN_TRADES = 30
 CONFIDENCE = 0.95
+#: Resamples per batch in ``statistic_interval``: memory ``INTERVAL_BATCH x n``.
+INTERVAL_BATCH = 200
 
 
 def sharpe(returns: np.ndarray) -> float | None:
@@ -57,6 +59,7 @@ def _interval(
     seed: int,
     resampled: Any = None,
     confidence: float = CONFIDENCE,
+    batch: int | None = None,
 ) -> dict[str, Any]:
     """The point and its interval; ``resampled`` scores a resample when it can be infinite.
 
@@ -74,7 +77,7 @@ def _interval(
     score = stat if resampled is None else (lambda sample: resampled(np.asarray(sample)))
     low, high = _bootstrap(
         data, score, iterations=iterations, seed=seed, open_top=bool(resampled),
-        confidence=confidence,
+        confidence=confidence, batch=batch,
     )  # fmt: skip
     row: dict[str, Any] = {"point": round(point, 6), "low": low, "high": high}
     if resampled is not None:
@@ -90,6 +93,7 @@ def _bootstrap(
     seed: int,
     open_top: bool = False,
     confidence: float = CONFIDENCE,
+    batch: int | None = None,
 ) -> tuple[float | None, float | None]:
     """BCa interval, falling back to percentile when BCa is degenerate (e.g. a constant).
 
@@ -106,6 +110,7 @@ def _bootstrap(
                 method=method,
                 random_state=np.random.default_rng(seed),
                 vectorized=False,
+                batch=batch,
             )
         except Exception:  # noqa: BLE001 - scipy raises several types on degenerate data
             continue
@@ -121,9 +126,14 @@ def statistic_interval(
     data: np.ndarray, statistic: Any, *, iterations: int, seed: int, confidence: float = CONFIDENCE
 ) -> dict[str, Any]:
     """``{point, low, high}``: the seeded i.i.d. interval ``confidence_intervals`` uses (BCa,
-    percentile fallback), for any statistic and confidence level."""
+    percentile fallback), for any statistic and confidence level. Resamples are drawn
+    ``INTERVAL_BATCH`` at a time, so memory stays bounded whatever the sample size (the
+    interval is the same as unbatched)."""
     values = np.asarray(data, dtype=float)
-    return _interval(values, statistic, iterations=iterations, seed=seed, confidence=confidence)
+    return _interval(
+        values, statistic, iterations=iterations, seed=seed, confidence=confidence,
+        batch=INTERVAL_BATCH,
+    )  # fmt: skip
 
 
 def min_track_record_length(

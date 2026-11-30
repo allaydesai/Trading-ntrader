@@ -161,3 +161,24 @@ def test_without_a_stored_trade_count_the_reconciliation_is_unknown():
     view = trade_view([_trade(1.0), _trade(2.0, closed=False)], ["up", "up"], ("up",))
     check = trade_reconciliation(view, total_trades=None, trade_rows=2)
     assert check["reconciles"] is None and check["closed_sum"] == 1
+
+
+def test_the_expectancy_interval_is_batched_and_unchanged_by_it(monkeypatch):
+    """Resamples are drawn in batches (bounded memory); the interval is the unbatched one."""
+    from scipy import stats
+
+    from src.core.robustness import bootstrap as robust
+
+    seen = []
+    real = stats.bootstrap
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("batch"))
+        return real(*args, **kwargs)
+
+    pnls = np.random.default_rng(3).normal(5.0, 10.0, 60)
+    unbatched = robust._interval(pnls, np.mean, iterations=400, seed=0, confidence=0.9)
+    monkeypatch.setattr(robust.stats, "bootstrap", spy)
+    batched = statistic_interval(pnls, np.mean, iterations=400, seed=0, confidence=0.9)
+    assert seen and seen[0] == robust.INTERVAL_BATCH
+    assert batched == unbatched
