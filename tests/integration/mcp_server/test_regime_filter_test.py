@@ -45,7 +45,8 @@ def _present() -> bool:
             ).scalar()
             calendars = conn.execute(
                 text(
-                    "SELECT count(*) FROM regime_calendar_versions WHERE reference IN ('SPY', "
+                    "SELECT count(DISTINCT reference) FROM regime_calendar_versions WHERE "
+                    "reference IN ('SPY', "
                     "'QQQ') AND catalog = 'firstrate-etf' AND label_set = 'detector' "
                     "AND definition_hash = :h"
                 ),

@@ -277,6 +277,20 @@ async def test_a_run_with_too_few_labelled_days_names_the_calendar(server, monke
     assert data["error"]["code"] == "no_labelled_days" and "calendar" in data["error"]["fix"]
 
 
+async def test_a_zero_equity_point_is_refused_not_tested(server, monkeypatch):
+    """A zero equity point makes the next day's return undefined (NaN or inf)."""
+    sleeve, trades = _run()
+    sleeve.equity = sleeve.equity.copy()
+    sleeve.equity.iloc[400] = 0.0
+    monkeypatch.setattr(regime_filter, "load_sleeves", lambda *a, **k: [sleeve])
+    monkeypatch.setattr(regime_filter, "load_trades", lambda session, s: trades)
+    reports = _reports()
+    monkeypatch.setattr(regime_filter, "SyncRegimeReportRepository", reports)
+    data = await _call(server)
+    assert data["ok"] is False and data["error"]["code"] == "undefined_returns"
+    assert reports.stored == []
+
+
 async def test_a_different_mode_does_not_corroborate(server, monkeypatch):
     _wire(monkeypatch, prior=[_prior(symbol="QQQ")])
     data = await _call(server, mode="half")
