@@ -392,9 +392,28 @@ Pure functions over a DataFrame of daily `high`, `low`, `close` indexed by sessi
   side. It is confirmed at *t* only once those 5 later bars exist, so the label at *t* sees
   swings up to *t − 5*. The label is `up` when the latest confirmed swing high and swing low
   are both above the previous ones, `down` when both are below, and otherwise it keeps the
-  previous state. (Mixed structure is not defined in the spec: section 13, Q10.)
+  previous state. (Mixed structure is not defined in the spec: section 13, Q10, resolved: keep
+  the previous state.) As built (phase 3): a swing high is strictly above the 5 highs before it
+  and at least as high as the 5 after it, so a flat top counts once, at its first bar (lows
+  mirror this). A tie between the latest two swings is mixed. The label is `null` until two
+  swing highs and two swing lows are confirmed.
 - `volatility`: 20-session realised volatility (annualised) above its **trailing** 252-session
-  median, computed with data up to *t* only.
+  median, computed with data up to *t* only. As built: the sample sd (ddof 1) of the last 20
+  close-to-close returns × √252, against the median of that value over the 252 sessions
+  ending at *t*; `high` strictly above it. The 272-session warm-up is exactly 20 + 252.
+- **Versions** (phase 3): detector version 2 is the default definition (hash `1928ce24…`).
+  Version 1 (`sma200` only, `7e31564b…`) is reached by setting the four phase 3 rules to
+  `null` (D17); a `null` rule is left out of the stored definition, its hash and the label
+  payload.
+- **Scorecard** (phase 3, `src/core/regimes/scorecard.py`; D11, D15, D16): each trend
+  detector's lag-1 label against each wave scale. *Agreement*: the share of days with both
+  labels on which they match. *Lag at turns*: from the turning point (the extreme, the old
+  leg's last day) to the detector's flip into the new leg's direction, median over the flips
+  found; a flip inside the previous leg is early (negative); a detector still in the old
+  direction that never flips inside the new leg is a *missed flip*; one that showed the new
+  direction through the whole previous leg made no flip and is *held* (neither). *Flips per
+  year*: label changes per 252 labelled sessions (the ground truth's own rate is shown beside
+  it). `volatility` against the ground-truth volatility level, agreement only.
 - **Warm-up**: the first 272 sessions of reference data carry `null` for every detector, so
   the panel shares its days. For SPY, labels start in 2001.
 - **No-lookahead test (spec validation 2)**: for random *t*, perturbing every bar after *t*
@@ -737,6 +756,10 @@ while the dashboard runs, integration tier `--forked`.
 | D11 | Detector scoring uses the lag-1 label, the one a strategy could act on | 3 |
 | D12 | Annualisation is ×252 throughout, the reference's sessions, whatever the traded asset | 2 |
 | D13 | No async repository (approved 2026-11-26, Q13) and no web UI in v1 | all |
+| D15 | Lag at turns is measured from the turning point to the detector's flip (source spec wording). A detector already showing the new direction flipped early (negative lag) or, if it held that direction through the whole previous leg, is counted as `held`: no flip, so neither a lag of 0 nor a miss | 3 |
+| D16 | A stored scorecard records `scorecard_version` (2). A build stores a card whenever a calendar version changes **or** the version pair has no card at the current scorecard version, so pre-phase-3 calendars and cards graded under older rules get one on their next build. Only current-version cards are served. The ten cards stored at `34798e4` (lag from the leg's first day, no version key) stay in the append-only table, unserved | 3 |
+| D17 | Detector version 1 stays reachable by switching the phase 3 rules off (`{"sma50": null, "channel100": null, "swing5": null, "volatility": null}`), not by a separate model: same hash, one-key rows | 3 |
+| D18 | Crossed detector families are named `<detector>/volatility` (buckets `up/high` …); a version 1 calendar keeps the single `sma200` family, so phase 2 reports reproduce | 3 |
 
 ## 13. Open questions for Allay
 
@@ -813,3 +836,12 @@ Allay answered these on 2026-11-26. Each entry keeps the question and records th
     Bollinger runs show `strong_dependence` only in `cross`, whose scale is picked from the
     data (widest up − down gap, minor on SPY, major on QQQ), never in a single family. Does a
     data-picked cross count as "dependence" for the stop rule, or only as a lead for phase 4?
+17. **Known-case reading (phase 3 exit check, 3.7). OPEN.** Implemented and tested as
+    `*/high` > `*/low` **within each trend direction** (`up/high` > `up/low`, `down/high` >
+    `down/low`). It holds for every detector on the buy-and-hold SPY run `b1937b7c`. The spec's
+    wording "higher volatility in the two High buckets than in the two Low buckets" can also be
+    read as every High bucket above every Low bucket. That fails for `sma200`, `sma50` and
+    `channel100`: SPY's `down/low` days (0.18-0.21 annualised) are more volatile than its
+    `up/high` days (0.145-0.153). Same-day labels give the same order, and a deliberate 60-
+    session misalignment collapses the per-direction split, so the failure is the market's
+    (down-trend volatility), not dates. Does the per-direction reading stand?
