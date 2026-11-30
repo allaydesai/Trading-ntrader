@@ -700,6 +700,51 @@ volatility is undefined. The combination is then reported as `null` with `insuff
 and `reason: "zero_volatility"`, naming those runs. The correlation matrix still reports the
 other pairs, with `null` for that run's, as `pf.correlation` already does.
 
+**How it is built (phase 5, 2026-11-29, D27-D30).** All of it is opt-in as
+`report_version=4` (D27): version 3 per run, plus a top-level `multi_run` block when two or
+more runs are given. Versions 1-3 are unchanged (their per-bucket `correlation`, present since
+phase 2, now comes from `pf.correlation` rounded to 4 places, D30). Payload:
+
+```
+correlation: {<family>: {shared_days, overall: {a: {b: r}}, buckets: [{bucket, days,
+              insufficient, matrix | null}]}}                       # every version, 2+ runs
+multi_run: {
+  shared_days, start, end,
+  weights_note,                       # the full-window (hindsight) statement
+  insufficient: bool,
+  reason?: "zero_volatility" | "too_few_shared_days",
+  zero_volatility_runs?: [run_id],    # with reason zero_volatility
+  combination: null | {
+    weights: {run_id: w},             # ∝ 1/sd (ddof 1) over the shared window, sum 1
+    metrics: {total_return, cagr, sharpe_ratio, ..., max_drawdown}   # pf.summary
+    contribution: {return, drawdown}                                 # pf.contribution
+    families: {<family>: {family, rows, unlabelled, total, outcome, differences}}
+  },
+  verdicts: {raw: [uncovered_regime], holm: [uncovered_regime]},
+  loss_buckets: [{family, bucket, runs: {raw: [..], holm: [..]},
+                  combination: null | {mean_daily_return, ci_low, ci_high, insufficient,
+                                       reliable_loss}}]
+}
+```
+
+- **Shared window**: the runs' daily returns (`daily_frame`'s `ret`, the first day from
+  initial capital) inner-joined on UTC dates, as the correlation already is.
+- **Combination**: `R_t = Σ w_i r_i,t` with `pf.check_weights` / `pf.portfolio_returns`;
+  whole-window metrics and contributions from `pf.evaluate` on a unit initial capital.
+- **Profiled as a column** (D28): each deciding family of the calendar gets the run's bucket
+  columns that a mix has (days, time share, annualised return and volatility, Sharpe, worst
+  day, mean daily return, the stationary-bootstrap 90% interval and p-value from the same
+  resampler and seed, trades entered), its outcome and its paired differences. It has no
+  dollar P&L, exposure, benchmark or drift columns, and no `cross` (its scale is picked per
+  run, Q16). A bucket is insufficient under `min_days` shared days or under `min_trades`
+  trades entered by all runs together inside the shared window.
+- **`uncovered_regime`** (D29): per mode, a (family, bucket) in which at least two runs each
+  have a `reliable_loss_bucket` in their own version 3 verdicts (raw reads raw, Holm reads
+  each run's own Holm set, Q19). `loss_buckets` lists every bucket some run loses reliably in,
+  with the combination's row there (`reliable_loss`: sufficient and its interval entirely
+  below zero), the question "does the partner cover it?". The combination's row is
+  descriptive: it gets no Holm correction and no verdict of its own.
+
 ## 7. Filter test (phase 6, `run_regime_filter_test`)
 
 Inputs are a run, a detector bucket and a mode (`half` by default, or `off`). **Ground-truth
@@ -849,6 +894,10 @@ while the dashboard runs, integration tier `--forked`.
 | D24 | "Rated well at that scale": agreement ≥ 0.70 and missed flips ≤ 25% of graded turns (volatility: agreement ≥ 0.70). Pinned constants, set before any phase 4 profile was read (Q18) | 4 |
 | D25 | `drift_not_edge` uses Q15's comparator, the mean position weight over all run days × the bucket's benchmark return, for long and short strategies alike, and reads profitable buckets only (the spec's "the profit in that bucket is market drift"); unavailable (and said so) when 5.6b's eligibility fails | 4 |
 | D26 | The ground-truth vs detector conclusion is computed by a ground-truth `report_version=3` call that names a stored detector report (`detector_report`), so detector reports never read hindsight; the scorecard is the stored card of that version pair | 4 |
+| D27 | `report_version=4` (opt-in) is version 3 per run plus, for two or more runs, the `multi_run` block (section 6); versions 1-3 are unchanged, and a single-run version 4 report is version 3 with its marker. `detector_report` accepts a stored version 3 or 4 detector profile | 5 |
+| D28 | The combination is profiled with the run's interval machinery and sufficiency rule, its trades being every run's trades entered in the shared window; dollar, exposure and drift columns and the data-picked `cross` are left out. A combination that cannot be built (a zero-volatility run, or fewer than two shared days, `too_few_shared_days`) is `null` with `insufficient: true` and the reason | 5 |
+| D29 | `uncovered_regime` reads the spec's "two strategies lose in the same bucket" as two or more runs with a `reliable_loss_bucket` in the same family and bucket, raw and Holm separately; the combination's row there is reported beside it, never a condition of it | 5 |
+| D30 | The per-bucket correlation matrix delegates to `src/core/robustness/portfolio.py` `correlation` (rounded to 4 places) instead of its phase 2 copy; the six stored multi-run reports' correlation recomputes byte for byte | 5 |
 
 ## 13. Open questions for Allay
 

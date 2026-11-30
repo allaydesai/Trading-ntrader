@@ -774,16 +774,37 @@ Decided before phase 4 code (2026-11-29, under Allay's authority; PR #91 and #92
 Acceptance: several runs give a full-period and per-bucket correlation and an equal-risk
 combination profile.
 
-- [ ] 5.1 Unit (failing first): `test_attribution.py`:
+- [x] 5.1 Unit (failing first): `test_attribution.py`:
   - Inner join on shared days.
   - Per-bucket Pearson, `null` + insufficient under `min_days` shared days.
   - Inverse-volatility weights. A zero-volatility run makes the combination `null` with
     `reason: "zero_volatility"`, naming the run.
   - The combination profiled as a column.
   - `uncovered_regime` when two runs lose reliably in the same bucket.
-- [ ] 5.2 Implement it in `attribution.py`, reusing `src/core/robustness/portfolio.py`
+
+      _Done 2026-11-29:_ 11 tests (inner join; correlation overall and per bucket, `null` +
+      `insufficient` under `min_days`; 1/sd weights; a flat run gives a `null` combination
+      naming it and `null` correlation pairs; the combination column against a hand-mixed
+      return; combination sufficiency counts every run's trades; no `cross` in a ground-truth
+      combination; `uncovered_regime` raw and Holm, alone and in different buckets; version 4
+      is version 3 per run). All red on import first.
+- [x] 5.2 Implement it in `attribution.py`, reusing `src/core/robustness/portfolio.py`
       (`correlation`, `portfolio_returns`) rather than duplicating it.
-- [ ] 5.3 Component: a multi-run payload shape, and the full-window-weights note.
+
+      _Done:_ `shared_returns`, `run_correlations` (moved from the glue), `equal_risk_weights`,
+      `multi_run` in `attribution.py` (weights via `pf.check_weights`, the mix via
+      `pf.portfolio_returns`, whole-window metrics via `pf.evaluate`); `uncovered_regimes` in
+      `verdicts.py`; the phase 2 correlation copy in `trade_view.py` now delegates to
+      `pf.correlation` (the six stored multi-run reports recompute byte for byte, D30).
+      Opt-in as `report_version=4` (D27).
+- [x] 5.3 Component: a multi-run payload shape, and the full-window-weights note.
+
+      _Done:_ `tests/component/mcp_server/test_regime_multi_run.py` (6 tests: the version 4
+      payload keys, the definitions' full-window note, the zero-volatility `null`, versions
+      1-3 get the correlation only, the vault note's "Several runs" section) on the new glue
+      `src/mcp_server/analysis/regime_multi_run.py`. Integration through the MCP tool:
+      `test_regime_attribution_tool.py` (version 4 vs 3 on two runs, a single-run version 4,
+      a version 4 ground truth naming a version 4 detector report).
 - [ ] 5.4 Integration exit check: profile both baselines together. File the profile.
 
 ## 6. Phase 6: filter test (gated on 2.13 = go, and only for a flagged strategy and bucket)
