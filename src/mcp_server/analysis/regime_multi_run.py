@@ -27,7 +27,8 @@ DEFINITIONS = {
     "shared days. "
     "It has no dollar P&L, exposure or drift columns, and no cross (the cross's scale is "
     "picked per run, Q16). null with insufficient: true and a reason when it is undefined: "
-    "zero_volatility (naming the runs) or too_few_shared_days. quiet_runs names runs with "
+    "zero_volatility (naming the runs), undefined_returns (a run with a NaN or infinite daily "
+    "return, named) or too_few_shared_days. quiet_runs names runs with "
     "under a tenth of the most volatile run's sd, which the 1/sd weights let dominate",
     "uncovered_regime": "two or more runs each have a reliable_loss_bucket in the same "
     "family and bucket, read raw and Holm separately (each run's own Holm set). "

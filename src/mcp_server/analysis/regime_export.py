@@ -240,7 +240,8 @@ def _correlation_lines(correlation: dict[str, Any]) -> list[str]:
 def _combination_lines(block: dict[str, Any]) -> list[str]:
     mix = block["combination"]
     if mix is None:
-        named = ", ".join(block.get("zero_volatility_runs", [])) or "–"
+        blamed = block.get("zero_volatility_runs") or block.get("undefined_return_runs") or []
+        named = ", ".join(blamed) or "–"
         return [f"Combination: **null** ({block['reason']}; runs: {named})", ""]
     weights = ", ".join(f"{k[:8]} {_cell(v)}" for k, v in mix["weights"].items())
     metrics = mix["metrics"]

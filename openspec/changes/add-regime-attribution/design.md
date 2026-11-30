@@ -712,8 +712,9 @@ multi_run: {
   shared_days, start, end,
   weights_note,                       # the full-window (hindsight) statement
   insufficient: bool,
-  reason?: "zero_volatility" | "too_few_shared_days",
+  reason?: "zero_volatility" | "undefined_returns" | "too_few_shared_days",
   zero_volatility_runs?: [run_id],    # with reason zero_volatility
+  undefined_return_runs?: [run_id],   # with reason undefined_returns (a NaN / inf return)
   quiet_runs?, quiet_note?,           # with a combination: runs under 1/10 of the loudest sd
   combination: null | {
     weights: {run_id: w},             # ∝ 1/sd (ddof 1) over the shared window, sum 1

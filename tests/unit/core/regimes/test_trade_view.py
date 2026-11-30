@@ -190,6 +190,13 @@ def test_a_run_with_an_undefined_return_correlates_with_nothing():
     rng = np.random.default_rng(3)
     broken = rng.normal(0, 0.01, len(days))
     broken[5] = np.nan
+    infinite = broken.copy()
+    infinite[5] = np.inf
+    for values in (broken, infinite):
+        assert correlation(
+            {"broken": _series(values, days), "m": _series(np.linspace(-1, 1, len(days)), days)},
+            {d: "up" for d in days}, ("up",), 5,
+        )["overall"]["broken"]["m"] is None  # fmt: skip
     out = correlation(
         {"broken": _series(broken, days), "moving": _series(rng.normal(0, 0.01, len(days)), days)},
         {d: "up" for d in days}, ("up",), 5,

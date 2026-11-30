@@ -778,6 +778,7 @@ def test_weights_are_inverse_volatility_over_the_shared_window():
     expected = (1 / spread) / (1 / spread).sum()
     assert equal_risk_weights(joined) == {
         "weights": pytest.approx(expected.to_dict()), "zero_volatility_runs": [],
+        "undefined_return_runs": [],
     }  # fmt: skip
     out = _multi(frames, _detector(sessions, flip=150))
     assert out["combination"]["weights"] == pytest.approx(expected.to_dict())
@@ -790,7 +791,7 @@ def test_a_zero_volatility_run_makes_the_combination_null_and_names_the_run():
     returns["flat"] = np.zeros(len(days))
     frames = _frames(days, returns)
     assert equal_risk_weights(shared_returns(frames)) == {
-        "weights": None, "zero_volatility_runs": ["flat"],
+        "weights": None, "zero_volatility_runs": ["flat"], "undefined_return_runs": [],
     }  # fmt: skip
     out = _multi(frames, _detector(sessions, flip=150))
     assert out["combination"] is None
@@ -912,3 +913,15 @@ def test_combination_trades_count_only_entries_on_shared_days():
     out = _multi(frames, _detector(sessions, flip=150), trades=trades)
     up = out["combination"]["families"]["sma200"]["rows"][0]
     assert out["shared_days"] == len(days) - 30 and up["trades_entered"] == 0
+
+
+def test_a_run_with_an_undefined_return_gets_no_weight_and_no_combination():
+    sessions, days, returns = _two_runs()
+    frames = _frames(days, returns)
+    frames["b"].loc[days[5], "ret"] = np.inf  # a day after a zero equity
+    assert equal_risk_weights(shared_returns(frames)) == {
+        "weights": None, "zero_volatility_runs": [], "undefined_return_runs": ["b"],
+    }  # fmt: skip
+    out = _multi(frames, _detector(sessions, flip=150))
+    assert out["combination"] is None and out["insufficient"] is True
+    assert out["reason"] == "undefined_returns" and out["undefined_return_runs"] == ["b"]

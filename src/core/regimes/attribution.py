@@ -633,14 +633,21 @@ def run_correlations(
 
 
 def equal_risk_weights(returns: pd.DataFrame) -> dict[str, Any]:
-    """Weights proportional to 1 / sd (ddof 1) of each column, normalised; ``None`` and the
-    runs to blame when any column's sd is zero (or undefined), so no weight is computed."""
+    """Weights proportional to 1 / sd (ddof 1) of each column, normalised. ``None``, and the
+    runs to blame, when a column has an undefined (non-finite) return, which pandas would
+    skip in the sd and carry into the mix, or when its sd is zero: no weight is computed."""
+    undefined = [str(c) for c in returns.columns if not np.isfinite(returns[c]).all()]
     spread = returns.std(ddof=1)
-    flat = [str(name) for name, sd in spread.items() if not (math.isfinite(sd) and sd > 0)]
-    if flat:
-        return {"weights": None, "zero_volatility_runs": flat}
+    flat = [
+        str(name)
+        for name, sd in spread.items()
+        if str(name) not in undefined and not (math.isfinite(sd) and sd > 0)
+    ]
+    found = {"zero_volatility_runs": flat, "undefined_return_runs": undefined}
+    if flat or undefined:
+        return {"weights": None, **found}
     inverse = {str(name): 1.0 / float(sd) for name, sd in spread.items()}
-    return {"weights": pf.check_weights(inverse, returns.columns), "zero_volatility_runs": []}
+    return {"weights": pf.check_weights(inverse, returns.columns), **found}
 
 
 def _mix_family(
@@ -770,6 +777,9 @@ def multi_run(
     weights = equal_risk_weights(joined) if len(days) >= 2 else None
     if weights is None:
         out |= {"insufficient": True, "reason": "too_few_shared_days", "combination": None}
+    elif weights["undefined_return_runs"]:
+        out |= {"insufficient": True, "reason": "undefined_returns", "combination": None}
+        out["undefined_return_runs"] = weights["undefined_return_runs"]
     elif weights["weights"] is None:
         out |= {"insufficient": True, "reason": "zero_volatility", "combination": None}
         out["zero_volatility_runs"] = weights["zero_volatility_runs"]

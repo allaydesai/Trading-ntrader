@@ -103,7 +103,7 @@ def test_version_4_payload_has_correlation_per_bucket_and_the_combination_column
                 "trades_entered", "sharpe"} <= set(row)  # fmt: skip
         assert "pnl" not in row and "drift_return" not in row
     assert set(block["verdicts"]) == {"raw", "holm"}
-    json.dumps(to_jsonable(out))  # storable as the report's JSON
+    json.dumps(to_jsonable(out), allow_nan=False)  # storable as the report's JSON
 
 
 def test_the_definitions_state_that_the_weights_use_the_full_window():
