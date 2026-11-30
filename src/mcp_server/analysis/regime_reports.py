@@ -156,7 +156,8 @@ def _check_params(min_days: int, min_trades: int, samples: int, seed: int) -> No
 
 
 def _check_report_version(report_version: int) -> None:
-    if report_version not in REPORT_VERSIONS:
+    # Strict int: True == 1 and 2.0 == 2 would otherwise pass the membership test.
+    if type(report_version) is not int or report_version not in REPORT_VERSIONS:
         raise ToolFailure(
             "invalid_report_version",
             f"Unknown report_version {report_version}.",

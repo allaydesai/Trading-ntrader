@@ -33,6 +33,7 @@ from src.db.models.trade import Trade
 from src.db.models.trading_session import TradingSession
 from src.mcp_server.analysis import regime_calendar, regime_export, regime_reports
 from src.mcp_server.context import ServerContext
+from src.mcp_server.errors import ToolFailure
 from src.mcp_server.server import build_server
 from src.mcp_server.settings import McpSettings
 from tests.integration.mcp_server.conftest import requires_postgres
@@ -575,3 +576,12 @@ async def test_a_detector_report_version_2_carries_no_stop_rule_definition(serve
     data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 2})
     assert data["ok"] is True and data["report_version"] == 2
     assert "stop_rule" not in data["definitions"] and "stop_rule" not in data["runs"][0]
+
+
+@pytest.mark.parametrize("bad", [True, 2.0, "2"])
+def test_a_non_int_report_version_is_a_structured_refusal(bad):
+    """Direct callers get invalid_report_version, never a bare ValueError or a silent v1;
+    the check runs before any database read."""
+    with pytest.raises(ToolFailure) as refused:
+        regime_reports.run_regime_attribution(["any"], report_version=bad)
+    assert refused.value.code == "invalid_report_version"

@@ -228,9 +228,9 @@ def test_strong_dependence_in_the_cross_alone_is_exploratory_not_dependence():
 
 
 def test_an_insufficient_family_without_dependence_is_insufficient_evidence():
-    out = _reading(_families(leg_minor="insufficient_evidence", ranging="no_dependence"))
+    out = _reading(_all(leg_minor="insufficient_evidence", ranging="no_dependence"))
     assert out["verdict"] == "insufficient_evidence"
-    assert out["insufficient_families"] == ["leg_minor"]
+    assert out["insufficient_families"] == ["leg_minor"] and out["missing_families"] == []
 
 
 def test_missing_deciding_families_are_insufficient_evidence_never_no_dependence():
