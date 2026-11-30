@@ -328,6 +328,90 @@ the cent.
       drift ≈ the bucket's return (|excess| ≤ 1.1% a year in every bucket, against up to
       ±75% with ±1 drift), so every bucket's P&L is the exposure held there; see Q15.
 
+## 2c. Allay's decisions and the last two evidence runs (Allay, 2026-11-27 7:31 PM ET)
+
+Allay: "Go with all five recommendations": (1) Q16, a scale × volatility result is not
+dependence for the stop rule on its own, only an exploratory lead for phase 4; (2) Q15,
+phase 4's `drift_not_edge` uses the run's average weight × each bucket's market return;
+(3) extend the long-only SMA run to 2001; (4) add IWM to settle the volatility effect;
+(5) GO for phases 3-6 after (3) and (4). Phase 3 is not started here.
+
+- [x] 2c.1 Record Q15 and Q16 in `design.md` (section 13; 5.4, 5.6b and the section 8 table)
+      and the spec delta. Q15 is a phase 4 rule: documented only.
+- [x] 2c.2 Q16 in code, opt-in: `run_regime_attribution(report_version=2)` adds each
+      ground-truth run's `stop_rule` verdict over the five single families and flags `cross`
+      `exploratory: true`; the vault note marks it. Tests: unit `test_bootstrap.py` (the
+      verdict, the cross never counts), `test_attribution.py` (version 1 = the golden phase
+      2 digest; version 2 moves no family but the cross flag; detector unchanged; unknown
+      version refused); integration `test_regime_attribution_tool.py` (no key by default,
+      recorded in `params`, not an override, `invalid_report_version`, the vault note).
+      Code `0e2e07f`. A rerun of the stored `de90d577` / `5072d9b1` at that code equals the
+      stored payloads byte for byte (rows `7d822649` / `013a4ff9`, kept, append-only).
+      Version 2 reports (ground truth, code `520c9d8`, after the review fix that reads the
+      profile's own family map and adds `missing_families`): `8a12e455` `66d0e7aa`,
+      `b9ead99e` `ffc87d0c`, `e398e7d9` `95535df7`, `c4c9c098` `b1235e95`, `614f5d10`
+      `d99287c1`, `0fb0d72f` `739e4ca7`, `2ad76f56` `6b833e08`. Their verdicts match the 2b
+      reading. Earlier version 2 rows at `0e2e07f` (`4575f1ac`, `b6139ae8`, `276b63d0`,
+      `e8a736bc`, `4f3855ba`, `5d8167ab`, `c4ebb633`) have the same verdicts and stay in the
+      append-only table, superseded.
+- [x] 2c.3 **Long-only SPY 2001-2025.** Run **`e398e7d9-2470-4e71-a866-8d61ad02e0a1`**
+      through the CLI (`backtest run --symbol SPY --strategy sma_crossover_long_only
+      --catalog firstrate-etf --timeframe 1-day --start 2001-01-01 --end 2025-12-31`) from a
+      clean tree at `59250c6`, strategies `028db77`, the `b9ead99e` config (SMA 10 / 20,
+      `position_size_pct` 10, `portfolio_value` 10,000,000, `1-DAY-LAST`, fill seed 42,
+      `mark_to_market`): 150 closed trades, 0 open, +9.48% (+0.37% a year). Reports (code
+      `0e2e07f`): ground truth side `28fd557f`, position `4b5be7b8`, version 2 `95535df7`;
+      `sma200` side `2f95a596`, position `bb47f5d3`. **All five single families
+      `strong_dependence`**, with 25-46 trades entered in every down leg, so the 2015-2025
+      `insufficient_evidence` at minor and intermediate is resolved (Q12):
+      - minor: up +3.3% / down −5.0% a year; up − down +3.3 bp/day [+3.0, +3.6]
+      - intermediate: up +2.1% / down −3.1%; +2.1 bp [+1.7, +2.4]
+      - major: up +1.1% / down −1.6%; +1.1 bp [+0.7, +1.4]
+      - ranging: ranging −0.8% / not ranging +1.5%; −0.9 bp [−1.2, −0.6]
+      - volatility: high −1.0% / low +1.6%; **high − low −1.0 bp [−1.3, −0.8]**
+      - `cross` (minor × volatility, exploratory): `strong_dependence`; down/low insufficient
+        (5 trades)
+      - `sma200` (lag 1): `no_dependence` (up +0.4%, down +0.2%; 103 / 47 trades)
+      - drift, whole run: ±1 side +3.8% a year against +0.4% earned (bucket excess −30.9% …
+        +47.8%); position-scaled +0.4%, mean weight +0.062, excess ≈ 0 (−0.005% … −0.003%).
+        Circular, as 2b.1: the trend follower and the labels share the price path.
+- [x] 2c.4 **IWM Bollinger baseline.** Waited on the strategies precision fix: strategies
+      PR #10 (`fecc728`, tick-driven bracket snapping) and Trading-ntrader PR #90
+      (`1bf74b8`, real instrument ticks), merged into this branch at `546d605`; the
+      submodule is at main's pin `fecc728`.
+  - Fidelity first: `c4c9c098`'s config over its own window, run
+        **`a91f9f8a-ddf4-444c-9bf6-0fed9dec425d`**: 117 closed + 1 open, −6.10%, the same
+        `config_hash` and trades and equity curve identical to the reference run
+        `92c867d2` (post-fix, strategies `67426e5`). (`c4c9c098` itself, at strategies `000532f`, is −6.19%.)
+  - IWM **`2ad76f56-1a7c-4a25-988a-8bc640a0261b`**: `c4c9c098`'s config (`portfolio_value`
+        10,000,000, other parameters default, `1-DAY-LAST`, fill seed 42), 2001-06-27 (IWM's
+        first `sma200` label) → 2025-12-31, the same end as `614f5d10` / `0fb0d72f`, from a
+        clean tree at `546d605`: 206 closed trades + 1 open, +15.62% (+0.67% a year), no
+        order rejected. Profiled against IWM's own calendar (ground truth v1 / detector v1,
+        build 1). Reports: ground truth side `9a535c72`, position `b96ed91e`, version 2
+        `6b833e08`; `sma200` side `37aac65e`, position `77a72872`, version 2 `70e4dff3`.
+        Every family reconciles.
+  - Outcomes: all five single families `no_dependence`; `cross` (intermediate ×
+        volatility, exploratory) `no_dependence` (down/low insufficient, 19 trades);
+        `sma200` `no_dependence`; version 2 verdict **no_dependence**. Up − down,
+        bp/day: minor −0.2 [−1.6, +1.2], intermediate +0.2 [−1.0, +1.4], major −0.2
+        [−1.3, +1.0]; ranging − not ranging +0.9 [−0.2, +1.8].
+  - **High − low volatility −0.15 bp/day [−1.23, +0.76]: the effect does not hold on
+        IWM** (high +0.5% a year, low +0.9%).
+  - Drift, whole run: ±1 side +2.8% a year against +0.7% earned (bucket excess −10.8% …
+        +8.8%); position-scaled +0.75%, mean weight −0.026, excess −0.4% … +0.6%.
+  - **Ignore run `5cbfad52-2985-442e-b6a3-d85836d93a63`**, the broken pre-fix IWM run at
+        strategies `028db77` (bracket exits rejected: 2 dp prices on a 3 dp instrument, so
+        its one entry never closed). It stays in the append-only DB.
+- [x] 2c.5 Vault export (no vault is configured on the VPS, as in 2.12): fifteen reports
+      written with `export_regime_report` to `~/.ntrader/regime/vault/Lab/results/`
+      (`<slug>.regime.{json,md}`): `sma-long-spy-2001-2025-{gt,gt-position,gt-v2,sma200,
+      sma200-position}`, `bollinger-iwm-2001-2025-{gt,gt-position,gt-v2,sma200,
+      sma200-position}`, and the version 2 reports `sma-short-spy-2015-2025-gt-v2`,
+      `sma-long-spy-2015-2025-gt-v2`, `bollinger-spy-2015-2025-gt-v2`,
+      `bollinger-spy-2001-2025-gt-v2`, `bollinger-qqq-2001-2025-gt-v2`. Allay's vault copy is
+      one `export_results(regime_report=...)` call per report on the Mac.
+
 > ### ⛔ PHASE-2 STOP RULE
 >
 > Stop after 2.12 and report the ground-truth profiles of the trend and mean-reversion
@@ -343,7 +427,10 @@ the cent.
 > **Phases 3-6 are gated on Allay's explicit go-ahead**, whatever the result. Record the
 > reading and Allay's decision (date, outcome) in this file before ticking 2.13.
 
-- [ ] 2.13 Stop-rule decision recorded: _outcome_, _date_, _Allay's go/stop_.
+- [x] 2.13 Stop-rule decision recorded: **the stop rule did not fire** (under
+      `report_version=2`, Q16 and Q15 applied: every trend baseline shows dependence in
+      single families; every Bollinger run, IWM included, shows none). **GO per Allay, Nov
+      27 2026 7:31 PM ET** for phases 3-6. The final reading is the last one below.
       _Reading, 2026-11-27 (awaiting Allay's go/stop):_
       - **Trend, SMA crossover `8a12e455` (short-only): dependence.** `strong_dependence` at
         the minor and intermediate scales (up-leg interval below zero, down-leg above; minor
@@ -381,6 +468,32 @@ the cent.
         mean-reversion runs do too, in `cross` only (Q16). The long-only minor and
         intermediate scales are `insufficient_evidence`: per Q12, extend its history (SPY
         from 2001) or add an instrument before reading them as "no dependence".
+
+      _Final reading with Allay's Q16 rule and the 2c evidence (IWM added 2026-11-29):_ S = `strong_dependence`, N =
+      `no_dependence`, I = `insufficient_evidence`; `cross` is exploratory (Q16) and is not
+      in the verdict, which is computed by `report_version=2`.
+
+      | Baseline | minor | interm. | major | ranging | vol | cross (expl.) | sma200 | Verdict |
+      |---|---|---|---|---|---|---|---|---|
+      | SMA short-only `8a12e455` | S | S | N | N | N | I (minor) | I | dependence |
+      | SMA long-only 2015-25 `b9ead99e` | I | I | S | S | S | I (major) | I | dependence |
+      | SMA long-only 2001-25 `e398e7d9` | S | S | S | S | S | S (minor) | N | dependence |
+      | Bollinger SPY 2015-25 `c4c9c098` | N | N | N | N | N | N (major) | N | no dependence |
+      | Bollinger SPY 2001-25 `614f5d10` | N | N | N | N | N | S (minor) | N | no dependence |
+      | Bollinger QQQ 2001-25 `0fb0d72f` | N | N | N | N | N | S (major) | N | no dependence |
+      | Bollinger IWM 2001-25 `2ad76f56` | N | N | N | N | N | N (interm.) | N | no dependence |
+
+      High − low volatility, mean daily return (90% interval): Bollinger SPY 2015-25 +2.5 bp
+      [+0.6, +4.5]; SPY 2001-25 +1.4 bp [+0.4, +2.4]; QQQ −0.1 bp [−1.2, +1.0]; IWM −0.15 bp [−1.2, +0.8].
+      Long-only 2001-25 −1.0 bp [−1.3, −0.8] (trend, circular).
+
+      - **Stop rule: does not fire.** Every trend baseline shows dependence in single
+        families (circular in part). Under Q16 the mean-reversion runs show **no
+        dependence**: their only `strong_dependence` was the exploratory cross, a lead for
+        phase 4. The Bollinger volatility difference holds on SPY only: not on QQQ, and
+        not on IWM (−0.15 bp, interval spanning zero), so it is read as SPY-specific, a
+        lead for phase 4 at most.
+      - **GO per Allay, Nov 27 2026 7:31 PM ET** (2.13).
 
 
 ## 3. Phase 3: detector panel and scorecard (gated on 2.13 = go)

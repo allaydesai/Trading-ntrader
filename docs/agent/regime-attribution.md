@@ -3,7 +3,8 @@
 The design and plan are the OpenSpec change `openspec/changes/add-regime-attribution/`
 (`design.md`, `tasks.md`). This page is the working summary of what is built. Phase 1 (the
 calendar) and phase 2 (the daily-view regime profile, `run_regime_attribution`) are built;
-phases 3-6 wait on Allay's go-ahead at the phase 2 stop rule.
+the phase 2 stop rule did not fire, and Allay gave the GO for phases 3-6 on 2026-11-27
+(tasks.md 2.13; not started yet).
 
 ## Calendar
 
@@ -78,6 +79,23 @@ the same hashes as SPY ground truth v2 and detector v1 (ER < 0.2, 3 / 6 / 12 × 
 QQQ's own frozen volatility median 0.1778 (SPY 0.1372). Detector labels start 2001-03-27.
 Legs (up / down, median sessions): minor 98 / 99, 22; intermediate 37 / 38, 76; major 8 / 9,
 289. Ranging share 47.9%.
+
+## IWM data
+
+`firstrate-etf` IWM daily bars run 2000-05-30 → 2026-05-01 (6,520 sessions, stamped like
+SPY's). Unlike SPY and QQQ (2 dp), they are priced to **3 dp** (TQQQ 4 dp). IWM ground truth
+v1 and detector v1 (built 2026-11-27, phase 2c, at `59250c6`; a second build is
+`up_to_date`) are the default definitions, the SPY v2 / v1 hashes, with IWM's own frozen
+volatility median 0.19065. Detector labels start 2001-06-27. Legs (up / down, median
+sessions): minor 105 / 105, 23; intermediate 36 / 37, 77; major 8 / 9, 284. Ranging share
+50.9%.
+
+**Broken run, ignore it:** `5cbfad52-2985-442e-b6a3-d85836d93a63` (Bollinger Reversal on
+IWM, 2001-06-27 → 2026-05-01, strategies `028db77`). That strategy version rounded equity
+bracket prices to 2 dp, so Nautilus rejected both exits ("Invalid trigger price precision
+... was 2 when IWM.ARCA price precision is 3") and its one entry stayed open for 25 years.
+It stays in the append-only DB. Strategies `fecc728` snaps brackets to the instrument's
+tick; the IWM baseline is `2ad76f56` (tasks.md 2c.4).
 
 ## Futures data (ES, NQ)
 
@@ -186,6 +204,14 @@ only).
   sufficient bucket's interval is entirely below zero and another's entirely above;
   `no_dependence` with ≥ 2 sufficient buckets otherwise; `insufficient_evidence` with < 2.
   The difference intervals are reported beside it; they do not change the outcome.
+- **Stop-rule verdict (phase 2c, opt-in).** `report_version=2` adds each ground-truth run's
+  `stop_rule`: `dependence` when any single family (the three leg scales, ranging,
+  volatility) is `strong_dependence`, else `insufficient_evidence` when any is, else
+  `no_dependence`. `cross` keeps its rows and outcome but gets `exploratory: true` and never
+  counts (design.md Q16, Allay 2026-11-27); the vault note says so on the cross heading and
+  prints the verdict line. A default call (version 1) stores exactly the phase 2 payload,
+  with no `report_version` key. Like `drift_scaling`, it is recorded in `params`, not as an
+  override.
 - **Descriptive extras** (no verdict reads them in phase 2; the fixed verdicts are phase 4):
   trade view (closed trades by entry-day label, open counted apart), with / counter-trend /
   unclassified split for trend families, and for 2+ runs Pearson correlation on shared days,
@@ -197,4 +223,20 @@ only).
   `export_results(slug, regime_report=<id>)` writes `<slug>.regime.json` and `.regime.md`;
   ground truth carries `hindsight: true` and the stamp.
 
-The phase 2 baseline profiles and the stop-rule reading are recorded in `tasks.md` (2.12-2.13).
+The phase 2 baseline profiles and the stop-rule reading are recorded in `tasks.md`
+(2.12-2.13, 2b, 2c). Final reading (ground truth, `report_version=2`; S
+`strong_dependence`, N `no_dependence`, I `insufficient_evidence`; `cross` exploratory, not in
+the verdict; `sma200` lag 1):
+
+| Baseline | minor | interm. | major | ranging | vol | cross | sma200 | Verdict | High − low vol, bp/day [90%] |
+|---|---|---|---|---|---|---|---|---|---|
+| SMA short-only SPY 2015-25 `8a12e455` | S | S | N | N | N | I | I | dependence | +0.0 [−0.5, +0.5] |
+| SMA long-only SPY 2015-25 `b9ead99e` | I | I | S | S | S | I | I | dependence | −1.4 [−1.8, −0.9] |
+| SMA long-only SPY 2001-25 `e398e7d9` | S | S | S | S | S | S | N | dependence | −1.0 [−1.3, −0.8] |
+| Bollinger SPY 2015-25 `c4c9c098` | N | N | N | N | N | N | N | no dependence | +2.5 [+0.6, +4.5] |
+| Bollinger SPY 2001-25 `614f5d10` | N | N | N | N | N | S | N | no dependence | +1.4 [+0.4, +2.4] |
+| Bollinger QQQ 2001-25 `0fb0d72f` | N | N | N | N | N | S | N | no dependence | −0.1 [−1.2, +1.0] |
+| Bollinger IWM 2001-25 `2ad76f56` | N | N | N | N | N | N | N | no dependence | −0.15 [−1.2, +0.8] |
+
+The stop rule did not fire (trend baselines; partly circular). The Bollinger volatility
+effect holds on SPY only. Allay's GO for phases 3-6: 2026-11-27 7:31 PM ET.

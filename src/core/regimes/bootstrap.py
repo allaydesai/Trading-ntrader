@@ -18,6 +18,7 @@ Ten sessions (two weeks) is the spec's block size; geometric lengths make the re
 series stationary, which a fixed block length does not.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -213,4 +214,46 @@ def dependence_outcome(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "below_zero": below,
         "above_zero": above,
         "insufficient_buckets": [r["bucket"] for r in rows if r["insufficient"]],
+    }
+
+
+#: Families read as leads, never as stop-rule evidence (design.md Q16, Allay 2026-11-27):
+#: the cross's scale is picked from the data, so its outcome is reported, not counted.
+EXPLORATORY_FAMILIES = ("cross",)
+
+
+def stop_rule_reading(
+    families: dict[str, dict[str, Any]], deciding_families: Iterable[str]
+) -> dict[str, Any]:
+    """One run's stop-rule verdict over its ground-truth families (design.md 5.4, Q16).
+
+    ``deciding_families`` are the single label families the profile computes (the caller
+    passes its own family map, so the set is pinned to the code). ``dependence`` when one
+    has ``strong_dependence``; otherwise ``insufficient_evidence`` when one lacks evidence or
+    is missing (Q12: never read as no dependence); otherwise ``no_dependence``. The
+    exploratory families are listed apart and move nothing.
+    """
+    names = list(deciding_families)
+    deciding = {n: families[n]["outcome"]["outcome"] for n in names if n in families}
+    missing = [n for n in names if n not in families]
+    dependent = [n for n, o in deciding.items() if o == "strong_dependence"]
+    insufficient = [n for n, o in deciding.items() if o == "insufficient_evidence"]
+    if dependent:
+        verdict = "dependence"
+    elif insufficient or missing or not deciding:
+        verdict = "insufficient_evidence"
+    else:
+        verdict = "no_dependence"
+    exploratory = {
+        name: {"outcome": family["outcome"]["outcome"], "scale": family.get("scale")}
+        for name, family in families.items()
+        if name in EXPLORATORY_FAMILIES
+    }
+    return {
+        "verdict": verdict,
+        "deciding": deciding,
+        "dependent_families": dependent,
+        "insufficient_families": insufficient,
+        "missing_families": missing,
+        "exploratory": exploratory,
     }
