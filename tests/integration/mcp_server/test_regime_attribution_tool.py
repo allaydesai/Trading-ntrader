@@ -208,7 +208,8 @@ async def test_payload_records_versions_hash_params_and_overrides(server, store,
     family = run["families"]["sma200"]
     assert family["reconciliation"]["reconciles"] is True
     with store() as session:
-        row = session.scalars(select(RegimeReport)).one()
+        # The build stored the calendar's scorecard; the profile is the one other report.
+        row = session.scalars(select(RegimeReport).where(RegimeReport.kind == "profile")).one()
         assert str(row.report_id) == data["report_id"]
         assert row.calendar_version_ids == [{"version_id": calendar["version_id"], "build_no": 1}]
         assert row.labels_hash == data["labels_hash"] and row.hindsight is False

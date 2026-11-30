@@ -235,6 +235,15 @@ class SyncRegimeReportRepository:
         self.session.flush()
         return row
 
+    def latest_scorecard(self, version_ids: list[int]) -> RegimeReport | None:
+        """The newest scorecard report that read every one of ``version_ids``."""
+        stmt = select(RegimeReport).where(RegimeReport.kind == "scorecard")
+        for version_id in version_ids:
+            stmt = stmt.where(
+                RegimeReport.calendar_version_ids.contains([{"version_id": version_id}])
+            )
+        return self.session.scalars(stmt.order_by(RegimeReport.id.desc()).limit(1)).first()
+
     def find_report(self, report_id: UUID) -> RegimeReport | None:
         """A stored report by its public id."""
         stmt = select(RegimeReport).where(RegimeReport.report_id == report_id)

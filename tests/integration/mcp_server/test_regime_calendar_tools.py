@@ -14,12 +14,18 @@ import numpy as np
 import pandas as pd
 import pytest
 from mcp import Client
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 
 from src.config import get_settings
+from src.core.regimes.scorecard import scorecard
 from src.db.base import Base
-from src.db.models.regime import RegimeCalendarBuild, RegimeCalendarVersion, RegimeLabel
+from src.db.models.regime import (
+    RegimeCalendarBuild,
+    RegimeCalendarVersion,
+    RegimeLabel,
+    RegimeReport,
+)
 from src.db.repositories.regime_repository_sync import SyncRegimeRepository
 from src.mcp_server.analysis import regime_calendar
 from src.mcp_server.context import ServerContext
@@ -29,7 +35,12 @@ from tests.integration.mcp_server.conftest import requires_postgres
 
 pytestmark = [pytest.mark.integration, requires_postgres]
 
-TABLES = [t.__table__ for t in (RegimeCalendarVersion, RegimeLabel, RegimeCalendarBuild)]
+TABLES = [
+    t.__table__ for t in (RegimeCalendarVersion, RegimeLabel, RegimeCalendarBuild, RegimeReport)
+]
+#: Detector version 1 (``sma200`` only), as stored for SPY, QQQ, IWM, ES and NQ.
+DETECTOR_V1 = {"sma50": None, "channel100": None, "swing5": None, "volatility": None}
+PANEL = ["sma200", "sma50", "channel100", "swing5", "volatility"]
 
 
 def _postgres_url() -> str | None:
@@ -294,7 +305,7 @@ async def test_read_as_of_an_earlier_build(server, store, bars):
         ("build_regime_calendar", {"definition_overrides": {"x": {}}}, "invalid_definition"),
         (
             "build_regime_calendar",
-            {"definition_overrides": {"detector": {"sma50": {}}}},
+            {"definition_overrides": {"detector": {"sma20": {}}}},
             "invalid_definition",
         ),  # fmt: skip
         ("build_regime_calendar", {"new_revision": True}, "invalid_revision"),
@@ -355,3 +366,134 @@ async def test_too_short_a_history_is_refused_with_a_fix(server, store, bars):
     data = await _call(server, "build_regime_calendar")
     assert data["error"]["code"] == "too_few_sessions"
     assert "15" in data["error"]["message"] and data["error"]["fix"]
+
+
+def _scorecards(store) -> list[RegimeReport]:
+    with store() as session:
+        stmt = select(RegimeReport).where(RegimeReport.kind == "scorecard")
+        return list(session.scalars(stmt.order_by(RegimeReport.id)))
+
+
+async def test_default_detector_is_the_version_2_panel(server, store, bars):
+    data = await _call(server, "build_regime_calendar")
+    detector = data["versions"]["detector"]
+    assert sorted(k for k in detector["definition"] if k in PANEL) == sorted(PANEL)
+    rows = _snapshot(store, "detector")
+    assert all(sorted(labels) == sorted(PANEL) for _, labels, _, _ in rows)
+    assert all(v is None for _, labels, _, _ in rows[:272] for v in labels.values())
+    assert all(v is not None for v in rows[272][1].values())
+
+
+async def test_detector_version_1_stays_reproducible_beside_version_2(server, store, bars):
+    """A stored sma200-only v1 keeps verifying and extending with one-key rows."""
+    full = make_bars(760)
+    bars["frame"] = full.iloc[:700]
+    v1_args = {"definition_overrides": {"detector": DETECTOR_V1}}
+    first = await _call(server, "build_regime_calendar", v1_args)
+    assert first["versions"]["detector"]["definition"] == {
+        "label_set": "detector", "sma200": {"window": 200}, "warmup_sessions": 272,
+    }  # fmt: skip
+    v1_before = _snapshot(store, "detector", 1)
+    v2 = await _call(server, "build_regime_calendar")
+    assert (v2["versions"]["detector"]["version"], v2["versions"]["detector"]["action"]) == (
+        2, "created",
+    )  # fmt: skip
+    assert v2["versions"]["ground_truth"]["action"] == "up_to_date"
+    # The v2 panel's sma200 is the v1 rule: the same labels on every day.
+    assert [lab["sma200"] for _, lab, _, _ in _snapshot(store, "detector", 2)] == [
+        lab["sma200"] for _, lab, _, _ in v1_before
+    ]
+    bars["frame"] = full
+    again = await _call(server, "build_regime_calendar", v1_args)
+    assert again["versions"]["detector"]["action"] == "appended"
+    after = _snapshot(store, "detector", 1)
+    assert after[:700] == v1_before
+    assert all(list(lab) == ["sma200"] for _, lab, _, _ in after)
+
+
+async def test_build_stores_a_scorecard_when_a_version_changes(server, store, bars):
+    data = await _call(server, "build_regime_calendar")
+    cards = _scorecards(store)
+    assert len(cards) == 1
+    card = cards[0]
+    assert data["scorecard"]["report_id"] == str(card.report_id)
+    ids = {v["label_set"]: v for v in (data["versions"]["ground_truth"],
+                                       data["versions"]["detector"])}  # fmt: skip
+    assert card.hindsight is True and card.label_set is None and card.run_ids == []
+    assert len(card.calendar_version_ids) == 2
+    assert all(entry["build_no"] == 1 for entry in card.calendar_version_ids)
+    result = card.result
+    assert result["kind"] == "scorecard" and result["hindsight"] is True
+    assert result["stamp"] == "hindsight, not tradeable"
+    assert result["lag_days"] == 1
+    assert {c["label_set"]: c["version"] for c in result["calendar"]} == {
+        ls: v["version"] for ls, v in ids.items()
+    }
+    assert sorted(result["trend"]) == sorted(PANEL[:4])
+    for graded in result["trend"].values():
+        assert sorted(graded["scales"]) == ["intermediate", "major", "minor"]
+    assert set(result["volatility"]) == {"days", "agreement"}
+    # The stored card is the core scorecard of the stored rows.
+    truth, detector = _snapshot(store, "ground_truth"), _snapshot(store, "detector")
+    expected = scorecard(
+        [r[0] for r in truth], [r[1] for r in truth], [r[0] for r in detector],
+        [r[1] for r in detector], lag=1,
+    )  # fmt: skip
+    assert result["trend"]["swing5"]["scales"]["minor"] == pytest.approx(
+        expected["trend"]["swing5"]["scales"]["minor"]
+    )
+    assert result["volatility"] == pytest.approx(expected["volatility"])
+
+
+async def test_no_new_scorecard_when_nothing_changed(server, store, bars):
+    await _call(server, "build_regime_calendar")
+    data = await _call(server, "build_regime_calendar")
+    assert data["scorecard"] is None
+    assert len(_scorecards(store)) == 1
+
+
+async def test_extended_build_stores_a_scorecard_at_the_new_builds(server, store, bars):
+    full = make_bars(760)
+    bars["frame"] = full.iloc[:700]
+    await _call(server, "build_regime_calendar")
+    bars["frame"] = full
+    await _call(server, "build_regime_calendar")
+    cards = _scorecards(store)
+    assert len(cards) == 2
+    assert {e["build_no"] for e in cards[-1].calendar_version_ids} == {2}
+    assert cards[-1].result["sessions"] > cards[0].result["sessions"]
+
+
+async def test_version_1_detector_scorecard_grades_sma200_only(server, store, bars):
+    await _call(
+        server, "build_regime_calendar", {"definition_overrides": {"detector": DETECTOR_V1}}
+    )
+    result = _scorecards(store)[0].result
+    assert list(result["trend"]) == ["sma200"] and result["volatility"] is None
+
+
+async def test_get_regime_scorecard_reads_the_latest_card(server, store, bars):
+    full = make_bars(760)
+    bars["frame"] = full.iloc[:700]
+    await _call(server, "build_regime_calendar")
+    bars["frame"] = full
+    await _call(server, "build_regime_calendar")
+    data = await _call(server, "get_regime_scorecard")
+    assert data["ok"] is True and data["hindsight"] is True
+    assert data["report_id"] == str(_scorecards(store)[-1].report_id)
+    assert {c["build_no"] for c in data["calendar"]} == {2}
+    pinned = await _call(server, "get_regime_scorecard", {"detector_version": 1})
+    assert pinned["report_id"] == data["report_id"]
+
+
+async def test_get_regime_scorecard_refuses_a_pair_no_build_graded(server, store, bars):
+    await _call(server, "build_regime_calendar")  # ground truth v1 x detector v1
+    detector_150 = {"detector": {"sma200": {"window": 150}}}
+    await _call(server, "build_regime_calendar", {"definition_overrides": detector_150})
+    truth_03 = {"ground_truth": {"ranging_threshold": 0.3}}
+    await _call(server, "build_regime_calendar", {"definition_overrides": truth_03})
+    assert len(_scorecards(store)) == 3  # (1, 1), (1, 2), (2, 1)
+    args = {"ground_truth_version": 2, "detector_version": 2}
+    data = await _call(server, "get_regime_scorecard", args)
+    assert data["ok"] is False and data["error"]["code"] == "no_scorecard"
+    assert "build_regime_calendar" in data["error"]["fix"]

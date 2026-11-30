@@ -14,7 +14,12 @@ from src.mcp_server.analysis import regime_calendar, regime_reports
 from src.mcp_server.context import ServerContext
 from src.mcp_server.tools import call
 
-TOOL_NAMES = ("build_regime_calendar", "get_regime_labels", "run_regime_attribution")
+TOOL_NAMES = (
+    "build_regime_calendar",
+    "get_regime_labels",
+    "get_regime_scorecard",
+    "run_regime_attribution",
+)
 
 
 def register(server: MCPServer, ctx: ServerContext) -> None:
@@ -32,8 +37,13 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         """Create or extend the reference's stored regime calendar from its daily bars.
 
         Two versions, one per label set: ground_truth (hindsight wave legs at 3/6/12 x
-        ATR20, centred ranging and volatility) and detector (sma200, past data only, 272
-        sessions of warm-up). Same definition again: verifies the stored bars' hashes,
+        ATR20, centred ranging and volatility) and detector (past data only, a shared
+        272-session warm-up: sma200, sma50, channel100, swing5 and volatility; detector
+        version 1 was sma200 alone, reached with {"detector": {"sma50": null,
+        "channel100": null, "swing5": null, "volatility": null}}). Whenever a version
+        changes (or the pair has no scorecard yet) the build grades the detectors against
+        the ground truth and stores it (get_regime_scorecard). Same definition again:
+        verifies the stored bars' hashes,
         appends new sessions, fills ground-truth values that became final; nothing stored
         changes. definition_overrides (keyed 'ground_truth' / 'detector', e.g.
         {"detector": {"sma200": {"window": 150}}}) is a new version, a declared robustness
@@ -79,6 +89,31 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
             version,
             as_of_build,
             limit,
+        )
+
+    @server.tool()
+    async def get_regime_scorecard(
+        benchmark_symbol: str = "SPY",
+        catalog: str = "firstrate-etf",
+        ground_truth_version: int | None = None,
+        detector_version: int | None = None,
+    ) -> dict[str, Any]:
+        """The stored detector scorecard of one calendar version pair (default: each label
+        set's default-definition version), as build_regime_calendar computed it; computes
+        nothing. Each trend detector (sma200, sma50, channel100, swing5) is graded with its
+        lag-1 label against each ground-truth wave scale (minor, intermediate, major):
+        agreement on days where both labels exist, median lag in sessions at ground-truth
+        turns, missed flips, and flips per year; volatility is graded on agreement only.
+        The payload names the versions and builds it read (calendar) and their
+        labels_hash. It reads ground truth: hindsight: true and stamp "hindsight, not
+        tradeable". Refuses no_scorecard (with a fix) when no build graded that pair.
+        """
+        return await call(
+            regime_calendar.get_regime_scorecard,
+            benchmark_symbol,
+            catalog,
+            ground_truth_version,
+            detector_version,
         )
 
     @server.tool()

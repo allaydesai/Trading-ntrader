@@ -14,8 +14,6 @@ This module is one of the named files permitted to read ground-truth rows
 (``tests/unit/governance/test_regime_ground_truth_boundary.py``).
 """
 
-import hashlib
-import json
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -56,6 +54,7 @@ from src.mcp_server.analysis.regime_calendar import (
     REBUILD_FIX,
     STAMP,
     calendar_version_for,
+    labels_hash,
     load_reference_bars,
     resolve_build,
 )
@@ -229,14 +228,6 @@ def _check_sized(sleeve: Sleeve, trades: list[TradeRecord]) -> None:
             "weight is not known.",
             fix="Leave drift_scaling unset (side drift needs no quantity).",
         )
-
-
-def labels_hash(rows: list[tuple[date, dict[str, Any]]]) -> str:
-    """sha256 of the label rows read: session date and payload, in date order."""
-    text = json.dumps(
-        [[day.isoformat(), labels] for day, labels in rows], sort_keys=True, separators=(",", ":")
-    )
-    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _read_calendar(

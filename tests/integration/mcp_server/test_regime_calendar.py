@@ -17,7 +17,12 @@ from sqlalchemy.orm import sessionmaker
 
 from src.config import CatalogSettings, get_settings
 from src.db.base import Base
-from src.db.models.regime import RegimeCalendarBuild, RegimeCalendarVersion, RegimeLabel
+from src.db.models.regime import (
+    RegimeCalendarBuild,
+    RegimeCalendarVersion,
+    RegimeLabel,
+    RegimeReport,
+)
 from src.db.repositories.regime_repository_sync import SyncRegimeRepository
 from src.mcp_server.analysis import regime_calendar
 from tests.integration.mcp_server.conftest import requires_postgres
@@ -26,7 +31,9 @@ pytestmark = [pytest.mark.integration, requires_postgres]
 
 CATALOG = "firstrate-etf"
 FUTURES = "firstrate-futures"
-TABLES = [t.__table__ for t in (RegimeCalendarVersion, RegimeLabel, RegimeCalendarBuild)]
+TABLES = [
+    t.__table__ for t in (RegimeCalendarVersion, RegimeLabel, RegimeCalendarBuild, RegimeReport)
+]
 
 
 def _catalog_present(name: str = CATALOG) -> bool:
