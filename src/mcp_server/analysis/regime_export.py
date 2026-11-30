@@ -142,6 +142,13 @@ def _stored(report_id: str) -> dict[str, Any]:
                 "unknown_report", f"No regime report {report_id}.", fix="Run "
                 "run_regime_attribution first."
             )  # fmt: skip
+        if row.kind != "profile":
+            raise ToolFailure(
+                "not_a_profile",
+                f"Regime report {report_id} is a {row.kind}, not a profile.",
+                fix="Read a detector scorecard with get_regime_scorecard; export_results("
+                "regime_report=...) files run_regime_attribution profiles.",
+            )
         return {
             "report_id": str(row.report_id),
             **row.result,

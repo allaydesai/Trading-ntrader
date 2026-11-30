@@ -624,3 +624,15 @@ async def test_a_detector_v1_report_still_has_the_single_sma200_family(server, s
     up = pinned["runs"][0]["families"]["sma200"]["rows"][0]
     crossed = {r["bucket"]: r for r in default["runs"][0]["families"][SMA]["rows"]}
     assert crossed["up/high"]["days"] + crossed["up/low"]["days"] <= up["days"]
+
+
+async def test_a_scorecard_id_is_refused_by_the_profile_export_and_writes_nothing(
+    server, store, bars, tmp_path
+):
+    built = await _call(server, "build_regime_calendar")
+    card = built["scorecard"]["report_id"]
+    out = await _call(server, "export_results", {"slug": "card", "regime_report": card})
+    assert out["ok"] is False and out["error"]["code"] == "not_a_profile"
+    assert "get_regime_scorecard" in out["error"]["fix"]
+    folder = tmp_path / "vault" / "Lab" / "results"
+    assert not list(folder.glob("card.*"))

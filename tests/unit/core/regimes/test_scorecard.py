@@ -74,6 +74,20 @@ def test_a_detector_that_held_the_direction_through_the_previous_leg_did_not_fli
     }  # fmt: skip
 
 
+def test_the_first_legs_turning_point_is_the_last_unlabelled_day():
+    """Ground truth is null until its first confirmed extreme; that extreme is the day
+    before the first leg, so the first leg's turn is graded like any other."""
+    truth = [N, N, u, u, u, d, d]
+    detector = [d, d, d, u, u, u, d]
+    # Up 2-4: turning point day 1, the detector flips up on day 3, lag 2.
+    # Down 5-6: turning point day 4, flip on day 6, lag 2.
+    assert turn_lags(detector, truth) == {
+        "turns": 2, "detected": 2, "missed_flips": 0, "held": 0, "median_lag": 2.0,
+    }  # fmt: skip
+    # Already up on the first turning point: nothing before it to have flipped in: held.
+    assert turn_lags([u] * 5, [N, N, u, u, u])["held"] == 1
+
+
 def test_flips_per_year_over_labelled_sessions():
     result = flips_per_year([N, u, u, d, d, u])
     assert result == {"flips": 2, "sessions": 5, "flips_per_year": pytest.approx(2 / 5 * 252)}

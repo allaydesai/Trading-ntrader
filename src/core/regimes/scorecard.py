@@ -14,8 +14,11 @@ detector calendar's own sessions, then the two calendars meet by session date.
   detector still showing the old direction at the turn that never flips inside the leg is a
   **missed flip**. One already showing the new direction flipped early, inside the previous
   leg (a negative lag), or held that direction through the whole previous leg: **held**, no
-  flip at this turn, so neither a lag nor a miss. A turning point with no detector label
-  (warm-up), or with no data before it, is not graded. The median is over the flips found.
+  flip at this turn, so neither a lag nor a miss. The first leg's turning point is the last
+  unlabelled ground-truth day (labels start after the first confirmed extreme), graded like
+  any other, but with no previous leg to have flipped in it is held when the detector already
+  agrees. A turning point with no detector label (warm-up), or a leg starting on the first
+  session, is not graded. The median is over the flips found.
 - **Flips per year**: changes of the detector's label between consecutive labelled sessions,
   per 252 labelled sessions. The ground truth's own rate per scale is reported beside it.
 
@@ -28,10 +31,8 @@ from typing import Any
 
 import numpy as np
 
-from src.core.regimes.definition import SCALES, TREND_DETECTORS
-
-TRADING_DAYS = 252
-VOLATILITY = "volatility"
+from src.core.regimes.definition import SCALES, TREND_DETECTORS, VOLATILITY
+from src.core.robustness.bootstrap import TRADING_DAYS
 
 
 def lagged(values: list[Any], lag: int) -> list[Any]:

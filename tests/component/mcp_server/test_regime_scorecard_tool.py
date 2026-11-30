@@ -22,8 +22,8 @@ pytestmark = pytest.mark.component
 
 REPORT = UUID("00000000-0000-0000-0000-00000000c0de")
 VERSIONS = {
-    "ground_truth": SimpleNamespace(id=11, version=2),
-    "detector": SimpleNamespace(id=12, version=2),
+    "ground_truth": SimpleNamespace(id=11, version=2, build_no=3, label_set="ground_truth"),
+    "detector": SimpleNamespace(id=12, version=2, build_no=1, label_set="detector"),
 }
 CARD = {
     "hindsight": True,
@@ -48,7 +48,7 @@ class FakeRepo:
         return VERSIONS[label_set] if (reference, catalog) == ("SPY", "firstrate-etf") else None
 
     def find_version(self, reference, catalog, label_set, number):
-        return SimpleNamespace(id=100 + number, version=number)
+        return SimpleNamespace(id=100 + number, version=number, build_no=1, label_set=label_set)
 
 
 def _reports(card):
@@ -64,7 +64,10 @@ def _reports(card):
             if card is None or ids != [11, 12]:
                 return None
             created = datetime(2026, 11, 29, tzinfo=timezone.utc)
-            return SimpleNamespace(report_id=REPORT, created_at=created, result=card)
+            graded = [{"version_id": 11, "build_no": 3}, {"version_id": 12, "build_no": 1}]
+            return SimpleNamespace(
+                report_id=REPORT, created_at=created, result=card, calendar_version_ids=graded
+            )
 
     return FakeReports
 
@@ -93,6 +96,7 @@ async def test_returns_the_stored_card_with_the_versions_it_used(server, monkeyp
     assert data["hindsight"] is True and data["stamp"] == "hindsight, not tradeable"
     assert data["trend"] == CARD["trend"] and data["volatility"] == CARD["volatility"]
     assert reports.asked == [[11, 12]]  # the default versions of both label sets
+    assert data["stale"] is False  # graded at both versions' current builds
 
 
 async def test_refuses_with_a_fix_when_no_card_exists(server, monkeypatch):

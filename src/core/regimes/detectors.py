@@ -90,9 +90,11 @@ def trailing_volatility_level(
         sd = sliding_window_view(returns, window).std(axis=1, ddof=1)
         vol[window:] = sd * np.sqrt(annualisation)
     out: list[str | None] = [None] * n
-    for t in range(window + lookback - 1, n):
-        median = np.median(vol[t - lookback + 1 : t + 1])
-        out[t] = "high" if vol[t] > median else "low"
+    first = window + lookback - 1  # the first session with ``lookback`` volatilities
+    if n > first:
+        medians = np.median(sliding_window_view(vol[window:], lookback), axis=1)
+        for t, median in enumerate(medians, start=first):
+            out[t] = "high" if vol[t] > median else "low"
     return out
 
 

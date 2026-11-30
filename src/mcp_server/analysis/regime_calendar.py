@@ -412,12 +412,37 @@ def _store_scorecard(
 ) -> dict[str, Any] | None:
     """Grade the detector version against the ground-truth version at their current builds
     and store it (``regime_reports``, ``kind = scorecard``). Stored whenever either version
-    changed, or when this pair of versions has no scorecard yet; ``None`` otherwise."""
+    changed, or when this pair of versions has no card at the current scorecard version;
+    ``None`` otherwise."""
     truth, detector = versions["ground_truth"], versions["detector"]
     reports = SyncRegimeReportRepository(repo.session)
     ids = [truth.id, detector.id]
     if not force and reports.latest_scorecard(ids, SCORECARD_VERSION) is not None:
         return None
+    result = _graded(repo, truth, detector)
+    row = RegimeReport(
+        report_id=uuid4(),
+        kind="scorecard",
+        run_ids=[],
+        calendar_version_ids=[{"version_id": v.id, "build_no": v.build_no} for v in (truth,
+                                                                                    detector)],
+        labels_hash=result["labels_hash"],
+        label_set=None,  # both label sets are read
+        hindsight=True,
+        params={"benchmark_symbol": truth.reference, "catalog": truth.catalog,
+                "lag_days": SCORECARD_LAG, "scorecard_version": SCORECARD_VERSION,
+                "overrides": {}},
+        result=to_jsonable(result),
+        git_commit=commit,
+    )  # fmt: skip
+    reports.add_report(row)
+    return {"report_id": str(row.report_id), "sessions": result["sessions"]}
+
+
+def _graded(
+    repo: SyncRegimeRepository, truth: RegimeCalendarVersion, detector: RegimeCalendarVersion
+) -> dict[str, Any]:
+    """The scorecard payload of one version pair, read at their current builds."""
     rows = {
         "ground_truth": repo.ground_truth_labels(truth),
         "detector": repo.detector_labels(detector),
@@ -431,7 +456,7 @@ def _store_scorecard(
         lag=SCORECARD_LAG,
     )  # fmt: skip
     digest = hashlib.sha256(json.dumps([hashes["ground_truth"], hashes["detector"]]).encode())
-    result = {
+    return {
         "hindsight": True,
         "stamp": STAMP,
         "kind": "scorecard",
@@ -443,28 +468,6 @@ def _store_scorecard(
         **card,
         "definitions": SCORECARD_DEFINITIONS,
     }
-    row = RegimeReport(
-        report_id=uuid4(),
-        kind="scorecard",
-        run_ids=[],
-        calendar_version_ids=[
-            {"version_id": v.id, "build_no": v.build_no} for v in (truth, detector)
-        ],
-        labels_hash=result["labels_hash"],
-        label_set=None,  # both label sets are read
-        hindsight=True,
-        params={
-            "benchmark_symbol": truth.reference,
-            "catalog": truth.catalog,
-            "lag_days": SCORECARD_LAG,
-            "scorecard_version": SCORECARD_VERSION,
-            "overrides": {},
-        },  # fmt: skip
-        result=to_jsonable(result),
-        git_commit=commit,
-    )
-    reports.add_report(row)
-    return {"report_id": str(row.report_id), "sessions": card["sessions"]}
 
 
 def _card_stamp(version: RegimeCalendarVersion, digest: str) -> dict[str, Any]:
@@ -506,7 +509,26 @@ def get_regime_scorecard(
                 "scorecard whenever a version changes or the pair has none yet.",
             )
         found = {"report_id": str(row.report_id), "created_at": row.created_at, **row.result}
+        found |= _staleness(row.calendar_version_ids, (truth, detector))
     return to_jsonable(found)
+
+
+def _staleness(
+    graded: list[dict[str, int]], versions: tuple[RegimeCalendarVersion, ...]
+) -> dict[str, Any]:
+    """``stale``: whether a version has moved past the build the card graded (a build of
+    another pair advanced it), with a note on how to refresh it."""
+    at = {int(e["version_id"]): int(e["build_no"]) for e in graded}
+    behind = [v for v in versions if at.get(v.id) != v.build_no]
+    if not behind:
+        return {"stale": False}
+    moved = ", ".join(f"{v.label_set} v{v.version} build {at.get(v.id)} -> {v.build_no}"
+                      for v in behind)  # fmt: skip
+    return {
+        "stale": True,
+        "stale_note": f"Graded before {moved}. Run build_regime_calendar with these versions' "
+        "definitions to grade the current builds.",
+    }
 
 
 def calendar_version_for(

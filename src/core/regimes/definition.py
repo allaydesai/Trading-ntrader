@@ -85,7 +85,9 @@ class VolatilityRule(_Strict):
 
 #: Detector keys in panel order; the first four are trend detectors.
 TREND_DETECTORS: tuple[str, ...] = ("sma200", "sma50", "channel100", "swing5")
-DETECTOR_KEYS: tuple[str, ...] = (*TREND_DETECTORS, "volatility")
+#: The volatility key, shared by the detector panel and the ground truth.
+VOLATILITY = "volatility"
+DETECTOR_KEYS: tuple[str, ...] = (*TREND_DETECTORS, VOLATILITY)
 
 
 class DetectorDefinition(_Strict):

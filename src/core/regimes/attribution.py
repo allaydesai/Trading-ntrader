@@ -40,7 +40,7 @@ from src.core.regimes.bootstrap import (
     dependence_outcome,
     stop_rule_reading,
 )
-from src.core.regimes.definition import SCALES, TREND_DETECTORS
+from src.core.regimes.definition import SCALES, TREND_DETECTORS, VOLATILITY
 from src.core.regimes.trade_view import UNLABELLED, alignment, trade_view
 from src.core.robustness.bootstrap import TRADING_DAYS, sharpe
 
@@ -59,13 +59,10 @@ GROUND_TRUTH_FAMILIES: dict[str, tuple[str, ...]] = {
     "ranging": ("ranging", "not_ranging"),
     "volatility": ("high", "low"),
 }
-#: Detector version 1 (``sma200`` only): one up/down family, as in phase 2.
-DETECTOR_FAMILIES: dict[str, tuple[str, ...]] = {"sma200": ("up", "down")}
 #: Families whose buckets are (or, crossed, start with) trend directions: they get the
 #: with/counter-trend split.
 TREND_FAMILIES = (*(f"leg_{scale}" for scale in SCALES), *TREND_DETECTORS)
 CROSS_BUCKETS = ("up/high", "up/low", "down/high", "down/low")
-VOLATILITY = "volatility"
 
 
 @dataclass(frozen=True)

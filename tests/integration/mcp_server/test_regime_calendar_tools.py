@@ -517,3 +517,22 @@ async def test_a_card_graded_at_an_older_scorecard_version_is_regraded(
     assert served["report_id"] == data["scorecard"]["report_id"] != str(old.report_id)
     assert served["scorecard_version"] == old.params["scorecard_version"] + 1
     assert (await _call(server, "build_regime_calendar"))["scorecard"] is None
+
+
+async def test_a_card_graded_before_a_version_advanced_is_flagged_stale(server, store, bars):
+    full = make_bars(760)
+    bars["frame"] = full.iloc[:700]
+    await _call(server, "build_regime_calendar")
+    fresh = await _call(server, "get_regime_scorecard")
+    assert fresh["stale"] is False and "stale_note" not in fresh
+    # A build with a detector override advances the default ground truth only, so the
+    # default pair's newest card was graded at ground-truth build 1.
+    bars["frame"] = full
+    await _call(
+        server, "build_regime_calendar", {"definition_overrides": {"detector": DETECTOR_V1}}
+    )
+    stale = await _call(server, "get_regime_scorecard")
+    assert stale["report_id"] == fresh["report_id"] and stale["stale"] is True
+    assert "build_regime_calendar" in stale["stale_note"]
+    await _call(server, "build_regime_calendar")
+    assert (await _call(server, "get_regime_scorecard"))["stale"] is False
