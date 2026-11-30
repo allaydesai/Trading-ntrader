@@ -16,7 +16,7 @@ from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.data import Bar
 from nautilus_trader.model.identifiers import InstrumentId, Symbol, Venue
 from nautilus_trader.model.instruments import Equity, Instrument
-from nautilus_trader.model.objects import Price, Quantity
+from nautilus_trader.model.objects import Quantity
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 
 from src.core.fx_rates import conversion_pairs_for, fx_ticker
@@ -60,7 +60,7 @@ def _infer_price_precision(bars) -> int:
         return 2
 
 
-def build_equity(nautilus_id: str, ticker: str, bars=None, price_increment: Price | None = None):
+def build_equity(nautilus_id: str, ticker: str, bars=None):
     """Synthesise an ``Equity`` instrument for the given nautilus_id.
 
     Uses ``InstrumentId.from_str`` to parse the venue — correctly handles
@@ -94,7 +94,7 @@ def build_equity(nautilus_id: str, ticker: str, bars=None, price_increment: Pric
         raw_symbol=inst_symbol,
         currency=USD,
         price_precision=precision,
-        price_increment=price_increment or window_price_increment(bars, precision),
+        price_increment=window_price_increment(bars, precision),
         lot_size=Quantity.from_int(1),
         isin=None,
         ts_event=0,
@@ -140,11 +140,12 @@ def reconcile_equity_price_precision(instrument, bars):
     The default (no ``--catalog``) path loads the instrument the importer stored in the
     catalog, which carries ``price_precision=2``; FirstRate bars carry 4 decimals and the
     engine rejects the mismatch. When ``instrument`` is an ``Equity`` whose precision differs
-    from the bars', or whose tick is not the window's tick at that precision, it is rebuilt through
-    :func:`build_equity` so this path and the named-catalog path derive precision and tick
-    identically. The tick rule applies to USD equities only (the US rule); any other equity
-    keeps its own currency and tick, re-padded to the bars' precision on a mismatch
-    (:func:`~src.services.firstrate.equity_ticks.repad_equity`).
+    from the bars', or whose tick is not the window's tick at that precision, it is re-padded
+    to them (:func:`~src.services.firstrate.equity_ticks.repad_equity`): precision and tick
+    are derived exactly as on the named-catalog path, and every other stored field (lot size,
+    quantity limits, margins, fees, ISIN, timestamps, ``info``) is kept. The tick rule applies
+    to USD equities only (the US rule); any other equity keeps its own currency and tick,
+    re-padded to the bars' precision on a mismatch.
     Anything else (non-``Equity`` instruments, empty bars, an already-matching instrument)
     is returned unchanged.
     """
@@ -158,12 +159,7 @@ def reconcile_equity_price_precision(instrument, bars):
     increment = window_price_increment(bars, precision)  # raises for bars under 2 dp
     if precision == instrument.price_precision and instrument.price_increment == increment:
         return instrument
-    return build_equity(
-        nautilus_id=str(instrument.id),
-        ticker=instrument.id.symbol.value,
-        bars=bars,
-        price_increment=increment,
-    )
+    return repad_equity(instrument, precision, increment)
 
 
 async def load_from_catalog(
