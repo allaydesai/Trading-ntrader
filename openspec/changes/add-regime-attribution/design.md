@@ -808,10 +808,13 @@ calendar_version, as_of_build, validation_only=False)`.
 - **Filing and status** (D34): every call is stored (`kind = filter_test`, `hindsight:
   false`, the limits text above as `limits`). An unconfirmed bucket is filed with `status:
   bucket_not_confirmed` and no baseline, then refused with that code (the report id in
-  `details`), so a refused trial is on record. A pass is `candidate`; it is `rule` when a
-  stored pass (`candidate` or `rule`, not `validation_only`) of the same strategy, family,
-  bucket, mode, lag and detector definition hash is on another instrument or on a
-  second-half window that does not overlap this one (`corroborated_by` lists them).
+  `details`), so a refused trial is on record; a confirmed bucket with no second-half day
+  is filed and refused the same way as `nothing_to_filter`. A pass is `candidate`; it is
+  `rule` when a stored pass (`candidate` or `rule`, not `validation_only`) of the same
+  strategy, family, bucket, mode, lag, catalog, detector definition hash and overrides (the
+  reference aside: a second instrument is read against its own calendar, Q21) is on another
+  instrument or on a second-half window that does not overlap this one (`corroborated_by`
+  lists them; empty for anything but a non-validation pass).
   `validation_only=true` adds `label: "no qualifying bucket, run for validation only"`, is
   never promoted to `rule` and never corroborates another.
 - **Exit check** (D35): see tasks.md 6.4.
@@ -944,7 +947,7 @@ while the dashboard runs, integration tier `--forked`.
 | D31 | A filter-test bucket is a detector label bucket or, for a trend family, a direction bucket (`counter_trend` / `with_trend`): the days held by trades entered against / with the trend at entry (the phase 4 alignment) | 6 |
 | D32 | The split halves the family's labelled days (first `n // 2`); confirmation is the profile's stationary-bootstrap 90% interval over the first-half timeline, entirely below zero, with `min_days` days and `min_trades` trades entered | 6 |
 | D33 | Random runs are placed uniformly over non-overlapping arrangements, the short run last; 1,000 removals fixed; "beat the 95th percentile" is strict, drawdown a negative fraction (higher is shallower) | 6 |
-| D34 | Every filter test is filed, an unconfirmed one too (`bucket_not_confirmed`, then refused); `rule` needs a stored non-validation pass of the same strategy, family, bucket, mode, lag and definition on another instrument or a non-overlapping second half; `validation_only` never promotes or corroborates | 6 |
+| D34 | Every filter test is filed, a refused one too (`bucket_not_confirmed`, `nothing_to_filter`); `rule` needs a stored non-validation pass of the same strategy, family, bucket, mode, lag, catalog, definition and overrides (reference aside) on another instrument or a non-overlapping second half; `validation_only` never promotes or corroborates | 6 |
 | D35 | Phase 4 found no qualifying bucket, so 6.4 ran once per case, validation only, on the nearest candidate (Bollinger SPY 2001 `614f5d10`, the `sma200` direction gate's `counter_trend` days) and the same gate on QQQ 2001 `0fb0d72f` (Allay's brief, 2026-11-29) | 6 |
 | D36 | The combination's `reliable_loss` (phase 5 `loss_buckets`) is labelled raw, uncorrected in the docs and the vault note; the stored payload is unchanged (PR #94) | 6 |
 

@@ -387,8 +387,10 @@ boundary test, so it can never be permitted). Full rules: design.md section 7, D
   1; only the last run shorter). Pass: filtered Sharpe and max drawdown both strictly above
   the random versions' 95th percentile.
 - **Status.** `fail`, `candidate` (a pass) or `rule`: a stored pass of the same strategy,
-  family, bucket, mode, lag and detector definition on another instrument or a
-  non-overlapping second half is on record (`corroborated_by`). `validation_only=true` adds
+  family, bucket, mode, lag, catalog, detector definition and overrides (the reference
+  aside) on another instrument or a non-overlapping second half is on record
+  (`corroborated_by`). A bucket with no second-half day is filed and refused
+  `nothing_to_filter`. `validation_only=true` adds
   `label: "no qualifying bucket, run for validation only"`, is never promoted and never
   corroborates.
 - **Stored.** `regime_reports` row `kind = filter_test`, `hindsight: false`, with `limits`
