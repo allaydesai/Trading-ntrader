@@ -76,36 +76,45 @@ def window_price_increment(bars, precision: int) -> Price:
     return equity_price_increment(precision, equity_tick(window_min_low(bars)))
 
 
-def repad_equity(instrument: Equity, precision: int) -> Equity:
-    """``instrument`` at ``precision`` with its own tick, currency and every other field kept.
+def repad_equity(instrument: Equity, precision: int, increment: Price | None = None) -> Equity:
+    """``instrument`` at ``precision`` and ``increment``, with every other field kept.
 
-    For equities outside the US tick rule (non-USD listings): only the precision moves to
-    match the bars, and the tick is padded to it (``0.05`` -> ``0.0500``).
+    The stored instrument is copied, not re-synthesised: lot size, quantity limits, margins,
+    fees, ISIN, timestamps and ``info`` (a shallow copy) all carry over, so a tick correction
+    changes nothing but the price grid. ``increment`` is the corrected tick (a USD equity's
+    window tick, at ``precision``). Without it the instrument keeps its own tick, padded to
+    ``precision`` (``0.05`` -> ``0.0500``), as for equities outside the US tick rule
+    (non-USD listings). A stored tick scheme is dropped: Nautilus steps prices by the scheme
+    rather than the increment, so keeping it would put ticks back on the stale grid.
 
     Raises:
-        ValueError: the instrument's tick needs more decimals than ``precision``.
+        ValueError: without ``increment``, the instrument's tick needs more decimals than
+            ``precision``.
     """
-    tick = instrument.price_increment.as_decimal()
-    if decimal_places(tick) > precision:
-        raise ValueError(
-            f"{instrument.id} ticks at {tick}, finer than its bars' {precision} price decimals."
-        )
+    if increment is None:
+        tick = instrument.price_increment.as_decimal()
+        if decimal_places(tick) > precision:
+            raise ValueError(
+                f"{instrument.id} ticks at {tick}, finer than its bars' {precision} price decimals."
+            )
+        increment = Price(tick, precision)
     # Built directly: Equity.from_dict(Equity.to_dict(...)) drops max/min_quantity in 1.220.
     return Equity(
         instrument_id=instrument.id,
         raw_symbol=instrument.raw_symbol,
         currency=instrument.quote_currency,
         price_precision=precision,
-        price_increment=Price(tick, precision),
+        price_increment=increment,
         lot_size=instrument.lot_size,
         ts_event=instrument.ts_event,
         ts_init=instrument.ts_init,
-        isin=instrument.isin,
+        max_quantity=instrument.max_quantity,
+        min_quantity=instrument.min_quantity,
         margin_init=instrument.margin_init,
         margin_maint=instrument.margin_maint,
         maker_fee=instrument.maker_fee,
         taker_fee=instrument.taker_fee,
-        max_quantity=instrument.max_quantity,
-        min_quantity=instrument.min_quantity,
-        info=instrument.info,
+        isin=instrument.isin,
+        tick_scheme_name=None,
+        info=dict(instrument.info) if instrument.info is not None else None,
     )

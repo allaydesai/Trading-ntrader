@@ -51,10 +51,15 @@ All FirstRate stock/ETF series with sub-$1 history are stored at 4 dp.
 `build_equity()` without bars still returns `TestInstrumentProvider.equity` (0.01 at 2 dp).
 The other equity constructors (`TestInstrumentProvider.equity` in `backtest_runner.py`,
 `utils/mock_data.py`) already use 0.01 at 2 dp. On the default catalog path,
-`reconcile_equity_price_precision` rebuilds a stored `Equity` through `build_equity` when
+`reconcile_equity_price_precision` re-pads a stored `Equity` (`repad_equity`) when
 either its precision differs from the bars' or its tick is not the window's tick at that
-precision, so both load paths give the same instrument; an equity that already matches on
-both is returned unchanged. The tick rule is for USD equities only: a non-USD
+precision, so both load paths give the same precision and tick; every other stored field
+(lot size, quantity limits, margins, fees, ISIN, timestamps, `info`) is copied from the
+stored instrument, not reset to `build_equity`'s defaults, so the two paths agree on the
+price grid but not necessarily on those fields. A stored tick scheme is dropped, since
+Nautilus would step prices by it instead of the corrected increment. An equity that already
+matches on both is returned unchanged. The fix applies at load time only: stored catalog
+instruments are not rewritten. The tick rule is for USD equities only: a non-USD
 equity keeps its own currency and tick; on a precision mismatch only the precision moves and
 the tick is padded to it (`repad_equity`: `0.05` -> `0.0500`), and a tick finer than the
 bars' precision is refused.

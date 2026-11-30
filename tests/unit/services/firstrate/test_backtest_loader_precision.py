@@ -76,7 +76,11 @@ class TestReconcileEquityPricePrecision:
         assert reconcile_equity_price_precision(instrument, _bars("187.15")) is instrument
 
     def test_matches_named_catalog_construction(self):
-        """Default and named paths must end up with the same instrument for the same bars."""
+        """Default and named paths give the same id, precision and tick for the same bars.
+
+        Only the price grid must match: the default path re-pads the stored instrument, so its
+        other fields (lot size, ISIN, margins, fees) stay the stored ones.
+        """
         bars = _bars("187.1500")
         default_path = reconcile_equity_price_precision(_equity(2), bars)
         named_path = build_equity("AAPL.NASDAQ", "AAPL", bars=bars)
@@ -102,8 +106,9 @@ class TestReconcileEquityPricePrecision:
 
         result = reconcile_equity_price_precision(stored, bars)
 
-        assert result.price_increment == Price.from_str("0.0100")
-        assert result == build_equity("AAPL.NASDAQ", "AAPL", bars=bars)
+        named = build_equity("AAPL.NASDAQ", "AAPL", bars=bars)
+        assert result.price_increment == named.price_increment == Price.from_str("0.0100")
+        assert result.id == named.id
 
     def test_empty_bars_returns_same_instrument(self):
         instrument = _equity(2)
