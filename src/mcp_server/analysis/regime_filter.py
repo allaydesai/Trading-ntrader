@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
+import numpy as np
+
 from src.core.regimes import filter_test as ft
 from src.core.regimes.attribution import Calendar, daily_frame
 from src.core.regimes.bootstrap import MEAN_BLOCK
@@ -143,8 +145,16 @@ def _flags(sleeve: Sleeve, trades: list, read: _Read, chosen: tuple[str, str], l
             "of its buckets, or 'counter_trend' / 'with_trend' for a trend family.",
         ) from None
     keep = flagged.labelled
+    returns = frame["ret"].to_numpy(float)[keep]
+    if not np.isfinite(returns).all():  # a zero (or missing) equity point before the day
+        raise ToolFailure(
+            "undefined_returns",
+            f"Run {sleeve.run_id} has {int((~np.isfinite(returns)).sum())} labelled day(s) "
+            "with an undefined daily return (a zero equity point before them).",
+            fix="Filter-test a run whose stored equity stays positive (reproduce_run).",
+        )
     picked = [d for d, k in zip(days, keep) if k]
-    return picked, frame["ret"].to_numpy(float)[keep], flagged.flags[keep], flagged.entries
+    return picked, returns, flagged.flags[keep], flagged.entries
 
 
 def _test(inputs: tuple, given: dict[str, Any]) -> dict[str, Any]:

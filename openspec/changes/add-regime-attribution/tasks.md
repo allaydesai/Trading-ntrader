@@ -924,7 +924,7 @@ D31-D36, Q20-Q22):
       (detector versions only) and the tool, and pin it in `REGISTERED_TOOLS` and
       `PINNED_TOOLS`.
 
-      _Done:_ `tests/component/mcp_server/test_regime_filter_tool.py` (23 tests on fakes:
+      _Done:_ `tests/component/mcp_server/test_regime_filter_tool.py` (24 tests on fakes:
       ground truth refused before any read, `ground_truth_refused`; the fake repository's
       ground-truth reader fails the test if called; the stored row is `filter_test`,
       `hindsight` false, the limits text; an unconfirmed bucket is filed then refused;
@@ -932,7 +932,7 @@ D31-D36, Q20-Q22):
       non-overlapping period, not from the same period, a validation run, a failed or
       unconfirmed one, another mode, catalog or settings; a failed reading lists none; an
       empty second half filed then refused `nothing_to_filter`; too few labelled days
-      `no_labelled_days`; bad arguments refused with a fix; the vault note).
+      `no_labelled_days`; a zero equity point `undefined_returns`; bad arguments refused with a fix; the vault note).
       Glue `regime_filter.py` (detector reader only; `load_trades` moved to `sleeves.py`
       and shared with `regime_reports`), repository `filter_tests()`, the tool in
       `tools/regimes.py`, pinned in `REGISTERED_TOOLS` and `PINNED_TOOLS` in one commit;
