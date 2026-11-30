@@ -2,8 +2,9 @@
 
 The design and plan are the OpenSpec change `openspec/changes/add-regime-attribution/`
 (`design.md`, `tasks.md`). This page is the working summary of what is built. Phase 1 (the
-calendar), phase 2 (the daily-view regime profile, `run_regime_attribution`) and phase 3 (the
-detector panel and its scorecard, `get_regime_scorecard`) are built; the phase 2 stop rule did
+calendar), phase 2 (the daily-view regime profile, `run_regime_attribution`), phase 3 (the
+detector panel and its scorecard, `get_regime_scorecard`) and phase 4 (trade view, alignment,
+intervals and the fixed verdicts, `report_version=3`) are built; the phase 2 stop rule did
 not fire, and Allay gave the GO for phases 3-6 on 2026-11-27 (tasks.md 2.13).
 
 ## Calendar
@@ -299,3 +300,39 @@ volatile than the Low one for every detector (e.g. `sma200` up 0.145 vs 0.118, d
 spec's "both High buckets above both Low buckets" asks for that too was decided as no
 (design.md Q17, D19): the strict reading fails even with same-day labels, so it cannot detect
 misaligned dates, and the per-direction reading is the gate.
+
+## Verdicts (phase 4): `run_regime_attribution(report_version=3)`
+
+Code: core `src/core/regimes/verdicts.py` (rules, Holm, panel, ground truth vs detectors),
+`trade_view.py` (expectancy intervals, reconciliation, direction test); glue
+`src/mcp_server/analysis/regime_verdicts.py`. Opt-in, so version 1 and 2 reports reproduce.
+Full rules: design.md 5.8, D21-D26.
+
+- **Trade view.** Closed trades by the label in force on the entry day (same lag rule),
+  `unlabelled` row, open trades apart; each row and alignment group gets a 90% i.i.d.
+  expectancy interval (the robustness module's BCa helper) and `insufficient` (< `min_trades`).
+  `trades.reconciliation`: Σ closed (incl. `unlabelled`) = `total_trades` and closed + open =
+  trade rows (`reconciles: null` when the run has no stored metrics); a mismatch adds a note.
+- **Rules per family** (sufficient buckets only; `cross` is exploratory and gets none):
+  `reliable_loss_bucket`, `no_regime_harm`, `fragile_concentration` (> 70% of a positive
+  total P&L on < 30% of days), `differences_are_noise`, `direction_gate_candidate` (with- vs
+  counter-trend, ≥ `min_trades` each, 90% expectancy intervals apart), `drift_not_edge`
+  (a profitable bucket's return ≤ the run's mean position weight × its benchmark return,
+  Q15; `unavailable` with the reason when 5.6b's eligibility fails).
+- **Holm.** Every verdict `raw` and `holm`: step-down over each sufficient bucket's mean
+  (stationary-bootstrap p-value) and each trend family's direction-gate difference, per run
+  and label set, family-wise alpha 0.10. Holm-significant needs the raw rule too, and Holm
+  only withholds: an unconfirmed raw dependence is `insufficient_evidence` under Holm, and
+  `no_regime_harm` needs no raw loss bucket.
+- **Leads.** Paired differences that exclude zero and the `cross` are listed with
+  `exploratory: true`, never in a verdict (the SPY-only Bollinger volatility effect, D22).
+- **Panel** (detector reports): one row per trend definition; a verdict (code + bucket)
+  under ≥ 3 of the 4 `holds_across_definitions`, else `definition_dependent`.
+- **Ground truth vs detectors.** A ground-truth version 3 call with `detector_report=<id>`
+  (same runs, reference, catalog, `min_days`, `min_trades`, `bootstrap_samples`, `seed`; not
+  a robustness check) reads the stored scorecard of the version pair: `regime_irrelevant`,
+  `regime_detectable` (a detector rated well, agreement ≥ 0.70 and ≤ 25% missed flips at the
+  dependent scale, shows dependence), `detected_too_late` (every detector family
+  `no_dependence`), else `insufficient_evidence` or `unmatched`.
+
+Baseline readings: tasks.md 4.5.

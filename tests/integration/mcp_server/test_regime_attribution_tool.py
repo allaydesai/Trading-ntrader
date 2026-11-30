@@ -555,7 +555,7 @@ async def test_report_version_2_flags_the_cross_and_records_the_verdict(server, 
 async def test_an_unknown_report_version_is_refused_with_a_fix(server, store, bars):
     await _call(server, "build_regime_calendar")
     run_id = seed_run(store, _run_days(bars["frame"], 300))
-    data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 3})
+    data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 4})
     assert data["ok"] is False and data["error"]["code"] == "invalid_report_version"
 
 
@@ -636,3 +636,193 @@ async def test_a_scorecard_id_is_refused_by_the_profile_export_and_writes_nothin
     assert "get_regime_scorecard" in out["error"]["fix"]
     folder = tmp_path / "vault" / "Lab" / "results"
     assert not list(folder.glob("card.*"))
+
+
+# -- report_version 3: phase 4 verdicts (design.md 5.8, D21-D26) ----------------------------
+
+
+async def _profiles(server, store, bars, **extra):
+    await _call(server, "build_regime_calendar")
+    run_id = seed_run(store, _run_days(bars["frame"], 300))
+    args = {"run_ids": [run_id], "report_version": 3, **extra}
+    detector = await _call(server, "run_regime_attribution", args)
+    return run_id, detector
+
+
+async def test_version_3_reconciles_trades_and_reports_verdicts(server, store, bars):
+    run_id, detector = await _profiles(server, store, bars)
+    assert detector["ok"] is True and detector["report_version"] == 3
+    assert detector["params"]["report_version"] == 3 and detector["overrides"] == {}
+    (run,) = detector["runs"]
+    for family in run["families"].values():
+        check = family["trades"]["reconciliation"]
+        assert check == {
+            "closed_sum": 3, "total_trades": 3, "open_trades": 1, "trade_rows": 4,
+            "reconciles": True,
+        }  # fmt: skip
+    assert set(run["verdicts"]["families"]) == set(run["families"])
+    assert [r["definition"] for r in run["panel"]["rows"]] == [
+        "sma200", "sma50", "channel100", "swing5",
+    ]  # fmt: skip
+    # the run trades SPY, an ETF: the Q15 comparator is available
+    weight = run["verdicts"]["drift_comparator"]["mean_position_weight"]
+    assert weight is not None and weight != 0
+    assert "verdicts" in detector["definitions"]
+    assert detector["hindsight"] is False
+
+
+async def test_a_trade_count_mismatch_is_reported_not_hidden(server, store, bars):
+    await _call(server, "build_regime_calendar")
+    run_id = seed_run(store, _run_days(bars["frame"], 300))
+    with store() as session:
+        run = session.scalars(select(BacktestRun).where(BacktestRun.run_id == run_id)).one()
+        metrics = session.scalars(
+            select(PerformanceMetrics).where(PerformanceMetrics.backtest_run_id == run.id)
+        ).one()
+        metrics.total_trades, metrics.winning_trades = 5, 3  # total = wins + losses
+    data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 3})
+    (run,) = data["runs"]
+    assert all(not f["trades"]["reconciliation"]["reconciles"] for f in run["families"].values())
+    assert any("total_trades" in note for note in run["notes"])
+
+
+async def test_the_comparator_is_unavailable_for_a_run_on_another_symbol(server, store, bars):
+    await _call(server, "build_regime_calendar")
+    run_id = seed_run(store, _run_days(bars["frame"], 300), symbol="QQQ")
+    data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 3})
+    comparator = data["runs"][0]["verdicts"]["drift_comparator"]
+    assert comparator["mean_position_weight"] is None
+    assert "QQQ" in comparator["unavailable"]
+
+
+async def test_ground_truth_names_a_detector_report_for_the_comparison(server, store, bars):
+    run_id, detector = await _profiles(server, store, bars)
+    truth = await _call(
+        server,
+        "run_regime_attribution",
+        {"run_ids": [run_id], "label_set": "ground_truth", "report_version": 3,
+         "detector_report": detector["report_id"]},
+    )  # fmt: skip
+    assert truth["ok"] is True and truth["hindsight"] is True
+    assert truth["overrides"] == {} and truth["params"]["detector_report"] == detector["report_id"]
+    meta = truth["comparison"]
+    assert meta["detector_report"] == detector["report_id"]
+    with store() as session:
+        card = session.scalars(select(RegimeReport).where(RegimeReport.kind == "scorecard")).one()
+    assert meta["scorecard_report"] == str(card.report_id) and meta["stale"] is False
+    (run,) = truth["runs"]
+    assert set(run["comparison"]) >= {"raw", "holm", "rated_well", "thresholds"}
+    assert run["comparison"]["raw"]["conclusion"] in {
+        "regime_irrelevant", "regime_detectable", "detected_too_late",
+        "insufficient_evidence", "unmatched",
+    }  # fmt: skip
+    assert set(run["verdicts"]["stop_rule"]) == {"raw", "holm"}
+    assert "panel" not in run
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "not_a_uuid",
+        "unknown",
+        "ground_truth_report",
+        "version_2",
+        "other_runs",
+        "detector_call",
+        "other_min_trades",
+        "other_seed",
+        "robustness_check",
+    ],
+)
+async def test_a_bad_detector_report_is_refused(server, store, bars, case):
+    run_id, detector = await _profiles(server, store, bars)
+    report = detector["report_id"]
+    args = {"run_ids": [run_id], "label_set": "ground_truth", "report_version": 3}
+    if case == "not_a_uuid":
+        report = "nope"
+    elif case == "unknown":
+        report = "00000000-0000-0000-0000-000000000000"
+    elif case == "ground_truth_report":
+        report = (await _call(server, "run_regime_attribution", args))["report_id"]
+    elif case == "version_2":
+        v2 = {"run_ids": [run_id], "report_version": 2}
+        report = (await _call(server, "run_regime_attribution", v2))["report_id"]
+    elif case == "other_runs":
+        other = seed_run(store, _run_days(bars["frame"], 320))
+        args["run_ids"] = [other]
+    elif case == "detector_call":
+        args["label_set"] = "detector"
+    elif case == "other_min_trades":
+        args["min_trades"] = 5
+    elif case == "other_seed":
+        args["seed"] = 1
+    elif case == "robustness_check":  # a lag-0 detector reading is a declared robustness check
+        lag0 = {"run_ids": [run_id], "report_version": 3, "lag_days": 0}
+        report = (await _call(server, "run_regime_attribution", lag0))["report_id"]
+    data = await _call(server, "run_regime_attribution", {**args, "detector_report": report})
+    assert data["ok"] is False and data["error"]["code"] == "invalid_detector_report", data
+    assert data["error"]["fix"]
+
+
+async def test_a_run_without_stored_metrics_says_the_count_is_unavailable(server, store, bars):
+    await _call(server, "build_regime_calendar")
+    run_id = seed_run(store, _run_days(bars["frame"], 300))
+    with store() as session:
+        run = session.scalars(select(BacktestRun).where(BacktestRun.run_id == run_id)).one()
+        session.delete(
+            session.scalars(
+                select(PerformanceMetrics).where(PerformanceMetrics.backtest_run_id == run.id)
+            ).one()
+        )
+    data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 3})
+    (run,) = data["runs"]
+    for family in run["families"].values():
+        assert family["trades"]["reconciliation"]["reconciles"] is None
+    assert any("total_trades is not stored" in note for note in run["notes"])
+    assert not any("does not reconcile" in note for note in run["notes"])
+
+
+async def test_detector_report_needs_report_version_3(server, store, bars):
+    run_id, detector = await _profiles(server, store, bars)
+    data = await _call(
+        server,
+        "run_regime_attribution",
+        {"run_ids": [run_id], "label_set": "ground_truth", "report_version": 2,
+         "detector_report": detector["report_id"]},
+    )  # fmt: skip
+    assert data["ok"] is False and data["error"]["code"] == "invalid_detector_report"
+
+
+async def test_the_vault_note_shows_verdicts_panel_and_leads(server, store, bars, tmp_path):
+    run_id, detector = await _profiles(server, store, bars)
+    truth = await _call(
+        server,
+        "run_regime_attribution",
+        {"run_ids": [run_id], "label_set": "ground_truth", "report_version": 3,
+         "detector_report": detector["report_id"]},
+    )  # fmt: skip
+    for slug, data in (("gt", truth), ("det", detector)):
+        await _call(server, "export_results", {"slug": slug, "regime_report": data["report_id"]})
+    folder = tmp_path / "vault" / "Lab" / "results"
+    gt, det = ((folder / f"{s}.regime.md").read_text() for s in ("gt", "det"))
+    assert "Verdicts (raw / Holm" in gt and "Leads (exploratory, never counted)" in gt
+    assert "Ground truth vs detectors" in gt and "Trades reconcile" in gt
+    assert "Stop rule, Holm" in gt
+    assert "Panel (one row per trend definition)" in det and "Panel" not in gt
+
+
+async def test_a_detector_report_on_another_reference_can_be_compared(server, store, bars):
+    """A non-default reference is recorded as an override but is no robustness check: the
+    comparison checks the reference matches instead (QQQ / IWM baselines, tasks.md 4.5)."""
+    await _call(server, "build_regime_calendar", {"benchmark_symbol": "QQQ"})
+    run_id = seed_run(store, _run_days(bars["frame"], 300), symbol="QQQ")
+    args = {"run_ids": [run_id], "report_version": 3, "benchmark_symbol": "QQQ"}
+    detector = await _call(server, "run_regime_attribution", args)
+    assert detector["overrides"] == {"benchmark_symbol": "QQQ"}
+    truth = await _call(
+        server,
+        "run_regime_attribution",
+        {**args, "label_set": "ground_truth", "detector_report": detector["report_id"]},
+    )
+    assert truth["ok"] is True, truth
+    assert "comparison" in truth["runs"][0]

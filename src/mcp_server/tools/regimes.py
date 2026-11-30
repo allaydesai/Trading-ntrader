@@ -131,6 +131,7 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         as_of_build: int | None = None,
         drift_scaling: str = "side",
         report_version: int = 1,
+        detector_report: str | None = None,
     ) -> dict[str, Any]:
         """Profile 1-10 stored runs by regime against the stored calendar; stores the report.
 
@@ -154,21 +155,20 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         reference itself, unlevered and USD-quoted, so not futures or FX
         (drift_scaling_unavailable otherwise). report_version=2 (design.md Q16) marks
         'cross' exploratory and adds each ground-truth run's stop_rule verdict over the
-        single families only; the default 1 is the phase 2 payload.
+        single families only; the default 1 is the phase 2 payload. report_version=3
+        (phase 4) adds per-run verdicts (reliable_loss_bucket, no_regime_harm,
+        fragile_concentration, differences_are_noise, direction_gate_candidate,
+        drift_not_edge), each raw and Holm-corrected across the run's families (alpha
+        0.10), bucket p-values, trade-view expectancy intervals, a trade reconciliation
+        against total_trades, exploratory leads and, for detector reports, the panel (one
+        row per trend definition; holds_across_definitions at >= 3 of 4). detector_report
+        (ground_truth, report_version=3 only): a stored detector version 3 report of the
+        same runs; adds the ground truth vs detector conclusion (regime_irrelevant,
+        regime_detectable, detected_too_late) from the stored scorecard.
         """
         return await call(
             regime_reports.run_regime_attribution,
-            run_ids,
-            label_set,
-            benchmark_symbol,
-            catalog,
-            lag_days,
-            min_days,
-            min_trades,
-            bootstrap_samples,
-            seed,
-            calendar_version,
-            as_of_build,
-            drift_scaling,
-            report_version,
-        )
+            run_ids, label_set, benchmark_symbol, catalog, lag_days, min_days, min_trades,
+            bootstrap_samples, seed, calendar_version, as_of_build, drift_scaling,
+            report_version, detector_report,
+        )  # fmt: skip

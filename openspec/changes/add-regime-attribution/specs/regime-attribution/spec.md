@@ -213,9 +213,34 @@ parameters.
 - **THEN** its bucketed closed trades sum to 117 and it reports 1 open trade
 
 #### Scenario: drift
-- **WHEN** a long-only run's return in a bucket is no higher than its exposure times the
-  benchmark return in that bucket
+- **WHEN** a run made a profit in a sufficient bucket (annualised return above zero) that is
+  no higher than its average position weight over the run times the benchmark return in
+  that bucket (Q15)
 - **THEN** the verdicts include `drift_not_edge` for that bucket
+
+#### Scenario: a losing bucket is not drift
+- **WHEN** a sufficient bucket's annualised return is zero or below
+- **THEN** it is never flagged `drift_not_edge`, whatever the comparator
+
+#### Scenario: verdicts are reported raw and Holm-corrected
+- **WHEN** a run is profiled with `report_version=3`
+- **THEN** every verdict is reported twice, at the raw 90% level and after a Holm step-down
+  correction at family-wise alpha 0.10 over the sufficient buckets and direction-gate tests
+  of every deciding family of that run and label set
+- **AND** a test is Holm-significant only when its raw 90% rule also holds
+
+#### Scenario: exploratory results never count
+- **WHEN** the `cross` family or a paired difference interval excludes zero
+- **THEN** it is listed with `exploratory: true` and is in no verdict and no Holm test set
+
+#### Scenario: panel table
+- **WHEN** a detector version 2 profile is read with `report_version=3`
+- **THEN** it has one panel row per trend definition, and a verdict reached under at least
+  three of the four is `holds_across_definitions`, otherwise `definition_dependent`
+
+#### Scenario: earlier report versions reproduce
+- **WHEN** a profile is rerun with `report_version` 1 or 2
+- **THEN** its payload is unchanged by phase 4
 
 ### Requirement: Multiple runs report per-bucket correlation and an equal-risk combination
 Given two or more runs, `run_regime_attribution` SHALL report the correlation of daily returns

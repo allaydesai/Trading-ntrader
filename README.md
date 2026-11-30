@@ -726,6 +726,16 @@ exactly; `export_results(slug, regime_report=<id>)` writes `<slug>.regime.json` 
 carried in (quantity × previous close / previous equity) instead of +1 / −1 / 0 by side.
 `report_version=2` adds each ground-truth run's stop-rule verdict over the single families
 and marks the scale × volatility cross exploratory (design.md Q16); the default is unchanged.
+`report_version=3` (phase 4) adds the fixed verdicts of the source spec's "Reading the
+results" (`reliable_loss_bucket`, `no_regime_harm`, `fragile_concentration`,
+`differences_are_noise`, `direction_gate_candidate`, `drift_not_edge`), each raw and
+Holm-corrected across the run's families (family-wise alpha 0.10), trade-view expectancy
+intervals, a trade-count reconciliation against `total_trades`, exploratory leads that never
+count, and for detector reports the panel (one row per trend definition; a verdict under ≥ 3
+of the 4 holds across definitions). A ground-truth version 3 call with
+`detector_report=<id>` (a stored detector version 3 report of the same runs and settings)
+adds the ground truth vs detector conclusion (`regime_irrelevant`, `regime_detectable`,
+`detected_too_late`) from the stored scorecard.
 
 A quick, unattributed check: `validate_config` → `submit_backtest` for the strategy and
 for `buy_and_hold` on the same window → `get_job` until both finish → `compare_runs` →

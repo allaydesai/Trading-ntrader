@@ -117,13 +117,23 @@ def _resampled_means(
     return out
 
 
-def _percentiles(values: np.ndarray, confidence: float) -> tuple[float, float] | None:
+def percentile_bounds(values: np.ndarray, confidence: float) -> tuple[float, float] | None:
+    """The two-sided percentile interval of the finite resampled values, if any."""
     kept = values[np.isfinite(values)]
     if not len(kept):
         return None
     tail = (1.0 - confidence) / 2.0
     low, high = np.quantile(kept, [tail, 1.0 - tail])
     return float(low), float(high)
+
+
+def two_sided_p(values: np.ndarray) -> float | None:
+    """Bootstrap p-value of "mean = 0": twice the smaller share of resampled means on either
+    side of zero, capped at 1 (a 90% percentile interval excludes zero about when p < 0.10)."""
+    kept = values[np.isfinite(values)]
+    if not len(kept):
+        return None
+    return min(1.0, 2.0 * min(float(np.mean(kept <= 0)), float(np.mean(kept >= 0))))
 
 
 def _difference(
@@ -143,7 +153,7 @@ def _difference(
     row["point"] = float(returns[labels == a].mean() - returns[labels == b].mean())
     paired = first.original & second.original
     row["paired_rows"] = int(paired.sum())
-    bounds = _percentiles(first.values[paired] - second.values[paired], confidence)
+    bounds = percentile_bounds(first.values[paired] - second.values[paired], confidence)
     if bounds is not None:
         row["low"], row["high"] = bounds
         row["excludes_zero"] = bounds[0] > 0 or bounds[1] < 0
@@ -160,8 +170,12 @@ def bucket_intervals(
     mean_block: int = MEAN_BLOCK,
     confidence: float = CONFIDENCE,
     pairs: list[tuple[str, str]] | None = None,
+    p_values: bool = False,
 ) -> dict[str, Any]:
     """``{"buckets": {bucket: {low, high, redraws}}, "differences": [...]}``.
+
+    ``p_values`` (phase 4, for the Holm correction) adds each bucket's ``p_value`` from the
+    same resamples (``two_sided_p``); without it the output is the phase 2 shape.
 
     Each bucket's ``confidence`` interval is on its mean daily return. Each pair
     ``(a, b)`` gets the interval on ``mean(a) - mean(b)`` from the same resamples, with its
@@ -180,13 +194,15 @@ def bucket_intervals(
         )
     out: dict[str, dict[str, Any]] = {}
     for bucket, found in means.items():
-        bounds = None if found is None else _percentiles(found.values, confidence)
+        bounds = None if found is None else percentile_bounds(found.values, confidence)
         redraws = 0 if found is None else found.redraws
         out[bucket] = (
             {**empty, "redraws": redraws}
             if bounds is None
             else {"low": bounds[0], "high": bounds[1], "redraws": redraws}
         )
+        if p_values:
+            out[bucket]["p_value"] = None if found is None else two_sided_p(found.values)
     differences = [_difference(p, means, returns, labels, confidence) for p in pairs or []]
     return {"buckets": out, "differences": differences}
 

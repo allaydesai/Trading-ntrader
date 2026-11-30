@@ -641,7 +641,27 @@ buckets.
 Acceptance: trade counts sum to the run's trade count. The alignment table, the panel table
 and the fixed verdicts are reported.
 
-- [ ] 4.1 Unit (failing first): extend `test_attribution.py`:
+Decided before phase 4 code (2026-11-29, under Allay's authority; PR #91 and #92 comments;
+`design.md` 5.8, D21-D26, Q18-Q19):
+
+1. **Multiplicity: Holm across families within each baseline** (Allay's "count detectors as
+   trials"). `verdicts.py` reports every verdict raw and Holm-adjusted, family-wise α 0.10
+   (the 90% convention, pinned `FAMILY_ALPHA`). Exploratory families (the scale × volatility
+   `cross`) are outside the Holm set and get no verdict.
+2. **The SPY-only Bollinger volatility effect** (`c4c9c098` +2.5 bp/day [+0.6, +4.5]; SPY 2001
+   `614f5d10` +1.4 [+0.4, +2.4]; not on QQQ `0fb0d72f` or IWM `2ad76f56`) is an **exploratory
+   lead**, labelled as such and never counted toward any verdict (D22).
+3. **Q7: ORB dropped by Allay on 2026-11-27.** Task 4.5 profiles no ORB run.
+4. **Q8: 3 / 6 / 12 × ATR20 wave thresholds kept, ranging ER < 0.2 as ground-truth v2**
+   (2026-11-27).
+5. Q15 (`drift_not_edge` = the run's average weight × each bucket's market return) and Q16
+   (the cross is exploratory) apply.
+6. Opt-in `report_version=3` (D23), so every stored version 1 and 2 report reproduces; the
+   ground truth vs detector conclusion is a ground-truth version 3 call naming a stored
+   detector version 3 report (`detector_report`, D26). "Rated well" on the scorecard:
+   agreement ≥ 0.70 and missed flips ≤ 25% of turns (D24, open as Q18).
+
+- [x] 4.1 Unit (failing first): extend `test_attribution.py`:
   - Closed trades are bucketed by the label in force on the entry day (same lag rule).
     Trades entered on unlabelled days (warm-up, ground truth not yet final, past the catalog
     end) go in an `unlabelled` row. Open trades are counted apart.
@@ -651,10 +671,18 @@ and the fixed verdicts are reported.
   - With-trend / counter-trend tags for `BUY` and `SELL`. A trade with no trend label at
     entry is `unclassified`, in its own row, and excluded from the direction-gate rule.
   - The trade-view expectancy interval.
-- [ ] 4.2 Implement the trade view and alignment in `attribution.py`. Take `profit_factor`,
+
+      _Done 2026-11-29:_ `test_attribution.py` (version 3 moves no version 2 number; 117-style
+      reconciliation on the fixture, 50 closed + 1 open; a warm-up entry lands in
+      `unlabelled` and `unclassified`; p-values and intervals present; the Q15 comparator;
+      phase 4 arguments refused below version 3), `test_trade_view.py` (the `extra` hook,
+      the seeded 90% expectancy interval, reconciliation incl. a missing `total_trades`,
+      the direction test reads with/counter only), `test_bootstrap.py` (opt-in bucket
+      p-values agree with the interval). All red on import first.
+- [x] 4.2 Implement the trade view and alignment in `attribution.py`. Take `profit_factor`,
       `win_rate` and the i.i.d. interval helpers from `src/core/robustness/bootstrap.py`; do
       not redefine them.
-- [ ] 4.3 Unit (failing first): `tests/unit/core/regimes/test_verdicts.py`. Each rule in the
+- [x] 4.3 Unit (failing first): `tests/unit/core/regimes/test_verdicts.py`. Each rule in the
       spec's "Reading the results" tables gets a positive and a negative case:
   - `no_regime_harm`, `reliable_loss_bucket`
   - `fragile_concentration` (> 70% of profit from < 30% of time)
@@ -664,10 +692,82 @@ and the fixed verdicts are reported.
   - ground truth vs detectors: `regime_irrelevant`, `regime_detectable`, `detected_too_late`
 
       Insufficient buckets are never cited. The thresholds are pinned constants.
-- [ ] 4.4 Implement `src/core/regimes/verdicts.py` and the panel table (one row per trend
+
+      _Done:_ `test_verdicts.py`, 37 tests: every rule positive and negative, Holm (step-down
+      worked example, fewer rejections than raw, never looser than the interval, the
+      direction gate as a test, Holm only withholds: an unconfirmed raw dependence is
+      `insufficient_evidence` and can never become `regime_irrelevant`), exploratory
+      families excluded, leads, the panel (3 of 4, 2 of 4, a missing definition), and the
+      ground truth vs detector table (rated well, irrelevant, detectable, unmatched, too
+      late, insufficient both sides).
+- [x] 4.4 Implement `src/core/regimes/verdicts.py` and the panel table (one row per trend
       definition).
-- [ ] 4.5 Integration: profile both baselines and, if Allay has pointed at them (Q7), the SPY ORB
-      runs. **Exit check**: trade counts sum to each run's `total_trades`. File the profiles.
+
+      _Done:_ `verdicts.py` (`reading`, `holm`, `panel`, `rated_well`, `compare`); glue
+      `src/mcp_server/analysis/regime_verdicts.py` (`detector_report`, refused as
+      `invalid_detector_report` unless it is a version 3 detector profile of the same runs,
+      reference, catalog, `min_days`, `min_trades`, `bootstrap_samples` and `seed`, and no
+      robustness check); vault note sections. Integration: `test_regime_attribution_tool.py`
+      (13 new cases) and `test_regime_attribution.py` (117 closed + 1 open on `c4c9c098`).
+- [x] 4.5 Integration: profile both baselines (and the other ground-truth baselines of 2b/2c:
+      `b9ead99e`, `e398e7d9`, `614f5d10`, `0fb0d72f`, `2ad76f56`). No ORB run: Allay dropped ORB
+      on 2026-11-27 (Q7). **Exit check**: trade counts sum to each run's `total_trades`. File
+      the profiles.
+
+      _Done 2026-11-29_ at code **`40c587d`**, seed 0, 1,000 resamples, defaults: detector
+      v2 (lag 1) then ground truth (SPY v2 / QQQ v1 / IWM v1) naming that detector report.
+      **Exit check passes for all seven:** every family's closed trades, `unlabelled`
+      included, equal `total_trades`, and closed + open = trade rows. Reports (detector /
+      ground truth) and the Q15 mean weight:
+
+      | Baseline | closed + open | Detector | Ground truth | Mean weight |
+      |---|---|---|---|---|
+      | SMA short-only `8a12e455` | 63 + 1 | `4af26f4d` | `0f9eefab` | −0.034 |
+      | SMA long-only 2015-25 `b9ead99e` | 63 + 0 | `63adeaec` | `89512535` | +0.067 |
+      | SMA long-only 2001-25 `e398e7d9` | 150 + 0 | `5e248b5a` | `61148384` | +0.062 |
+      | Bollinger SPY 2015-25 `c4c9c098` | 117 + 1 | `510b3d4c` | `2ee2b5bb` | −0.105 |
+      | Bollinger SPY 2001-25 `614f5d10` | 241 + 1 | `71f4e286` | `4ccf6933` | −0.076 |
+      | Bollinger QQQ 2001-25 `0fb0d72f` | 234 + 1 | `81c3e36c` | `3b10c65c` | −0.037 |
+      | Bollinger IWM 2001-25 `2ad76f56` | 206 + 1 | `821ca270` | `df779a11` | −0.026 |
+
+      Readings (raw / Holm; Holm differs only where noted):
+
+      - **Ground-truth stop rule** unchanged by Holm: dependence for the three SMA runs, no
+        dependence for the four Bollinger runs.
+      - **Ground truth vs detectors:** SMA long-only 2001-25 **`detected_too_late`** (every
+        ground-truth family `strong_dependence`, every detector family `no_dependence`, raw
+        and Holm); SMA short-only and long-only 2015-25 `insufficient_evidence` (detector
+        families short of trades); all four Bollinger runs `regime_irrelevant`.
+      - **Panel, holds across ≥ 3 definitions:** long-only 2001, Bollinger SPY 2015, SPY
+        2001, IWM: `no_regime_harm` and `differences_are_noise` (4/4); Bollinger SPY 2001
+        also `fragile_concentration:down/high` (3/4, raw and Holm); QQQ `no_regime_harm`
+        (3/4). Every detector `reliable_loss_bucket` and `direction_gate_candidate` is
+        `definition_dependent`: SMA short `sma50` loss in `down/high` (raw only); QQQ `sma50`
+        loss in `up/low` (raw; Holm `insufficient_evidence`); direction gate under `sma200`
+        and `channel100` on SPY 2001 (raw only, 2/4), `channel100` on SPY 2015 (raw), `swing5`
+        on QQQ (raw and per-label-set Holm, 1/4, the scorecard's weakest detector).
+      - **Exploratory lead (D22):** the SPY-only Bollinger volatility difference, high − low,
+        `c4c9c098` +2.5 bp/day [+0.6, +4.5], `614f5d10` +1.4 [+0.4, +2.4]; absent on QQQ and
+        IWM (no lead). Its one raw verdict, `reliable_loss_bucket:low` in `c4c9c098`'s
+        ground-truth volatility family, does not survive Holm. Never counted.
+      - **Hindsight-only pattern (not actionable):** under ground-truth legs every Bollinger
+        run shows a raw and Holm `direction_gate_candidate` at the major scale (with-trend
+        expectancy +66k to +103k vs counter-trend −31k to −42k per trade); no detector
+        reproduces it under 3 of 4 definitions.
+      - **Phase 6:** no strategy and bucket meets a rule that sends it to the filter test
+        (`reliable_loss_bucket` or `direction_gate_candidate` holding across ≥ 3 definitions,
+        or `regime_detectable`). Recommendation: do not run phase 6 on these baselines.
+      - **Pooled Holm (Q19)**, ground-truth and detector tests in one set per run: changes
+        four tests (SMA short GT `leg_intermediate` direction gate, long-only 2015 GT
+        `volatility:high`, QQQ `sma50/volatility:down/low` and `swing5` direction gate) and
+        no stop-rule verdict, comparison, panel "holds" or phase 6 reading.
+
+      Superseded rows, kept (append-only): 14 at `2b03c2c` (before `drift_not_edge` read
+      profitable buckets only), 13 at `008b818` (the comparison refused non-SPY detector
+      reports, fixed in `40c587d`), all with the same trade counts. Vault: fourteen notes
+      `<baseline>-{det,gt}-v3.regime.{json,md}` in `~/.ntrader/regime/vault/Lab/results/`
+      (no vault on the VPS, as in 2.12).
+
 
 ## 5. Phase 5: multiple runs (gated on 2.13 = go)
 

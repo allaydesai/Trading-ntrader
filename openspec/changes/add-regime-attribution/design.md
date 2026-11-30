@@ -602,6 +602,86 @@ The thresholds (70%, 30%, 3 of 4) are constants in `src/core/regimes/verdicts.py
 unit tests. They are not tool parameters, because they exist to stop the reading from shifting
 after the numbers are in.
 
+**How each rule reads the profile (phase 4, decided 2026-11-29 under Allay's authority; PR
+#91 / #92 comments).** All of it is opt-in as `report_version=3` (D23), so every stored
+version 1 and 2 report reproduces. A rule reads one label family at a time, cites only
+sufficient buckets (5.4), and is computed for every family except the exploratory ones
+(`cross`, Q16), which get no verdict at all.
+
+| Code | Fires when (per family) |
+|---|---|
+| `reliable_loss_bucket` | a sufficient bucket's 90% interval lies entirely below zero |
+| `no_regime_harm` | at least two buckets are sufficient and none is a `reliable_loss_bucket` |
+| `fragile_concentration` | the run's total P&L is positive and one sufficient bucket holds > 70% of it (`pnl_share`) on < 30% of the labelled days (`time_share`) |
+| `differences_are_noise` | at least two buckets are sufficient and every pair of their 90% intervals overlaps |
+| `direction_gate_candidate` | trend families only: with-trend and counter-trend each hold ≥ `min_trades` closed trades, with-trend expectancy is higher, and the two 90% expectancy intervals do not overlap (`unclassified` trades never count) |
+| `drift_not_edge` | a sufficient bucket made a profit (annualised return > 0) that is ≤ the run's mean position weight × the bucket's benchmark annualised return (Q15). A losing bucket has no profit to discount, so it is never flagged |
+| `insufficient_evidence` | fewer than two buckets are sufficient, so `no_regime_harm` and `differences_are_noise` cannot fire (Q12); the rules that cite one bucket still can |
+
+- **Trade-view intervals.** Each trade-view row and alignment group gets a 90% i.i.d.
+  bootstrap interval on its expectancy (mean P&L per closed trade), from
+  `src/core/robustness/bootstrap.py`'s interval helper (BCa, percentile fallback) at the
+  study's 90% level, seeded with the report's `seed` and `bootstrap_samples` resamples. A
+  group with fewer than `min_trades` trades is `insufficient` and never cited.
+- **Trade reconciliation.** Every family's trade view carries `closed_sum` (its rows plus
+  `unlabelled`), `total_trades` (the run's stored metric), `open_trades`, `trade_rows` and
+  `reconciles` (`closed_sum == total_trades` and closed + open = trade rows).
+- **Drift comparator (Q15).** The run's mean position weight is the mean of 5.6b's `w(d)`
+  over **all** run days (flat days count as 0), computed whatever `drift_scaling` is. It needs
+  5.6b's eligibility (the run trades the reference, unlevered, USD, every trade sized). When it
+  is not available, `drift_not_edge` is reported `unavailable` with the reason, never as
+  "not fired". It is read for every strategy, long or short (the weight is signed), the
+  conservative reading of the spec's "a long strategy" (D25).
+- **Multiplicity: Holm across families (D21).** Every verdict is reported twice: `raw` (the
+  rules above at the 90% level) and `holm`. Holm's step-down procedure runs over one test set
+  per run and label set: each sufficient bucket of each deciding family (H0: mean daily return
+  = 0; p-value two-sided from the stationary-bootstrap resamples, `2 × min(share ≤ 0, share
+  ≥ 0)`), plus each trend family's direction-gate difference (H0: with-trend expectancy =
+  counter-trend; p-value from an i.i.d. two-sample bootstrap of the difference), at
+  family-wise α = **0.10** (`FAMILY_ALPHA`, the 90% convention). A test is Holm-significant
+  when its adjusted p ≤ α **and** its raw 90% rule holds, so Holm is never looser than raw.
+  Holm only withholds findings, it never adds reassurance: `no_regime_harm` under Holm also
+  needs no raw loss bucket, and a raw `strong_dependence` that Holm does not confirm is
+  `insufficient_evidence` under Holm (Q12), never `no_dependence`, so a Holm stop rule can
+  never turn a raw dependence into `regime_irrelevant`.
+  Under `holm`, `reliable_loss_bucket`, `no_regime_harm`, each family's dependence outcome,
+  the ground-truth stop rule and `direction_gate_candidate` use the Holm-significant tests;
+  `fragile_concentration`, `differences_are_noise` and `drift_not_edge` test no null
+  hypothesis and read the same under both. Exploratory families are outside the test set.
+  The ground-truth and detector readings are corrected separately (one report each); pooling
+  them is an open question (Q19) whose effect on the baselines is reported in tasks.md 4.5.
+- **Leads (D22).** A paired difference interval (5.3) that excludes zero is listed under
+  `leads` with `exploratory: true` and never enters a verdict, nor does the `cross`. The
+  SPY-only Bollinger volatility effect (high − low: `c4c9c098` +2.5 bp/day [+0.6, +4.5],
+  `614f5d10` +1.4 [+0.4, +2.4]; not on QQQ `0fb0d72f` or IWM `2ad76f56`) is carried this way.
+- **Panel table (detector reports).** One row per trend definition (`sma200`, `sma50`,
+  `channel100`, `swing5`; a version 1 calendar has `sma200` only), each with its family's
+  outcome and the verdict codes reached under it, raw and Holm. A verdict is a code with its
+  bucket (`reliable_loss_bucket:down/high`). It `holds_across_definitions` when ≥ 3 of the
+  four definitions reach it, else it is `definition_dependent`; a definition the calendar
+  lacks counts as not reaching it.
+- **Ground truth vs detectors (D26).** A ground-truth `report_version=3` call may name a
+  stored detector `report_version=3` profile of the same runs and reference
+  (`detector_report`), made with the same `min_days`, `min_trades`, `bootstrap_samples`
+  and `seed` and not itself a declared robustness check (`invalid_detector_report`
+  otherwise). The conclusion per run reads the ground-truth stop rule, the detector
+  families' outcomes and the stored scorecard of that version pair, raw and Holm:
+  - `regime_irrelevant`: the ground-truth stop rule is `no_dependence`.
+  - `regime_detectable`: a ground-truth family is `strong_dependence` and a detector the
+    scorecard rates well for it has a `strong_dependence` family. Rated well (D24, Q18):
+    agreement ≥ 0.70 **and** missed flips ≤ 25% of the graded turns at the family's scale
+    (`WELL_RATED_AGREEMENT`, `WELL_RATED_MAX_MISSED`); for the ground-truth volatility
+    family, the volatility detector's agreement ≥ 0.70 (every detector family is crossed with
+    it); ranging has no detector.
+  - `detected_too_late`: ground truth shows dependence and every detector family is
+    `no_dependence`.
+  - `insufficient_evidence`: the ground-truth stop rule is `insufficient_evidence`, or no
+    detector family is `strong_dependence` and one is `insufficient_evidence`.
+  - `unmatched`: dependence on both sides, but under no detector rated well for a dependent
+    ground-truth family; no spec row applies, so nothing is concluded.
+  The strongest ground-truth scale (the dependent leg family with the widest |up − down|
+  mean daily difference) is reported beside it.
+
 ## 6. Multiple runs (phase 5)
 
 `run_regime_attribution` with 2 or more `run_ids`:
@@ -669,6 +749,7 @@ job). The benchmark parameter is `benchmark_symbol` plus `catalog`, as in
 | (new) `calendar_version` | optional int; latest by default | 2 | a report can pin an older version |
 | (new) `drift_scaling` | `"side"` (default, phase 2) or `"position"` (section 5.6b) | 2b | opt-in, so phase 2 reports reproduce |
 | (new) `report_version` | `1` (default, phase 2 payload) or `2` (adds `stop_rule` per ground-truth run and flags `cross` `exploratory`, Q16) | 2c | opt-in, so phase 2 reports reproduce; not an override (no number moves) |
+| (new) `report_version` 3, `detector_report` | `3` adds the phase 4 verdicts (raw and Holm), trade-view intervals and reconciliation, leads and the detector panel (5.8). `detector_report` (ground truth, version 3 only): a stored detector version 3 profile of the same runs, for the ground truth vs detector conclusion | 4 | opt-in, so versions 1 and 2 reproduce; neither is an override (no profile number moves) |
 | (vault file) | `export_results(slug, regime_report=<report_id>)` writes `<slug>.regime.json` and `<slug>.regime.md` | 2 | additive option on the existing vault writer, so `NTRADER_MCP_EXPORT_FOLDERS` still governs writes |
 
 **Existing tools stay as they are.** `get_regime_breakdown` and `get_sleeve_correlation` keep
@@ -762,6 +843,12 @@ while the dashboard runs, integration tier `--forked`.
 | D19 | The known-case exit check (3.7) is `*/high` > `*/low` within each trend direction, for every detector. The strict "every High above every Low" result is recorded (fails for `sma200`, `sma50`, `channel100`, at any lag) but is not the gate, because it cannot tell aligned dates from misaligned ones (Q17) | 3 |
 | D20 | A rerun pinned to detector v1 reproduces every number of a phase 2 report, but records `calendar_version` as an override (`declared_robustness_check: true`): v1 is no longer the default definition, as ground-truth v1 after Q14. `get_regime_scorecard` adds `stale: true` and a note when a version has moved past the build its newest card graded | 3 |
 | D18 | Crossed detector families are named `<detector>/volatility` (buckets `up/high` …); a version 1 calendar keeps the single `sma200` family, so phase 2 reports reproduce | 3 |
+| D21 | Phase 4 verdicts are reported raw and Holm-corrected. Holm runs across the deciding families of one run under one label set (every sufficient bucket's mean, every trend family's direction-gate difference), family-wise α 0.10 (the 90% convention); exploratory families are outside the set and get no verdict (Allay's "count detectors as trials", 2026-11-29) | 4 |
+| D22 | The SPY-only Bollinger volatility effect is an exploratory lead: listed, labelled, never counted toward any verdict. Any paired difference that excludes zero is listed the same way | 4 |
+| D23 | `report_version=3` (opt-in) adds the trade-view intervals and reconciliation, bucket p-values, verdicts (raw and Holm), leads and, for detector reports, the panel; versions 1 and 2 are unchanged | 4 |
+| D24 | "Rated well at that scale": agreement ≥ 0.70 and missed flips ≤ 25% of graded turns (volatility: agreement ≥ 0.70). Pinned constants, set before any phase 4 profile was read (Q18) | 4 |
+| D25 | `drift_not_edge` uses Q15's comparator, the mean position weight over all run days × the bucket's benchmark return, for long and short strategies alike, and reads profitable buckets only (the spec's "the profit in that bucket is market drift"); unavailable (and said so) when 5.6b's eligibility fails | 4 |
+| D26 | The ground-truth vs detector conclusion is computed by a ground-truth `report_version=3` call that names a stored detector report (`detector_report`), so detector reports never read hindsight; the scorecard is the stored card of that version pair | 4 |
 
 ## 13. Open questions for Allay
 
@@ -786,10 +873,10 @@ Allay answered these on 2026-11-26. Each entry keeps the question and records th
    2015-01-02 → 2025-12-31 (task 2.1), plus the existing Bollinger Reversal run `c4c9c098`.
    **Riptide is not a baseline.**
 7. **ORB runs. RESOLVED for phase 2 (2026-11-27): ORB is dropped from phase 2.** None exist in
-   the VPS DB. Whether their alignment run comes first in phase 4 is still open (needed only by
-   phase 4).
+   the VPS DB. **Phase 4: ORB dropped by Allay (2026-11-27)**, so task 4.5 profiles no ORB run.
 8. **Wave thresholds. RESOLVED (2026-11-27): 3 / 6 / 12 × ATR20 unchanged**, after the phase 1
-   leg chart and before phase 2 profiles any strategy.
+   leg chart and before phase 2 profiles any strategy; ranging ER < 0.2 as ground-truth
+   version 2 (Q14). Both kept for phase 4 (Allay, 2026-11-27).
 9. **Ground-truth volatility median. RESOLVED (2026-11-26): frozen per version (D3).** A re-cut
    on longer history is an explicit new `input_revision` with reason `median_recut`.
 10. **Swing detector with mixed structure. RESOLVED (2026-11-26): keep the previous state.** A
@@ -851,3 +938,16 @@ Allay answered these on 2026-11-26. Each entry keeps the question and records th
     (down-trend volatility), not dates. The strict reading cannot detect misalignment: it
     fails at the best alignment there is (lag 0), so it would block the phase on a market
     fact; the per-direction reading collapses under a 60-session shift, so it does.
+18. **"Rated well" for the ground-truth vs detector rule (phase 4). OPEN (D24 applied).** The
+    spec says "a detector the scorecard rates well at that scale" without a number. Phase 4
+    pins agreement ≥ 0.70 and missed flips ≤ 25% of turns, chosen before any phase 4 profile
+    was read. Agreement alone is not enough (a detector that always says `up` agrees on the
+    up share of days, about 0.75 at the major scale), so the missed-flip share is required
+    too. On SPY's card (`931194e9`) no detector is rated well at the minor scale; `sma200`,
+    `sma50` and `channel100` are at intermediate and major; `swing5` nowhere. A stricter or
+    looser line moves `regime_detectable` only, never a single-run verdict.
+19. **Holm per label set or pooled (phase 4). OPEN (per label set applied, D21).** The
+    ground-truth reading (does regime matter?) and the detector reading (can a strategy act
+    on it?) are separate reports and separate questions, so each is corrected over its own
+    families. Pooling both into one set per run is stricter; tasks.md 4.5 reports whether it
+    would change any verdict.

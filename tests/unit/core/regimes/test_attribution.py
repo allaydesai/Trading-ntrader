@@ -19,6 +19,7 @@ from src.core.regimes.attribution import (
 from src.core.regimes.attribution import (
     Calendar,
     TradeRecord,
+    average_position_weight,
     benchmark_returns,
     carried_sides,
     daily_frame,
@@ -396,7 +397,7 @@ def test_report_version_2_of_a_detector_profile_changes_no_family():
 
 def test_an_unknown_report_version_is_refused():
     with pytest.raises(ValueError, match="report_version"):
-        _default_profiles(report_version=3)
+        _default_profiles(report_version=4)
 
 
 def test_position_weight_is_the_carried_notional_over_the_previous_equity():
@@ -579,3 +580,130 @@ def test_alignment_of_a_crossed_family_uses_the_trend_direction():
     with_trend = sum(1 for t, d in closed if d and (t.side == "BUY") == (d == "up"))
     rows = {r["group"]: r for r in result["families"]["sma50/volatility"]["alignment"]}
     assert rows["with_trend"]["trades"] == with_trend
+
+
+# --- phase 4 (tasks.md 4.1): report_version 3, trade view and verdicts --------------------
+
+#: Keys version 3 adds; everything else is the version 2 payload.
+_V3_ROW_KEYS = {"p_value"}
+_V3_TRADE_KEYS = {"expectancy_ci_low", "expectancy_ci_high", "insufficient"}
+
+
+def _strip_v3(family: dict) -> dict:
+    out = {k: v for k, v in family.items() if k != "direction_test"}
+    out["rows"] = [{k: v for k, v in r.items() if k not in _V3_ROW_KEYS} for r in family["rows"]]
+    view = family["trades"]
+    out["trades"] = {
+        **{k: v for k, v in view.items() if k != "reconciliation"},
+        "rows": [{k: v for k, v in r.items() if k not in _V3_TRADE_KEYS} for r in view["rows"]],
+        "unlabelled": {k: v for k, v in view["unlabelled"].items() if k not in _V3_TRADE_KEYS},
+    }
+    if "alignment" in family:
+        out["alignment"] = [
+            {k: v for k, v in r.items() if k not in _V3_TRADE_KEYS} for r in family["alignment"]
+        ]
+    return out
+
+
+def _v3(**kwargs) -> dict[str, dict]:
+    return _default_profiles(report_version=3, total_trades=50, **kwargs)
+
+
+def test_report_version_3_moves_no_version_2_number():
+    old, new = _default_profiles(report_version=2), _v3()
+    for label_set in ("detector", "ground_truth"):
+        assert new[label_set]["report_version"] == 3
+        assert {n: _strip_v3(f) for n, f in new[label_set]["families"].items()} == (
+            old[label_set]["families"]
+        )
+    assert new["ground_truth"]["stop_rule"] == old["ground_truth"]["stop_rule"]
+
+
+def test_closed_trades_reconcile_to_total_trades_and_open_ones_are_apart():
+    days, _, trades, _, _ = _run()
+    assert sum(t.exit is not None for t in trades) == 50 and len(trades) == 51
+    for result in _v3().values():
+        for name, family in result["families"].items():
+            check = family["trades"]["reconciliation"]
+            assert check == {
+                "closed_sum": 50, "total_trades": 50, "open_trades": 1, "trade_rows": 51,
+                "reconciles": True,
+            }, name  # fmt: skip
+
+
+def test_a_trade_entered_in_the_warm_up_goes_in_the_unlabelled_row():
+    days, equity, trades, calendar, closes = _run()
+    frame = daily_frame(equity, INITIAL)
+    early = TradeRecord(_at(calendar.sessions[0]), _at(days[2]), "BUY", 7.0)
+    result = profile(
+        frame, calendar, [early, *trades], closes, lag=1, samples=100, report_version=3,
+        total_trades=51,
+    )  # fmt: skip
+    view = result["families"]["sma200"]["trades"]
+    assert view["unlabelled"]["trades"] == 1 and view["unlabelled"]["expectancy"] == 7.0
+    assert view["reconciliation"]["reconciles"] is True
+    unclassified = next(r for r in result["families"]["sma200"]["alignment"]
+                        if r["group"] == "unclassified")  # fmt: skip
+    assert unclassified["trades"] == 1
+
+
+def test_version_3_rows_carry_p_values_and_expectancy_intervals():
+    gt = _v3()["ground_truth"]
+    family = gt["families"]["leg_minor"]
+    for row in family["rows"]:
+        assert 0.0 <= row["p_value"] <= 1.0
+    for row in [*family["trades"]["rows"], *family["alignment"]]:
+        assert {"expectancy_ci_low", "expectancy_ci_high", "insufficient"} <= set(row)
+    assert "direction_test" in family and "direction_test" not in gt["families"]["ranging"]
+
+
+def test_version_3_ground_truth_has_verdicts_raw_and_holm_and_no_panel():
+    gt = _v3()["ground_truth"]
+    verdict = gt["verdicts"]
+    assert set(verdict["families"]) == {
+        "leg_minor", "leg_intermediate", "leg_major", "ranging", "volatility",
+    }  # fmt: skip
+    assert verdict["excluded"] == ["cross"] and verdict["alpha"] == 0.10
+    assert set(verdict["stop_rule"]) == {"raw", "holm"}
+    assert verdict["stop_rule"]["raw"]["verdict"] == gt["stop_rule"]["verdict"]
+    assert all(t["family"] != "cross" for t in verdict["tests"])
+    assert "panel" not in gt
+
+
+def test_version_3_detector_v2_profile_has_the_panel():
+    days, equity, trades, _, closes = _run()
+    frame = daily_frame(equity, INITIAL)
+    result = profile(
+        frame, _panel(_sessions(320)), trades, closes, lag=1, samples=100, report_version=3,
+        total_trades=50,
+    )  # fmt: skip
+    rows = result["panel"]["rows"]
+    assert [r["definition"] for r in rows] == ["sma200", "sma50", "channel100", "swing5"]
+    assert all(r["available"] for r in rows)
+    assert rows[0]["family"] == "sma200/volatility"
+    assert set(result["panel"]["across"]) == {"raw", "holm"}
+    assert "stop_rule" not in result["verdicts"]
+
+
+def test_the_drift_comparator_is_the_average_position_weight():
+    days, equity, trades, calendar, closes = _run()
+    frame = daily_frame(equity, INITIAL)
+    sized = [TradeRecord(t.entry, t.exit, t.side, t.pnl, 100.0) for t in trades]
+    weight = average_position_weight(frame, sized, closes)
+    previous = (frame["equity"] - frame["pnl"]).to_numpy(float)
+    assert weight == pytest.approx(position_weights(days, sized, closes, previous).mean())
+    result = profile(
+        frame, calendar, sized, closes, lag=1, samples=100, report_version=3, total_trades=50,
+        drift_comparator={"mean_position_weight": weight},
+    )  # fmt: skip
+    assert result["verdicts"]["drift_comparator"]["mean_position_weight"] == pytest.approx(weight)
+    without = profile(
+        frame, calendar, sized, closes, lag=1, samples=100, report_version=3, total_trades=50,
+    )  # fmt: skip
+    assert without["verdicts"]["drift_comparator"]["mean_position_weight"] is None
+    assert without["verdicts"]["drift_comparator"]["unavailable"]
+
+
+def test_phase_4_arguments_are_refused_below_version_3():
+    with pytest.raises(ValueError, match="report_version 3"):
+        _default_profiles(report_version=2, total_trades=50)

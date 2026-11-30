@@ -19,6 +19,10 @@ Nothing here computes a label: labels come from the calendar only.
   Opt-in ``drift_scaling="position"`` (phase 2b) weights each day by the position actually
   carried in instead: signed quantity x the reference's previous close / the previous
   equity. The default (``"side"``) output is unchanged, so phase 2 reports reproduce.
+- **Verdicts** (phase 4, opt-in ``report_version=3``): bucket p-values, trade-view
+  expectancy intervals and reconciliation, the direction test, and the fixed verdicts raw
+  and Holm-corrected (``src.core.regimes.verdicts``), plus the panel for detector profiles.
+  Versions 1 and 2 are unchanged.
 
 This module may read ground-truth rows (it is named in
 ``tests/unit/governance/test_regime_ground_truth_boundary.py``) but imports nothing from
@@ -41,7 +45,15 @@ from src.core.regimes.bootstrap import (
     stop_rule_reading,
 )
 from src.core.regimes.definition import SCALES, TREND_DETECTORS, VOLATILITY
-from src.core.regimes.trade_view import UNLABELLED, alignment, trade_view
+from src.core.regimes.trade_view import (
+    UNLABELLED,
+    alignment,
+    direction_test,
+    expectancy_interval,
+    trade_reconciliation,
+    trade_view,
+)
+from src.core.regimes.verdicts import panel, reading
 from src.core.robustness.bootstrap import TRADING_DAYS, sharpe
 
 MIN_DAYS = 60
@@ -50,8 +62,9 @@ MIN_TRADES = 20
 #: over the previous equity.
 DRIFT_SCALINGS = ("side", "position")
 #: 1: the phase 2 payload. 2 (design.md Q16): the cross is marked exploratory and a ground-
-#: truth profile carries the stop-rule verdict over the single families.
-REPORT_VERSIONS = (1, 2)
+#: truth profile carries the stop-rule verdict over the single families. 3 (phase 4,
+#: design.md 5.8): adds the verdicts, raw and Holm, and the trade-view intervals.
+REPORT_VERSIONS = (1, 2, 3)
 _CENT = 0.005
 #: Each label family: its key in the label payload, and the bucket order.
 GROUND_TRUTH_FAMILIES: dict[str, tuple[str, ...]] = {
@@ -192,6 +205,16 @@ def position_weights(
     return weights
 
 
+def average_position_weight(
+    frame: pd.DataFrame, trades: list[TradeRecord], closes: pd.Series
+) -> float:
+    """The run's mean position weight over all its days, flat days 0: ``drift_not_edge``'s
+    comparator is this times a bucket's benchmark return (design.md Q15)."""
+    previous = (frame["equity"] - frame["pnl"]).to_numpy(float)
+    weights = position_weights(list(frame.index), trades, closes, previous)
+    return float(weights.mean()) if len(weights) else 0.0
+
+
 def exposed_days(days: list[date], trades: list[TradeRecord]) -> np.ndarray:
     """Per day: whether any position was carried in, or opened and closed within the day."""
     if not trades or not days:
@@ -299,6 +322,7 @@ def _bucket_row(
         "ci_low": _rounded(interval["low"], 8),
         "ci_high": _rounded(interval["high"], 8),
         "ci_redraws": interval["redraws"],
+        **({"p_value": _rounded(interval["p_value"])} if "p_value" in interval else {}),
         "trades_entered": trades_in,
         "insufficient": row["days"] < params["min_days"] or trades_in < params["min_trades"],
     }
@@ -339,7 +363,7 @@ def _family(
     }
     resampled = bucket_intervals(
         ret, names, list(order), samples=params["samples"], seed=params["seed"],
-        pairs=_pairs(order),
+        pairs=_pairs(order), p_values=params["phase4"],
     )  # fmt: skip
     context["intervals"] = resampled["buckets"]
     rows = [_bucket_row(b, names == b, arrays, context, params) for b in order]
@@ -349,7 +373,7 @@ def _family(
         "trades_entered": sum(1 for b in entry_buckets if b is None),
     }
     change = float(frame["equity"].iloc[-1] - inputs["initial"])
-    family = {
+    family: dict[str, Any] = {
         "family": name,
         "rows": rows,
         "unlabelled": unlabelled,
@@ -357,13 +381,31 @@ def _family(
         "reconciliation": _reconciliation(rows, unlabelled, change, context["labelled"]),
         "outcome": dependence_outcome(rows),
         "differences": [_rounded_difference(d) for d in resampled["differences"]],
-        "trades": trade_view(inputs["trades"], entry_buckets, order),
+        "trades": trade_view(inputs["trades"], entry_buckets, order, _extra(params)),
     }
+    if params["phase4"]:
+        family["trades"]["reconciliation"] = trade_reconciliation(
+            family["trades"], total_trades=params["total_trades"], trade_rows=len(inputs["trades"])
+        )
     trend, _, crossed = name.partition("/")
     if trend in TREND_FAMILIES:
         directions = [b.split("/")[0] if b else None for b in entry_buckets]
-        family["alignment"] = alignment(inputs["trades"], directions if crossed else entry_buckets)
+        directions = directions if crossed else entry_buckets
+        family["alignment"] = alignment(inputs["trades"], directions, _extra(params))
+        if params["phase4"]:
+            family["direction_test"] = direction_test(
+                inputs["trades"], directions, samples=params["samples"], seed=params["seed"]
+            )
     return family
+
+
+def _extra(params: dict[str, Any]) -> Any:
+    """Phase 4: each trade row's expectancy interval and insufficient flag."""
+    if not params["phase4"]:
+        return None
+    return lambda pnls: expectancy_interval(
+        pnls, samples=params["samples"], seed=params["seed"], min_trades=params["min_trades"]
+    )
 
 
 def _pairs(order: tuple[str, ...]) -> list[tuple[str, str]]:
@@ -436,16 +478,17 @@ def profile(
     initial_capital: float | None = None,
     drift_scaling: str = "side",
     report_version: int = 1,
+    total_trades: int | None = None,
+    drift_comparator: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Every family's daily-view table for one run under one calendar version."""
-    if calendar.label_set == "ground_truth" and lag != 0:
-        raise ValueError("ground-truth labels take no lag (lag_not_allowed)")
-    if drift_scaling not in DRIFT_SCALINGS:
-        raise ValueError(f"drift_scaling must be one of {DRIFT_SCALINGS}")
-    if type(report_version) is not int or report_version not in REPORT_VERSIONS:
-        raise ValueError(f"report_version must be one of {REPORT_VERSIONS}")
-    if drift_scaling == "position" and any(not t.quantity > 0 for t in trades):
-        raise ValueError("position-scaled drift needs every trade's quantity (> 0)")
+    """Every family's daily-view table for one run under one calendar version.
+
+    ``total_trades`` (the run's stored metric) and ``drift_comparator`` (``{"mean_position_
+    weight": w}`` or ``{"mean_position_weight": None, "unavailable": reason}``) are phase 4
+    inputs, read only by ``report_version=3``."""
+    _check(calendar, lag, drift_scaling, report_version, trades)
+    if report_version < 3 and (total_trades is not None or drift_comparator is not None):
+        raise ValueError("total_trades and drift_comparator need report_version 3")
     days = list(frame.index)
     initial = (
         float(frame["equity"].iloc[0] - frame["pnl"].iloc[0])
@@ -462,7 +505,8 @@ def profile(
     }
     params: dict[str, Any] = {
         "min_days": min_days, "min_trades": min_trades, "samples": samples, "seed": seed,
-        "scaled": drift_scaling == "position",
+        "scaled": drift_scaling == "position", "phase4": report_version >= 3,
+        "total_trades": total_trades,
     }  # fmt: skip
     families: dict[str, dict[str, Any]] = {}
     entries = [_utc_date(t.entry) for t in trades]
@@ -478,7 +522,37 @@ def profile(
         families["cross"] = {**cross, **choice}
     scaling = {"drift_scaling": drift_scaling} if drift_scaling != "side" else {}
     result = {"label_set": calendar.label_set, "lag_days": lag, **scaling, "families": families}
-    return result if report_version == 1 else _version_2(result)
+    if report_version == 1:
+        return result
+    out = _version_2(result)
+    return out if report_version == 2 else _version_3(out, min_trades, drift_comparator or {})
+
+
+def _check(
+    calendar: Calendar, lag: int, drift_scaling: str, report_version: int, trades: list
+) -> None:
+    if calendar.label_set == "ground_truth" and lag != 0:
+        raise ValueError("ground-truth labels take no lag (lag_not_allowed)")
+    if drift_scaling not in DRIFT_SCALINGS:
+        raise ValueError(f"drift_scaling must be one of {DRIFT_SCALINGS}")
+    if type(report_version) is not int or report_version not in REPORT_VERSIONS:
+        raise ValueError(f"report_version must be one of {REPORT_VERSIONS}")
+    if drift_scaling == "position" and any(not t.quantity > 0 for t in trades):
+        raise ValueError("position-scaled drift needs every trade's quantity (> 0)")
+
+
+def _version_3(
+    result: dict[str, Any], min_trades: int, comparator: dict[str, Any]
+) -> dict[str, Any]:
+    """Phase 4: the fixed verdicts, raw and Holm, and for a detector profile the panel."""
+    truth = result["label_set"] == "ground_truth"
+    verdicts = reading(
+        result["families"], min_trades=min_trades,
+        mean_weight=comparator.get("mean_position_weight"),
+        weight_note=comparator.get("unavailable"), stop_rule=truth,
+    )  # fmt: skip
+    out = {**result, "report_version": 3, "verdicts": verdicts}
+    return out if truth else out | {"panel": panel(verdicts)}
 
 
 def _version_2(result: dict[str, Any]) -> dict[str, Any]:
