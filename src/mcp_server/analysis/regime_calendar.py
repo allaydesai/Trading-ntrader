@@ -29,6 +29,7 @@ from src.core.regimes.definition import (
     build_definition,
     canonical_json,
     definition_hash,
+    definition_json,
     validate_labels,
 )
 from src.core.regimes.detectors import label_detectors
@@ -247,7 +248,7 @@ def _plan(
         reference=reference,
         catalog=catalog,
         label_set=label_set,
-        definition=definition.model_dump(mode="json"),
+        definition=definition_json(definition),
         definition_hash=hash_,
         input_revision=revision,
         revision_reason=reason,
@@ -277,7 +278,12 @@ def _apply(repo: SyncRegimeRepository, plan: _Plan, commit: str | None) -> dict[
     repo.append_labels(
         version.id,
         [
-            _row(a["day"], validate_labels(plan.label_set, a["labels"]), a["hash"], build)
+            _row(
+                a["day"],
+                validate_labels(plan.label_set, a["labels"], plan.definition),
+                a["hash"],
+                build,
+            )
             for a in plan.appends
         ],
     )
