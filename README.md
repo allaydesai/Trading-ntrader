@@ -739,7 +739,21 @@ adds the ground truth vs detector conclusion (`regime_irrelevant`, `regime_detec
 per run plus, for two or more runs, a `multi_run` block: an equal-risk combination (constant
 weights ∝ 1 / volatility over the full shared window, which is hindsight; `null` with
 `reason: "zero_volatility"` naming a run that never moved) profiled per family like a run,
-and `uncovered_regime` where two runs lose reliably in the same bucket.
+and `uncovered_regime` where two runs lose reliably in the same bucket. The combination's
+`reliable_loss` in `loss_buckets` is raw, uncorrected (no Holm correction).
+
+**Tool (regime attribution phase 6, the filter test):** `run_regime_filter_test(run_id,
+family, bucket, mode="half")` asks whether gating one **detector** bucket (a label bucket such
+as `sma200/volatility` `down/high`, or `counter_trend` / `with_trend` for a trend family)
+beats removing random days. It refuses `label_set="ground_truth"`. The run's labelled days are
+split in half by date; the bucket must be confirmed in the first half (interval entirely below
+zero), else it is filed and refused `bucket_not_confirmed`. The second half's bucket days are
+scaled ×0.5 (`half`) or ×0 (`off`), and the filtered Sharpe and max drawdown must both beat
+the 95th percentile of 1,000 seeded random removals of the same day count (runs of the first
+half's median spell length). A pass is `candidate` until another instrument or period passes
+(`rule`). Stored as `kind = filter_test` with its limits (no commission, intraday path or entry
+interaction; a pass still needs an engine run with the gate built in);
+`export_results(regime_report=<id>)` files it.
 
 A quick, unattributed check: `validate_config` → `submit_backtest` for the strategy and
 for `buy_and_hold` on the same window → `get_job` until both finish → `compare_runs` →

@@ -870,7 +870,29 @@ combination profile.
 Acceptance: `run_regime_filter_test` runs the spec's split-half test against 1,000 random block
 removals, on detector labels only.
 
-- [ ] 6.1 Unit (failing first): `tests/unit/core/regimes/test_filter_test.py`:
+Decided before phase 6 code (2026-11-29, under Allay's authority; `design.md` section 7,
+D31-D36, Q20-Q22):
+
+1. **Build `run_regime_filter_test` to completion**, so the feature is whole, even though
+   phase 4 found no qualifying bucket (4.5, 5.4).
+2. **6.4 runs once per case, for validation only**, on the nearest candidate: Bollinger SPY
+   2001 `614f5d10`, the `sma200` direction gate (raw `direction_gate_candidate` in detector
+   report `71f4e286`: with-trend expectancy +34.3k vs counter-trend −8.7k per trade, 2 of 4
+   definitions, not under Holm), i.e. its **`counter_trend`** days. Spec step 6: the same gate
+   on a second instrument, Bollinger QQQ 2001 `0fb0d72f` against QQQ's own calendar (SPY
+   2015 `c4c9c098` is not a separate period: it lies inside the SPY 2001 run). Both results
+   and notes are labelled **"no qualifying bucket, run for validation only"**; no edge is
+   claimed, whatever the outcome.
+3. **Carry-over from PR #94:** the combination's `reliable_loss` in `multi_run.loss_buckets`
+   is labelled **raw, uncorrected** in the docs and the vault note (payload unchanged, so
+   stored version 4 reports reproduce). Follow-ups logged in design.md 12: Holm correction
+   for combinations; alternative risk-measure sensitivity for the combination weights;
+   alignment direction from the trend label alone (phase 4).
+4. Low-confidence forks took the conservative side and are open questions: the direction
+   bucket's day mapping (Q20), the reference recorded as an override (Q21), no check that a
+   bucket was flagged (Q22).
+
+- [x] 6.1 Unit (failing first): `tests/unit/core/regimes/test_filter_test.py`:
   - Split by date.
   - First-half confirmation, else `bucket_not_confirmed`.
   - Half and off scaling.
@@ -880,15 +902,64 @@ removals, on detector labels only.
     of 2 and 3 → runs of 3; 7 flagged days → 3, 3, 1).
   - Pass only when both Sharpe and max drawdown beat the 95th percentile.
   - `candidate` until a second instrument or period passes.
-- [ ] 6.2 Implement `src/core/regimes/filter_test.py`. It must not import `ground_truth`; the
+
+      _Done 2026-11-29:_ 44 tests, red on import first: the split (date order, odd day to
+      the second half), spells and the rounded-half-up median (both spec examples), exact
+      non-overlapping in-order seeded removals that can reach every day, Sharpe and
+      compounded drawdown per row, half / off scaling, both-metrics pass (strict; an
+      undefined Sharpe never passes), `fail` / `candidate` / `rule`, the whole test (an
+      unconfirmed bucket draws no baseline; too few days or trades is not confirmed; only
+      first-half spells set the run length; seeded), the section 7 limits text, and which
+      days a label bucket and a direction bucket flag.
+- [x] 6.2 Implement `src/core/regimes/filter_test.py`. It must not import `ground_truth`; the
       boundary test from 1.10 already forbids it.
-- [ ] 6.3 Component (failing first): `label_set="ground_truth"` is refused (hard rule). The
+
+      _Done:_ `filter_test.py` (imports `attribution`, `bootstrap` and the robustness
+      `TRADING_DAYS` only; refuses a ground-truth calendar); `attribution.held` (the day x
+      trade holding mask, which `exposed_days` now reads). Removals are drawn 200 at a time
+      (`CHUNK`), so memory is 200 x the second half's days whatever the count.
+- [x] 6.3 Component (failing first): `label_set="ground_truth"` is refused (hard rule). The
       result is stored as `kind = filter_test` with the limits text from `design.md`
       section 7. Then implement the glue in `src/mcp_server/analysis/regime_filter.py`
       (detector versions only) and the tool, and pin it in `REGISTERED_TOOLS` and
       `PINNED_TOOLS`.
-- [ ] 6.4 Integration: run the test on the flagged bucket from phase 4. Repeat on a second
+
+      _Done:_ `tests/component/mcp_server/test_regime_filter_tool.py` (18 tests on fakes:
+      ground truth refused before any read, `ground_truth_refused`; the fake repository's
+      ground-truth reader fails the test if called; the stored row is `filter_test`,
+      `hindsight` false, the limits text; an unconfirmed bucket is filed then refused;
+      `validation_only` labelled and never promoted; `rule` from another instrument or a
+      non-overlapping period, not from the same period, a validation run, a failed or
+      unconfirmed one, or another mode; bad arguments refused with a fix; the vault note).
+      Glue `regime_filter.py` (detector reader only; `load_trades` moved to `sleeves.py`
+      and shared with `regime_reports`), repository `filter_tests()`, the tool in
+      `tools/regimes.py`, pinned in `REGISTERED_TOOLS` and `PINNED_TOOLS` in one commit;
+      `export_results(regime_report=...)` files filter tests with their own note.
+- [x] 6.4 Integration: run the test on the flagged bucket from phase 4. Repeat on a second
       instrument or period (spec step 6). File the result.
+
+      _Done 2026-11-29_ at code **`8bcac9a`**: `tests/integration/mcp_server/test_regime_
+      filter_test.py` (real runs and calendars, reports to a throwaway schema; the ground-
+      truth reader patched to fail). Filed once per case, defaults (mode `half`, detector v2,
+      lag 1, seed 0, 1,000 resamples, `min_days` 60, `min_trades` 20), `validation_only`,
+      **no qualifying bucket, run for validation only**:
+
+      | Case | Report | First half (labelled) | Counter-trend days / trades | Mean, bp/day | 90% interval, bp/day | Status |
+      |---|---|---|---|---|---|---|
+      | Bollinger SPY 2001 `614f5d10`, SPY calendar | `f8755b74` | 2001-02-01 → 2013-07-18 (3,133 of 6,266) | 1,158 / 66 | −0.18 | [−1.77, +1.33] | `bucket_not_confirmed` |
+      | Bollinger QQQ 2001 `0fb0d72f`, QQQ calendar | `a2110937` | 2001-03-28 → 2013-08-13 (3,114 of 6,229) | 828 / 54 | +0.45 | [−1.46, +2.30] | `bucket_not_confirmed` |
+
+      Both buckets are sufficient but **not confirmed**: their first-half intervals straddle
+      zero, so, by the spec, no baseline was drawn and there is no Sharpe or drawdown
+      comparison against the 95th percentile, no pass and no `candidate`. (First-half
+      median counter-trend spell: 21 days on SPY, 17 on QQQ.) The phase 4 direction gate
+      came from trade expectancy (counter-trend −8.7k per trade, its own interval already
+      spanning zero); in daily returns the days those trades are held lose only −0.18 bp/day
+      on SPY and earn on QQQ, far from a confirmed loss. Reading: **nothing
+      to gate, and no edge claimed**; the baseline path is exercised by the unit and
+      component tiers only (no real bucket reached it). Vault:
+      `boll-{spy,qqq}-2001-2025-sma200-counter-filter.regime.{json,md}` in
+      `~/.ntrader/regime/vault/Lab/results/` (no vault on the VPS, as in 2.12).
 
 ## 7. Archive
 

@@ -79,9 +79,10 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         <slug>.<date>.session.trades.csv, one reading per day, and its compare-to
         run as <slug>.json once. Only folders in NTRADER_MCP_EXPORT_FOLDERS are
         writable; an existing slug (or a second reading the same day) needs
-        overwrite=true. With regime_report (a run_regime_attribution report_id, alone),
-        writes the stored report as <slug>.regime.json and <slug>.regime.md, stamped
-        "hindsight, not tradeable" when it read ground truth.
+        overwrite=true. With regime_report (a run_regime_attribution or
+        run_regime_filter_test report_id, alone), writes the stored report as
+        <slug>.regime.json and <slug>.regime.md, stamped "hindsight, not tradeable" when it
+        read ground truth.
         """
         if regime_report is not None:
             alone = study is None and not run_ids and session is None
