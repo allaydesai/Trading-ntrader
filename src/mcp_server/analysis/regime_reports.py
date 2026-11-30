@@ -14,8 +14,6 @@ This module is one of the named files permitted to read ground-truth rows
 (``tests/unit/governance/test_regime_ground_truth_boundary.py``).
 """
 
-import hashlib
-import json
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -30,10 +28,9 @@ from src.core.regimes.attribution import (
     REPORT_VERSIONS,
     Calendar,
     TradeRecord,
-    bucket_name,
     daily_frame,
     families_of,
-    labels_in_force,
+    family_labels,
     profile,
 )
 from src.core.regimes.bootstrap import CONFIDENCE, MEAN_BLOCK
@@ -42,6 +39,7 @@ from src.core.regimes.definition import (
     bar_hash,
     build_definition,
     definition_hash,
+    detector_keys,
 )
 from src.core.regimes.trade_view import correlation
 from src.db.models.catalog_instrument import CatalogInstrument
@@ -56,6 +54,7 @@ from src.mcp_server.analysis.regime_calendar import (
     REBUILD_FIX,
     STAMP,
     calendar_version_for,
+    labels_hash,
     load_reference_bars,
     resolve_build,
 )
@@ -231,14 +230,6 @@ def _check_sized(sleeve: Sleeve, trades: list[TradeRecord]) -> None:
         )
 
 
-def labels_hash(rows: list[tuple[date, dict[str, Any]]]) -> str:
-    """sha256 of the label rows read: session date and payload, in date order."""
-    text = json.dumps(
-        [[day.isoformat(), labels] for day, labels in rows], sort_keys=True, separators=(",", ":")
-    )
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
 def _read_calendar(
     repo: SyncRegimeRepository,
     key: tuple[str, str, str],
@@ -251,7 +242,10 @@ def _read_calendar(
     assert data_end is not None, "every build has a history row"
     reader = repo.ground_truth_labels if key[2] == "ground_truth" else repo.detector_labels
     rows = [r for r in reader(version, as_of_build=build) if r.session_date <= data_end]
-    calendar = Calendar(key[2], [r.session_date for r in rows], [r.labels for r in rows], data_end)
+    keys = detector_keys(version.definition) if key[2] == "detector" else None
+    calendar = Calendar(
+        key[2], [r.session_date for r in rows], [r.labels for r in rows], data_end, keys
+    )
     digest = labels_hash([(r.session_date, r.labels) for r in rows])
     return _Read(version, build, calendar, digest, {r.session_date: r.bar_hash for r in rows})
 
@@ -384,9 +378,9 @@ def _correlations(frames: dict[str, pd.DataFrame], read: _Read, params: dict) ->
     returns = {run_id: frame["ret"] for run_id, frame in frames.items()}
     days = sorted(set().union(*(set(f.index) for f in frames.values())))
     out = {}
-    for family, buckets in families_of(read.calendar.label_set).items():
-        values = labels_in_force(days, read.calendar, family, lag=params["lag_days"])
-        named = {d: bucket_name(family, v) for d, v in zip(days, values)}
+    for family, buckets in families_of(read.calendar).items():
+        values = family_labels(days, read.calendar, family, lag=params["lag_days"])
+        named = dict(zip(days, values))
         out[family] = correlation(returns, named, buckets, params["min_days"])
     return out
 

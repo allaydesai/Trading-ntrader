@@ -61,12 +61,47 @@ class SmaRule(_Strict):
     window: int = Field(default=200, ge=2)
 
 
+class ChannelRule(_Strict):
+    """``up`` when the close is at or above the midpoint of the trailing high-low range."""
+
+    window: int = Field(default=100, ge=2)
+
+
+class SwingRule(_Strict):
+    """Swing highs and lows confirmed ``bars`` sessions later; higher highs with higher
+    lows are ``up``, lower both ``down``, mixed keeps the previous state (Q10)."""
+
+    bars: int = Field(default=5, ge=1)
+
+
+class VolatilityRule(_Strict):
+    """``high`` when the trailing ``window``-return realised volatility is above its own
+    median over the trailing ``lookback`` sessions (never the full sample)."""
+
+    window: int = Field(default=20, ge=2)
+    lookback: int = Field(default=252, ge=2)
+    annualisation: int = Field(default=252, ge=1)
+
+
+#: Detector keys in panel order; the first four are trend detectors.
+TREND_DETECTORS: tuple[str, ...] = ("sma200", "sma50", "channel100", "swing5")
+#: The volatility key, shared by the detector panel and the ground truth.
+VOLATILITY = "volatility"
+DETECTOR_KEYS: tuple[str, ...] = (*TREND_DETECTORS, VOLATILITY)
+
+
 class DetectorDefinition(_Strict):
-    """Past-data-only labels. Phase 1 has the long average only."""
+    """Past-data-only labels. Version 1 had ``sma200`` only; version 2 (phase 3) is the
+    five-detector panel. A rule set to ``None`` is left out of the definition, its hash and
+    the label payload, so ``{"sma50": None, ...}`` reaches version 1's exact hash."""
 
     label_set: Literal["detector"] = "detector"
     warmup_sessions: int = Field(default=272, ge=0)
     sma200: SmaRule = Field(default_factory=SmaRule)
+    sma50: SmaRule | None = Field(default_factory=lambda: SmaRule(window=50))
+    channel100: ChannelRule | None = Field(default_factory=ChannelRule)
+    swing5: SwingRule | None = Field(default_factory=SwingRule)
+    volatility: VolatilityRule | None = Field(default_factory=VolatilityRule)
 
 
 Definition = GroundTruthDefinition | DetectorDefinition
@@ -83,9 +118,14 @@ class GroundTruthLabels(_Strict):
 
 
 class DetectorLabels(_Strict):
-    """One session's detector payload (phase 1)."""
+    """One session's detector payload. Version 1 rows carry ``sma200`` only; the phase 3
+    keys are validated when present and never added to a row that lacks them."""
 
     sma200: Direction | None
+    sma50: Direction | None = None
+    channel100: Direction | None = None
+    swing5: Direction | None = None
+    volatility: VolatilityLevel | None = None
 
 
 PAYLOADS: dict[str, type[_Strict]] = {
@@ -120,9 +160,23 @@ def build_definition(label_set: str, overrides: dict[str, Any] | None = None) ->
     return DEFINITIONS[label_set].model_validate(merged)  # type: ignore[return-value]
 
 
+def definition_json(definition: Definition) -> dict[str, Any]:
+    """The definition as stored and hashed: a switched-off (``None``) rule is left out."""
+    return definition.model_dump(mode="json", exclude_none=True)
+
+
 def canonical_json(definition: Definition) -> str:
     """Sorted-key, whitespace-free JSON of a definition: the text that is hashed."""
-    return json.dumps(definition.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return json.dumps(definition_json(definition), sort_keys=True, separators=(",", ":"))
+
+
+def detector_keys(stored: dict[str, Any]) -> tuple[str, ...]:
+    """The detectors a stored (or dumped) detector definition labels, in panel order.
+
+    Read from the stored JSON itself, never through the model, whose defaults would add
+    the phase 3 detectors to a version 1 definition.
+    """
+    return tuple(key for key in DETECTOR_KEYS if stored.get(key) is not None)
 
 
 def definition_hash(definition: Definition) -> str:
@@ -136,6 +190,19 @@ def bar_hash(open_: float, high: float, low: float, close: float) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:32]
 
 
-def validate_labels(label_set: str, labels: dict[str, Any]) -> dict[str, Any]:
-    """The payload checked against its label set's model; raises ``ValidationError``."""
-    return PAYLOADS[label_set].model_validate(labels).model_dump(mode="json")
+def validate_labels(
+    label_set: str, labels: dict[str, Any], definition: Definition | None = None
+) -> dict[str, Any]:
+    """The payload checked against its label set's model; raises ``ValidationError``.
+
+    Only the keys given are returned. With a detector ``definition``, the payload must
+    carry exactly that definition's detectors (``ValueError`` otherwise).
+    """
+    if isinstance(definition, DetectorDefinition):
+        expected = detector_keys(definition_json(definition))
+        if tuple(k for k in DETECTOR_KEYS if k in labels) != expected or set(labels) - set(
+            DETECTOR_KEYS
+        ):
+            raise ValueError(f"detector payload keys {sorted(labels)} != {list(expected)}")
+    model = PAYLOADS[label_set].model_validate(labels)
+    return model.model_dump(mode="json", include=set(labels))

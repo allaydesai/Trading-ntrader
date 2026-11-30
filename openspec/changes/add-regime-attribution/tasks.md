@@ -503,7 +503,7 @@ Acceptance: detector version 2 holds `sma200`, `sma50`, `channel100`, `swing5` a
 scale. A buy-and-hold SPY run shows higher volatility in both High buckets than in both Low
 buckets.
 
-- [ ] 3.1 Unit (failing first): extend `test_detectors.py`:
+- [x] 3.1 Unit (failing first): extend `test_detectors.py`:
   - `sma50`.
   - `channel100` midpoint rule.
   - `swing5`: a swing counts only after 5 later bars; the higher-high and higher-low rule;
@@ -511,24 +511,130 @@ buckets.
   - `volatility` against its trailing 252-session median (never full-sample).
   - The shared 272-session warm-up.
   - No-lookahead perturbation for every detector.
-- [ ] 3.2 Implement the four detectors. Build detector version 2 (the definition changes, so it
+
+      _Done 2026-11-29:_ 19 tests (`test_detectors.py`), red on import first. `swing5` is
+      checked on a hand-built zigzag (pivots every 10 bars): no label until two highs and two
+      lows are confirmed, a swing shows only on its 5th later bar, a bar beaten within its next
+      5 bars is no swing, and both mixed cases keep the previous state (Q10). The full-sample
+      test runs a calm-then-turbulent series: the trailing median calls about half the late
+      turbulent days `low`, which a full-sample median would not. The perturbation test
+      covers all five keys at four cut points, and checks that the perturbation reaches each
+      one after *t*. `test_definition.py` pins the v2 JSON and hash and v1's.
+- [x] 3.2 Implement the four detectors. Build detector version 2 (the definition changes, so it
       is a new version, and version 1 is untouched).
-- [ ] 3.3 Unit (failing first): `tests/unit/core/regimes/test_scorecard.py`:
+
+      _Done 2026-11-29_ (`eb0baef`). The default detector definition is the five-detector panel,
+      hash **`1928ce24…`**. Version 1 (`7e31564b…`) is reached with `{"detector": {"sma50":
+      null, "channel100": null, "swing5": null, "volatility": null}}`: a `None` rule is left
+      out of the stored definition, its hash and the payload, so v1 rows stay one-key rows.
+      Built 2026-11-29 at `34798e4` from the unchanged catalogs, detector **v2** for every
+      reference (ground truth `up_to_date` throughout):
+
+      | Reference | Catalog | Sessions | Detector v2 rows |
+      |---|---|---|---|
+      | SPY | `firstrate-etf` | 6,622 (2000-01-03 → 2026-05-01) | 6,622 |
+      | QQQ | `firstrate-etf` | 6,585 | 6,585 |
+      | IWM | `firstrate-etf` | 6,520 | 6,520 |
+      | ES | `firstrate-futures` | 4,623 | 4,623 |
+      | NQ | `firstrate-futures` | 4,623 | 4,623 |
+
+      A v1-override build of each is `up_to_date` (it recomputes every stored v1 label and
+      refuses on any difference), again at `8298ca4`. SPY v2 label shares from the first label
+      (2001-01-31): `sma200` up 72%, `sma50` 66%, `channel100` 75%, `swing5` 64%,
+      `volatility` high 46%.
+- [x] 3.3 Unit (failing first): `tests/unit/core/regimes/test_scorecard.py`:
   - Agreement over days where both labels exist, using the lag-1 detector.
   - Lag at turns as a median, with missed flips counted.
   - Flips per year.
   - The volatility detector scored against ground-truth volatility (agreement only).
-- [ ] 3.4 Implement `src/core/regimes/scorecard.py`. `build_regime_calendar` computes and
+
+      _Done 2026-11-29:_ 12 tests. Lag at turns follows the source spec ("median trading days
+      between a ground-truth turning point and the detector's flip"): from the turning point
+      (the extreme, the old leg's last day) to the detector's flip into the new direction. A
+      flip inside the previous leg is early (negative). A detector that already showed the
+      new direction through the whole previous leg made no flip at this turn: it is counted
+      as `held`, neither a lag nor a miss (design.md 4, D15). The first cut (`5521fec`)
+      measured from the leg's first day to the first agreeing day, which scored such turns
+      as lag 0; it was fixed in `8298ca4` before any card was read.
+- [x] 3.4 Implement `src/core/regimes/scorecard.py`. `build_regime_calendar` computes and
       stores the scorecard (`regime_reports`, `kind = scorecard`) whenever either version
       changes.
-- [ ] 3.5 Component (failing first): `get_regime_scorecard` returns the stored card with the
+
+      _Done 2026-11-29_ (`b16f85c`, `8298ca4`). A card is also stored when the version pair has
+      no card at the current `scorecard_version` (2), so a calendar built before phase 3, or
+      graded under older rules, gets one on its next build (D16). The card is `hindsight`,
+      `label_set` NULL (both are read), names both versions and builds, and holds each
+      version's `labels_hash` and a combined one. The ten cards stored at `34798e4` (first
+      lag rule, no `scorecard_version`) stay in the append-only table and are never served.
+      Current SPY card **`931194e9`** (ground truth v2 × detector v2, lag 1; minor /
+      intermediate / major):
+
+      | Detector | Flips/yr | Agreement | Median lag (sessions) | Missed / turns (held) |
+      |---|---|---|---|---|
+      | `sma200` | 6.47 | 0.646 / 0.709 / 0.797 | 11 / 20.5 / 21.5 | 81/229 (82) · 17/74 (17) · 0/16 (0) |
+      | `sma50` | 17.38 | 0.693 / 0.774 / 0.738 | 8 / 10 / 8.5 | 34/229 (34) · 1/74 (1) · 0/16 (0) |
+      | `channel100` | 10.76 | 0.660 / 0.740 / 0.785 | 12 / 14 / 15 | 72/229 (72) · 11/74 (10) · 0/16 (0) |
+      | `swing5` | 5.16 | 0.537 / 0.611 / 0.651 | 0.5 / 25 / 27 | 79/229 (80) · 15/74 (15) · 1/16 (1) |
+
+      Ground truth flips 9.12 / 2.88 / 0.64 a year; `volatility` agreement 0.680. As the spec
+      expects of a slow detector, `sma200` matches the major scale best and misses a third of
+      the minor turns. Cards for QQQ `c012c84e`, IWM `9465c369`, ES `5ba3708a`, NQ `8ed820f2`
+      (and the detector v1 pairs: SPY `19250c68`, QQQ `260833c4`, IWM `7a6936bc`, ES
+      `c12743c5`, NQ `e92fc194`) are summarised in the PR; the same ordering holds (`sma200`
+      agreement at major 0.77-0.86, `swing5` lowest everywhere).
+- [x] 3.5 Component (failing first): `get_regime_scorecard` returns the stored card with the
       versions it used, and refuses with a `fix` when no card exists. Then implement it and pin
       it in `REGISTERED_TOOLS` and `PINNED_TOOLS`.
-- [ ] 3.6 `run_regime_attribution` detector buckets become each trend detector × `volatility`
+
+      _Done 2026-11-29:_ `tests/component/mcp_server/test_regime_scorecard_tool.py` (4 tests,
+      repository fakes), red with `Unknown tool` against the pre-change tool module.
+      Integration (`test_regime_calendar_tools.py`) covers the real store: one card per
+      changed build, none when nothing changed, a card at the new builds after an extension,
+      a v1 card grades `sma200` only, the newest card is served, an ungraded pair is refused
+      (`no_scorecard`), and older-rules cards are re-graded and never served.
+- [x] 3.6 `run_regime_attribution` detector buckets become each trend detector × `volatility`
       (4 buckets). Unit-test the bucket construction first.
-- [ ] 3.7 **Exit check (spec "known case")**: integration, profile a buy-and-hold SPY run under
+
+      _Done 2026-11-29_ (`34798e4`). On a version 2 calendar the detector families are
+      `sma200/volatility`, `sma50/volatility`, `channel100/volatility` and
+      `swing5/volatility`, buckets `up/high`, `up/low`, `down/high`, `down/low` (both labels
+      lag-aligned, a day missing either is unlabelled), each with the four difference
+      intervals and a with/counter-trend split read from the trend half. A version 1 calendar
+      keeps the single `sma200` family: the golden digests in `test_attribution.py` are
+      unchanged. Every stored phase 2/2b/2c report made at the final code reruns byte for byte
+      (50 of 69 profiles; the other 19 are from phase 2 work-in-progress commits `2a70ae6`,
+      `b555ac0` or the superseded `0e2e07f` / `546d605` rows, and differ identically on
+      `main` at `679fb8e`).
+- [x] 3.7 **Exit check (spec "known case")**: integration, profile a buy-and-hold SPY run under
       every detector. Annualised volatility in `*/high` > `*/low` for every detector.
       Otherwise the dates are misaligned and the phase does not merge.
+
+      _Done 2026-11-29: passes as `*/high` > `*/low` for each trend direction._ Run
+      **`b1937b7c-2a6f-48d3-85b9-1995975dc976`**: `buy_and_hold` SPY daily, `firstrate-etf`,
+      2001-01-01 → 2025-12-31, `allocation_pct` 100, `starting_balance` 10,000,000, fill
+      seed 42, run through the MCP worker (`submit_benchmark`'s path) at `34798e4`;
+      `mark_to_market`, 1 trade, +429% (no dividends). Profile **`680e3d0b`** (detector v2,
+      lag 1), annualised volatility:
+
+      | Detector | up/high | up/low | down/high | down/low |
+      |---|---|---|---|---|
+      | `sma200` | 0.145 | 0.118 | 0.324 | 0.205 |
+      | `sma50` | 0.151 | 0.120 | 0.304 | 0.181 |
+      | `channel100` | 0.153 | 0.124 | 0.324 | 0.201 |
+      | `swing5` | 0.227 | 0.129 | 0.261 | 0.144 |
+
+      High > Low within each direction for every detector, and every family reconciles.
+      **Decided (D19, Q17; accepted under Allay's authority, 2026-11-29):** read literally, the acceptance line above ("both High buckets than in
+      both Low buckets") also asks `up/high` > `down/low`. That holds for `swing5` only:
+      `down/low` (0.18-0.21) beats `up/high` (0.145-0.153) for the other three. It is the
+      market, not the dates: even same-day labels (lag 0, the best alignment possible) give
+      `up/high` 0.154 < `down/low` 0.177 on SPY's own returns, while shifting the labels 60
+      sessions (misaligned on purpose) collapses the split (`up/high` 0.158 < `up/low`
+      0.163; high 0.209 vs low 0.173 overall, against 0.244 vs 0.131 at lag 1). The strict
+      reading fails even at perfect alignment, so it cannot detect misaligned dates; the
+      per-direction reading is the gate. The test (`test_regime_attribution.py`) asserts it.
+      Review fixes (`bdb6fef`) re-verified: every stored v1 and v2 label recomputes
+      identically (all ten builds `up_to_date`).
 
 ## 4. Phase 4: trade view, alignment, intervals and verdicts (gated on 2.13 = go)
 

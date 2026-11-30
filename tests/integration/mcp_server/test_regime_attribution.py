@@ -13,6 +13,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from src.config import get_settings
+from src.core.regimes.definition import build_definition, definition_hash
 from src.db.base import Base
 from src.db.models.regime import RegimeReport
 from src.mcp_server.analysis import regime_export, regime_reports
@@ -31,11 +32,13 @@ def _present() -> bool:
             run = conn.execute(
                 text("SELECT 1 FROM backtest_runs WHERE run_id = CAST(:r AS uuid)"), {"r": RUN}
             ).first()
-            calendar = conn.execute(
+            calendar = conn.execute(  # the default definition's detector version
                 text(
                     "SELECT 1 FROM regime_calendar_versions WHERE reference = 'SPY' "
-                    "AND catalog = 'firstrate-etf' AND label_set = 'detector'"
-                )
+                    "AND catalog = 'firstrate-etf' AND label_set = 'detector' "
+                    "AND definition_hash = :h"
+                ),
+                {"h": definition_hash(build_definition("detector"))},
             ).first()
     except Exception:
         return False
@@ -101,8 +104,9 @@ def test_lag_zero_and_lag_one_differ_on_the_stored_run(reports_schema):
     lag0 = regime_reports.run_regime_attribution([RUN], lag_days=0, bootstrap_samples=200)
     lag1 = regime_reports.run_regime_attribution([RUN], bootstrap_samples=200)
     assert (lag0["lag_days"], lag1["lag_days"]) == (0, 1)
-    rows0 = lag0["runs"][0]["families"]["sma200"]["rows"]
-    rows1 = lag1["runs"][0]["families"]["sma200"]["rows"]
+    name = next(iter(lag1["runs"][0]["families"]))  # sma200 x volatility from detector v2
+    rows0 = lag0["runs"][0]["families"][name]["rows"]
+    rows1 = lag1["runs"][0]["families"][name]["rows"]
     assert rows0 != rows1  # the day counts can match: each flip moves one day each way
     assert [r["pnl"] for r in rows0] != [r["pnl"] for r in rows1]
 
@@ -120,3 +124,39 @@ def test_the_stored_report_round_trips(reports_schema):
             "build_no": data["calendar"][0]["build_no"],
         }
     ]
+
+
+#: Buy-and-hold SPY 2001-2025 (tasks.md 3.7), run through the MCP worker at ``34798e4``.
+BUY_AND_HOLD = "b1937b7c-2a6f-48d3-85b9-1995975dc976"
+CROSSED = ("sma200/volatility", "sma50/volatility", "channel100/volatility", "swing5/volatility")
+
+
+def _buy_and_hold_present() -> bool:
+    try:
+        with create_engine(get_settings().database_url).connect() as conn:
+            return (
+                conn.execute(
+                    text("SELECT 1 FROM backtest_runs WHERE run_id = CAST(:r AS uuid)"),
+                    {"r": BUY_AND_HOLD},
+                ).first()
+                is not None
+            )
+    except Exception:
+        return False
+
+
+@requires_stored_spy
+@pytest.mark.skipif(not _buy_and_hold_present(), reason="needs the buy-and-hold SPY run")
+def test_known_case_buy_and_hold_spy_is_more_volatile_in_every_high_bucket(reports_schema):
+    """Spec "known case" (tasks.md 3.7): under every detector, the lag-1 High bucket is more
+    volatile than the Low bucket of the same trend direction. Misaligned dates would blur
+    the volatility split; an unshifted check would pass trivially."""
+    data = regime_reports.run_regime_attribution([BUY_AND_HOLD], bootstrap_samples=200)
+    assert data["lag_days"] == 1
+    (run,) = data["runs"]
+    assert tuple(run["families"]) == CROSSED
+    for name, family in run["families"].items():
+        vol = {r["bucket"]: r["ann_volatility"] for r in family["rows"]}
+        assert vol["up/high"] > vol["up/low"], (name, vol)
+        assert vol["down/high"] > vol["down/low"], (name, vol)
+        assert family["reconciliation"]["reconciles"] is True

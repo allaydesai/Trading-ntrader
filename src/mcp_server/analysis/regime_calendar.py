@@ -13,9 +13,12 @@ This module is one of the named files permitted to import ``ground_truth``
 (``tests/unit/governance/test_regime_ground_truth_boundary.py``).
 """
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 import pandas as pd
 from pydantic import ValidationError
@@ -29,13 +32,18 @@ from src.core.regimes.definition import (
     build_definition,
     canonical_json,
     definition_hash,
+    definition_json,
     validate_labels,
 )
 from src.core.regimes.detectors import label_detectors
 from src.core.regimes.ground_truth import label_ground_truth, volatility_median
+from src.core.regimes.scorecard import scorecard
 from src.core.regimes.sessions import UnsupportedSessionStamp, session_dates
-from src.db.models.regime import REVISION_REASONS, RegimeCalendarVersion
-from src.db.repositories.regime_repository_sync import SyncRegimeRepository
+from src.db.models.regime import REVISION_REASONS, RegimeCalendarVersion, RegimeReport
+from src.db.repositories.regime_repository_sync import (
+    SyncRegimeReportRepository,
+    SyncRegimeRepository,
+)
 from src.db.session_sync import get_sync_session
 from src.mcp_server.analysis.bars import read_bars
 from src.mcp_server.errors import ToolFailure
@@ -46,6 +54,30 @@ STAMP = "hindsight, not tradeable"
 MAX_LABEL_ROWS = 5000
 _EARLIEST = datetime(1970, 1, 1, tzinfo=timezone.utc)  # Nautilus times are unsigned ns
 _LATEST = datetime(2100, 1, 1, tzinfo=timezone.utc)
+#: The scorecard grades the label a strategy could act on (design.md D11).
+SCORECARD_LAG = 1
+#: The grading rules' version, recorded in every stored card. 2: lag measured from the
+#: turning point to the detector's flip (source spec). Cards stored at an earlier version
+#: (1, or no key: lag from the leg's first day to agreement, commit 34798e4) are never
+#: served, and a build re-grades any version pair that has no card at this one.
+SCORECARD_VERSION = 2
+SCORECARD_DEFINITIONS = {
+    "lag": "the detector label of the previous reference session (lag 1), the one a "
+    "strategy could act on; the lag is taken in the detector's sessions, then the two "
+    "calendars meet by date",
+    "agreement": "share of days with both labels on which they are equal; trend detectors "
+    "against each wave scale's leg, volatility against the ground-truth volatility level",
+    "median_lag": "sessions from a ground-truth turning point (the extreme, the old leg's "
+    "last day) to the detector's flip into the new leg's direction, median over the flips "
+    "found; a flip inside the previous leg is early (negative); turning points in the "
+    "detector's warm-up are not graded",
+    "missed_flips": "graded turns where the detector still shows the old direction and "
+    "never flips inside the new leg",
+    "held": "graded turns where the detector already showed the new direction through the "
+    "whole previous leg, so it made no flip at this turn (neither a lag nor a miss)",
+    "flips_per_year": "detector label changes between consecutive labelled sessions, per "
+    "252 labelled sessions",
+}
 REBUILD_FIX = (
     "Label the changed bars as a new input revision: build_regime_calendar(new_revision=true, "
     "revision_reason='reference_bars_changed'). The stored version is kept as it is."
@@ -247,7 +279,7 @@ def _plan(
         reference=reference,
         catalog=catalog,
         label_set=label_set,
-        definition=definition.model_dump(mode="json"),
+        definition=definition_json(definition),
         definition_hash=hash_,
         input_revision=revision,
         revision_reason=reason,
@@ -277,7 +309,12 @@ def _apply(repo: SyncRegimeRepository, plan: _Plan, commit: str | None) -> dict[
     repo.append_labels(
         version.id,
         [
-            _row(a["day"], validate_labels(plan.label_set, a["labels"]), a["hash"], build)
+            _row(
+                a["day"],
+                validate_labels(plan.label_set, a["labels"], plan.definition),
+                a["hash"],
+                build,
+            )
             for a in plan.appends
         ],
     )
@@ -337,6 +374,9 @@ def build_regime_calendar(
                 for ls in LABEL_SETS
             ]
             versions = {plan.label_set: _apply(repo, plan, commit) for plan in plans}
+            built = {plan.label_set: plan.create or plan.existing for plan in plans}
+            changed = any(v["action"] != "up_to_date" for v in versions.values())
+            card = _store_scorecard(repo, built, commit, force=changed)  # type: ignore[arg-type]
     except IntegrityError:
         raise ToolFailure(
             "concurrent_build",
@@ -350,8 +390,147 @@ def build_regime_calendar(
             "bars": {"start": bars.index[0], "end": bars.index[-1], "sessions": len(bars)},
             "versions": versions,
             "definitions_json": {ls: canonical_json(d) for ls, d in definitions.items()},
+            "scorecard": card,
         }
     )
+
+
+def labels_hash(rows: list[tuple[date, dict[str, Any]]]) -> str:
+    """sha256 of the label rows read: session date and payload, in date order."""
+    text = json.dumps(
+        [[day.isoformat(), labels] for day, labels in rows], sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _store_scorecard(
+    repo: SyncRegimeRepository,
+    versions: dict[str, RegimeCalendarVersion],
+    commit: str | None,
+    *,
+    force: bool,
+) -> dict[str, Any] | None:
+    """Grade the detector version against the ground-truth version at their current builds
+    and store it (``regime_reports``, ``kind = scorecard``). Stored whenever either version
+    changed, or when this pair has no card at the current scorecard version graded at both
+    versions' current builds (other pairs' builds can advance them); ``None`` otherwise."""
+    truth, detector = versions["ground_truth"], versions["detector"]
+    reports = SyncRegimeReportRepository(repo.session)
+    latest = reports.latest_scorecard([truth.id, detector.id], SCORECARD_VERSION)
+    current = latest is not None and not _staleness(latest.calendar_version_ids,
+                                                    (truth, detector))["stale"]  # fmt: skip
+    if not force and current:
+        return None
+    result = _graded(repo, truth, detector)
+    row = RegimeReport(
+        report_id=uuid4(),
+        kind="scorecard",
+        run_ids=[],
+        calendar_version_ids=[{"version_id": v.id, "build_no": v.build_no} for v in (truth,
+                                                                                    detector)],
+        labels_hash=result["labels_hash"],
+        label_set=None,  # both label sets are read
+        hindsight=True,
+        params={"benchmark_symbol": truth.reference, "catalog": truth.catalog,
+                "lag_days": SCORECARD_LAG, "scorecard_version": SCORECARD_VERSION,
+                "overrides": {}},
+        result=to_jsonable(result),
+        git_commit=commit,
+    )  # fmt: skip
+    reports.add_report(row)
+    return {"report_id": str(row.report_id), "sessions": result["sessions"]}
+
+
+def _graded(
+    repo: SyncRegimeRepository, truth: RegimeCalendarVersion, detector: RegimeCalendarVersion
+) -> dict[str, Any]:
+    """The scorecard payload of one version pair, read at their current builds."""
+    rows = {
+        "ground_truth": repo.ground_truth_labels(truth),
+        "detector": repo.detector_labels(detector),
+    }
+    hashes = {
+        ls: labels_hash([(r.session_date, r.labels) for r in read]) for ls, read in rows.items()
+    }
+    card = scorecard(
+        [r.session_date for r in rows["ground_truth"]], [r.labels for r in rows["ground_truth"]],
+        [r.session_date for r in rows["detector"]], [r.labels for r in rows["detector"]],
+        lag=SCORECARD_LAG,
+    )  # fmt: skip
+    digest = hashlib.sha256(json.dumps([hashes["ground_truth"], hashes["detector"]]).encode())
+    return {
+        "hindsight": True,
+        "stamp": STAMP,
+        "kind": "scorecard",
+        "scorecard_version": SCORECARD_VERSION,
+        "reference": truth.reference,
+        "catalog": truth.catalog,
+        "calendar": [_card_stamp(v, hashes[v.label_set]) for v in (truth, detector)],
+        "labels_hash": digest.hexdigest(),
+        **card,
+        "definitions": SCORECARD_DEFINITIONS,
+    }
+
+
+def _card_stamp(version: RegimeCalendarVersion, digest: str) -> dict[str, Any]:
+    return {
+        "version_id": version.id,
+        "version": version.version,
+        "build_no": version.build_no,
+        "label_set": version.label_set,
+        "input_revision": version.input_revision,
+        "definition_hash": version.definition_hash,
+        "data_end": version.data_end,
+        "labels_hash": digest,
+    }
+
+
+def get_regime_scorecard(
+    benchmark_symbol: str = "SPY",
+    catalog: str = "firstrate-etf",
+    ground_truth_version: int | None = None,
+    detector_version: int | None = None,
+) -> dict[str, Any]:
+    """The newest stored scorecard of one (ground truth, detector) version pair; each
+    version defaults to the default definition's newest revision."""
+    reference = benchmark_symbol.strip().upper()
+    with get_sync_session() as session:
+        repo = SyncRegimeRepository(session)
+        truth = calendar_version_for(repo, (reference, catalog, "ground_truth"),
+                                     ground_truth_version)  # fmt: skip
+        detector = calendar_version_for(repo, (reference, catalog, "detector"), detector_version)
+        reports = SyncRegimeReportRepository(session)
+        row = reports.latest_scorecard([truth.id, detector.id], SCORECARD_VERSION)
+        if row is None:
+            raise ToolFailure(
+                "no_scorecard",
+                f"No scorecard grades {reference} detector v{detector.version} against ground "
+                f"truth v{truth.version} in '{catalog}'.",
+                fix=f"Run build_regime_calendar(benchmark_symbol='{reference}', "
+                f"catalog='{catalog}') with these versions' definitions: a build stores a "
+                "scorecard whenever a version changes or the pair has none yet.",
+            )
+        found = {"report_id": str(row.report_id), "created_at": row.created_at, **row.result}
+        found |= _staleness(row.calendar_version_ids, (truth, detector))
+    return to_jsonable(found)
+
+
+def _staleness(
+    graded: list[dict[str, int]], versions: tuple[RegimeCalendarVersion, ...]
+) -> dict[str, Any]:
+    """``stale``: whether a version has moved past the build the card graded (a build of
+    another pair advanced it), with a note on how to refresh it."""
+    at = {int(e["version_id"]): int(e["build_no"]) for e in graded}
+    behind = [v for v in versions if at.get(v.id) != v.build_no]
+    if not behind:
+        return {"stale": False}
+    moved = ", ".join(f"{v.label_set} v{v.version} build {at.get(v.id)} -> {v.build_no}"
+                      for v in behind)  # fmt: skip
+    return {
+        "stale": True,
+        "stale_note": f"Graded before {moved}. Run build_regime_calendar with these versions' "
+        "definitions to grade the current builds.",
+    }
 
 
 def calendar_version_for(

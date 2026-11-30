@@ -2,9 +2,9 @@
 
 The design and plan are the OpenSpec change `openspec/changes/add-regime-attribution/`
 (`design.md`, `tasks.md`). This page is the working summary of what is built. Phase 1 (the
-calendar) and phase 2 (the daily-view regime profile, `run_regime_attribution`) are built;
-the phase 2 stop rule did not fire, and Allay gave the GO for phases 3-6 on 2026-11-27
-(tasks.md 2.13; not started yet).
+calendar), phase 2 (the daily-view regime profile, `run_regime_attribution`) and phase 3 (the
+detector panel and its scorecard, `get_regime_scorecard`) are built; the phase 2 stop rule did
+not fire, and Allay gave the GO for phases 3-6 on 2026-11-27 (tasks.md 2.13).
 
 ## Calendar
 
@@ -19,11 +19,18 @@ Storage: `docs/agent/persistence.md`, "Regime Calendar and Reports".
 | `ground_truth` (hindsight) | `leg_minor`, `leg_intermediate`, `leg_major` | directional change on closes; a peak (trough) is confirmed when a close falls (rises) 3 / 6 / 12 × ATR20 from it, using the ATR at the extreme's date; ATR20 is a simple mean of true range; days in (trough, peak] are `up`, (peak, trough] `down`, outside the first and last turning point `null` | `src/core/regimes/ground_truth.py` |
 | | `ranging` | efficiency ratio over the 21 sessions centred on the day < 0.2 (`ranging_threshold`; v1 used 0.3); `null` within 10 sessions of either end | |
 | | `volatility` | centred 21-session realised volatility (annualised ×252) `high` above the version's **frozen** median (`frozen_stats`), else `low` | |
-| `detector` (past data only) | `sma200` | `up` when close > SMA200 of closes up to *t*; the first 272 sessions are `null` | `src/core/regimes/detectors.py` |
+| `detector` (past data only; one shared 272-session warm-up, all `null`) | `sma200`, `sma50` | `up` when close > SMA200 (SMA50) of closes up to *t* | `src/core/regimes/detectors.py` |
+| | `channel100` | `up` when close ≥ the midpoint of the 100-session high-low range up to *t* | |
+| | `swing5` | a swing high (low) beats the 5 bars before it and is not beaten by the 5 after; confirmed 5 sessions later. `up` when the latest swing high and low are both above the previous ones, `down` when both below; mixed (or a tie) keeps the previous state (Q10); `null` until two of each | |
+| | `volatility` | sd (ddof 1) of the last 20 close-to-close returns × √252, `high` above its median over the trailing 252 sessions (never the full sample), else `low` | |
 
 Definitions (`src/core/regimes/definition.py`) hold parameters only; the default hashes are
 pinned in `tests/unit/core/regimes/test_definition.py`. A changed parameter is a new version
 (`build_regime_calendar(definition_overrides={"detector": {"sma200": {"window": 150}}})`).
+The default detector definition is **version 2**, the five-detector panel (`1928ce24…`).
+Detector version 1 (`sma200` alone, `7e31564b…`) is reached by switching the phase 3 rules
+off: `{"detector": {"sma50": null, "channel100": null, "swing5": null, "volatility": null}}`
+(a `null` rule is left out of the definition, its hash and the rows, so v1 rows keep one key).
 
 Stored SPY versions (`firstrate-etf`). Without `version`, `get_regime_labels` reads the
 default definition's calendar, which is v2 for ground truth since the 0.2 default; a database
@@ -36,7 +43,8 @@ the version it replaces before comparing labels.
 |---|---|---|---|
 | `ground_truth` | 1 | `ranging_threshold` 0.3 (hash `5fc1c016…`) | phase 1; ranging on 70% of sessions. Extend or verify it with `definition_overrides={"ground_truth": {"ranging_threshold": 0.3}}` |
 | `ground_truth` | 2 | default, `ranging_threshold` 0.2 (hash `45e4389e…`) | phase 2 on (design.md Q14). Built 2026-11-27 from the unchanged catalog: frozen median (0.13723) and range checked equal to v1's |
-| `detector` | 1 | default (`sma200`) | unchanged by the ground-truth v2 |
+| `detector` | 1 | `sma200` only (hash `7e31564b…`) | phase 1; extend or verify it with the v1 override above |
+| `detector` | 2 | default, the five-detector panel (hash `1928ce24…`) | phase 3, built 2026-11-29 at `34798e4`, 6,622 rows |
 
 Stored ES and NQ versions (`firstrate-futures`, tasks.md 1b, built 2026-11-27). Each futures
 root is its own reference with its own versions and frozen median; SPY labels are never
@@ -47,6 +55,9 @@ reused for them. Both are v1 of the **same default definitions as SPY v2** (grou
 |---|---|---|
 | ES | 0.13518 | `sma200`, labels from 2009-01-29 |
 | NQ | 0.16927 | `sma200`, labels from 2009-01-29 |
+
+Each futures root, QQQ and IWM also has **detector v2** (the panel, `1928ce24…`), built
+2026-11-29 at `34798e4` beside its v1, which a v1-override build verifies `up_to_date`.
 
 ## Rules
 
@@ -145,6 +156,42 @@ to read a declared robustness check. `revision_reason="median_recut"` revises gr
 only. Tool code: `src/mcp_server/tools/regimes.py`, glue in
 `src/mcp_server/analysis/regime_calendar.py`.
 
+## Detector scorecard (phase 3): `get_regime_scorecard`
+
+Code: core `src/core/regimes/scorecard.py`; computed and stored by `build_regime_calendar`
+(`src/mcp_server/analysis/regime_calendar.py`) as a `regime_reports` row with `kind =
+scorecard` (`hindsight: true`, `label_set` NULL: both are read), naming both versions and
+builds and their `labels_hash`. It is stored whenever either version changes, or when the
+version pair has no card at the current `scorecard_version` (2) graded at both versions' current builds; `get_regime_scorecard`
+(default: each label set's default-definition version) returns the newest current card and
+refuses `no_scorecard` with a fix otherwise; `stale: true` (with a note) means a version has
+moved past the build the card graded. `export_results` files profiles only (`not_a_profile`
+for a scorecard id). A rerun pinned to detector v1 reproduces a phase 2 report's numbers but
+records `calendar_version` as an override (D20). Each trend detector's **lag-1** label (the
+previous session's, design.md D11) is graded against each wave scale:
+
+- **agreement**: share of days with both labels on which they match;
+- **median lag**: sessions from a ground-truth turning point (the extreme, the old leg's last
+  day) to the detector's flip into the new direction, over the flips found; a flip inside the
+  previous leg is early (negative);
+- **missed flips**: turns where the detector stays in the old direction through the new leg;
+  **held**: turns where it already showed the new direction through the whole previous leg
+  (no flip, so neither a lag nor a miss);
+- **flips per year**: label changes per 252 labelled sessions (the ground truth's own rate per
+  scale is beside it); `volatility` against the ground-truth volatility level, agreement only.
+
+SPY (ground truth v2 × detector v2, card `931194e9`; minor / intermediate / major):
+
+| Detector | Flips/yr | Agreement | Median lag | Missed / turns |
+|---|---|---|---|---|
+| `sma200` | 6.5 | 0.65 / 0.71 / 0.80 | 11 / 20.5 / 21.5 | 81/229 · 17/74 · 0/16 |
+| `sma50` | 17.4 | 0.69 / 0.77 / 0.74 | 8 / 10 / 8.5 | 34/229 · 1/74 · 0/16 |
+| `channel100` | 10.8 | 0.66 / 0.74 / 0.79 | 12 / 14 / 15 | 72/229 · 11/74 · 0/16 |
+| `swing5` | 5.2 | 0.54 / 0.61 / 0.65 | 0.5 / 25 / 27 | 79/229 · 15/74 · 1/16 |
+
+Ground truth flips 9.1 / 2.9 / 0.6 a year; `volatility` agreement 0.68. QQQ, IWM, ES and NQ
+cards: tasks.md 3.4.
+
 ## Attribution (phase 2): `run_regime_attribution`
 
 Code: core `src/core/regimes/attribution.py` (daily view), `bootstrap.py` (intervals and the
@@ -165,8 +212,12 @@ only).
   `data_end` is `unlabelled`.
 - **Families.** Ground truth: `leg_minor`, `leg_intermediate`, `leg_major` (up / down),
   `ranging` (ranging / not_ranging), `volatility` (high / low) and `cross`: the scale with the
-  widest |up − down| annualised return × volatility (scale and gaps recorded). Detector:
-  `sma200`.
+  widest |up − down| annualised return × volatility (scale and gaps recorded). Detector
+  version 2 (phase 3): each trend detector × `volatility`, `sma200/volatility`,
+  `sma50/volatility`, `channel100/volatility`, `swing5/volatility`, buckets `up/high`,
+  `up/low`, `down/high`, `down/low` (a day missing either label is unlabelled; the
+  with/counter-trend split reads the trend half). Detector version 1: `sma200` (up / down),
+  so phase 2 reports rerun as they were.
 - **Per bucket.** Days, time share (of labelled days), P&L and share, mean daily return,
   annualised return (×252) and volatility (×√252), Sharpe, worst day, 90% interval, exposure
   (position carried in from the previous close, or a round trip inside the day), the
@@ -240,3 +291,11 @@ the verdict; `sma200` lag 1):
 
 The stop rule did not fire (trend baselines; partly circular). The Bollinger volatility
 effect holds on SPY only. Allay's GO for phases 3-6: 2026-11-27 7:31 PM ET.
+
+**Known case (phase 3 exit check, tasks.md 3.7).** Buy-and-hold SPY 2001-2025 (`b1937b7c`,
+profile `680e3d0b`, detector v2, lag 1): within each trend direction the High bucket is more
+volatile than the Low one for every detector (e.g. `sma200` up 0.145 vs 0.118, down 0.324 vs
+0.205). `down/low` beats `up/high` for every detector but `swing5`, at any lag; whether the
+spec's "both High buckets above both Low buckets" asks for that too was decided as no
+(design.md Q17, D19): the strict reading fails even with same-day labels, so it cannot detect
+misaligned dates, and the per-direction reading is the gate.

@@ -700,6 +700,17 @@ fills ground-truth values once final; a changed definition is a new version.
 `get_regime_labels` reads labels by date, optionally as of an earlier build; ground-truth
 output is stamped "hindsight, not tradeable". See `docs/agent/regime-attribution.md`.
 
+**Tool (regime attribution phase 3, the detector panel):** detector version 2 is the default
+panel: `sma200`, `sma50`, `channel100` (close vs the 100-session range midpoint), `swing5`
+(higher highs and higher lows, swings confirmed 5 sessions later; mixed structure keeps the
+previous state) and `volatility` (20-session realised volatility vs its trailing 252-session
+median), with one shared 272-session warm-up. Version 1 (`sma200` alone) stays stored and
+reproducible. Whenever a version changes, `build_regime_calendar` grades each trend detector's
+lag-1 label against each ground-truth scale (agreement, median lag at turns, missed flips,
+flips per year; volatility on agreement only) and stores it; `get_regime_scorecard` reads it.
+On a version 2 calendar, `run_regime_attribution`'s detector families are each trend detector
+× `volatility` (4 buckets each).
+
 **Tool (regime attribution phase 2, the regime profile):** `run_regime_attribution` profiles
 1-10 stored mark-to-market runs against one stored calendar version (`label_set="detector"`,
 lag 1 by default, or `"ground_truth"`, which takes no lag). Per label family it reports the
