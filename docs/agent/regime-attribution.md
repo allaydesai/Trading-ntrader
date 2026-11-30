@@ -4,10 +4,10 @@ The design and plan are the archived OpenSpec change
 `openspec/changes/archive/2026-11-30-add-regime-attribution/` (`design.md`, `tasks.md`).
 This page is the working summary of what is built. Phase 1 (the calendar), phase 2 (the
 daily-view regime profile, `run_regime_attribution`), phase 3 (the detector panel and its
-scorecard, `get_regime_scorecard`), phase 4 (trade view, alignment,
-intervals and the fixed verdicts, `report_version=3`), phase 5 (several runs: the
-equal-risk combination and `uncovered_regime`, `report_version=4`) and phase 6 (the filter
-test, `run_regime_filter_test`) are built; the phase 2 stop rule did
+scorecard, `get_regime_scorecard`), phase 4 (trade view, alignment, intervals and the fixed
+verdicts, `report_version=3`), phase 5 (several runs: the equal-risk combination and
+`uncovered_regime`, `report_version=4`) and phase 6 (the filter test, `run_regime_filter_test`)
+are built; the phase 2 stop rule did
 not fire, and Allay gave the GO for phases 3-6 on 2026-11-27 (tasks.md 2.13).
 
 ## Calendar
@@ -405,11 +405,13 @@ direction gate's `counter_trend` days) are both `bucket_not_confirmed`: tasks.md
 ## Known limitations
 
 - **SPY Bollinger 2001 reference run predates tick-size snapping.** `614f5d10` (the Bollinger
-  SPY 2001-25 baseline above) was run before the instrument tick-size work. Re-running its
-  config on current main (2026-11-30) gives +16.67% vs the stored +16.40%, with 241 trades in
-  both, Sharpe 0.1648 vs 0.1625 and max drawdown −14.28% vs −14.33%. All verdicts are
-  unchanged, and the stored reports still reproduce exactly from the stored run. The
-  difference traces to strategies PR #9 (`42215fe`, snap bracket prices to the tick), part
-  of the tick-size work alongside ntrader #90. The USD equity re-pad (ntrader #96) has no measurable
-  effect: 2015 runs before and after it are identical. Refreshing the reference run is a
-  pending follow-up.
+  SPY 2001-25 baseline above, also the SPY case of the 6.4 filter-test validation and pinned
+  as `SPY_2001` in `tests/integration/mcp_server/test_regime_filter_test.py`) was run before
+  the instrument tick-size work. Re-running its config on main at `3bd6971` gives +16.67% vs
+  the stored +16.40%, with 241 trades in both, Sharpe 0.1648 vs 0.1625 and max drawdown
+  −14.28% vs −14.33%. All verdicts are unchanged, and the stored reports still reproduce
+  exactly from the stored run. The difference traces to strategies PR #9 (`42215fe`, snap
+  bracket prices to the tick), part of the tick-size work alongside ntrader #90. The USD
+  equity re-pad (ntrader #96) has no measurable effect: 2015 runs before and after it are
+  identical. Refreshing the reference run (and the reports and test that pin it) is a pending
+  follow-up.

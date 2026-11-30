@@ -57,7 +57,8 @@ to all three.
 
 ## Regime Calendar and Reports
 
-Regime attribution (`openspec/changes/archive/2026-11-30-add-regime-attribution/`, `docs/agent/regime-attribution.md`).
+Regime attribution (`openspec/changes/archive/2026-11-30-add-regime-attribution/`,
+`docs/agent/regime-attribution.md`).
 Models in `src/db/models/regime.py`; repository `src/db/repositories/regime_repository_sync.py`.
 All four tables are append-only, enforced by PL/pgSQL triggers (the migrations copy the trigger
 SQL; `tests/unit/db/test_regime_migration.py` pins it equal to the models', whose
