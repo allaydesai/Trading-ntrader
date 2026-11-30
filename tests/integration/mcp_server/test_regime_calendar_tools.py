@@ -536,3 +536,22 @@ async def test_a_card_graded_before_a_version_advanced_is_flagged_stale(server, 
     assert "build_regime_calendar" in stale["stale_note"]
     await _call(server, "build_regime_calendar")
     assert (await _call(server, "get_regime_scorecard"))["stale"] is False
+
+
+async def test_a_stale_card_is_regraded_by_the_next_build_of_its_pair(server, store, bars):
+    """Override builds can advance both default versions; the next default build changes
+    no version but must still grade the current builds, as the stale note promises."""
+    full = make_bars(760)
+    bars["frame"] = full.iloc[:700]
+    await _call(server, "build_regime_calendar")
+    bars["frame"] = full
+    v1 = {"definition_overrides": {"detector": DETECTOR_V1}}  # advances default ground truth
+    await _call(server, "build_regime_calendar", v1)
+    truth_03 = {"definition_overrides": {"ground_truth": {"ranging_threshold": 0.3}}}
+    await _call(server, "build_regime_calendar", truth_03)  # advances default detector
+    assert (await _call(server, "get_regime_scorecard"))["stale"] is True
+    data = await _call(server, "build_regime_calendar")
+    assert {v["action"] for v in data["versions"].values()} == {"up_to_date"}
+    assert data["scorecard"] is not None
+    assert (await _call(server, "get_regime_scorecard"))["stale"] is False
+    assert (await _call(server, "build_regime_calendar"))["scorecard"] is None

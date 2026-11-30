@@ -162,7 +162,7 @@ Code: core `src/core/regimes/scorecard.py`; computed and stored by `build_regime
 (`src/mcp_server/analysis/regime_calendar.py`) as a `regime_reports` row with `kind =
 scorecard` (`hindsight: true`, `label_set` NULL: both are read), naming both versions and
 builds and their `labels_hash`. It is stored whenever either version changes, or when the
-version pair has no card at the current `scorecard_version` (2); `get_regime_scorecard`
+version pair has no card at the current `scorecard_version` (2) graded at both versions' current builds; `get_regime_scorecard`
 (default: each label set's default-definition version) returns the newest current card and
 refuses `no_scorecard` with a fix otherwise; `stale: true` (with a note) means a version has
 moved past the build the card graded. `export_results` files profiles only (`not_a_profile`

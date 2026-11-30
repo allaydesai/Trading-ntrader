@@ -412,12 +412,14 @@ def _store_scorecard(
 ) -> dict[str, Any] | None:
     """Grade the detector version against the ground-truth version at their current builds
     and store it (``regime_reports``, ``kind = scorecard``). Stored whenever either version
-    changed, or when this pair of versions has no card at the current scorecard version;
-    ``None`` otherwise."""
+    changed, or when this pair has no card at the current scorecard version graded at both
+    versions' current builds (other pairs' builds can advance them); ``None`` otherwise."""
     truth, detector = versions["ground_truth"], versions["detector"]
     reports = SyncRegimeReportRepository(repo.session)
-    ids = [truth.id, detector.id]
-    if not force and reports.latest_scorecard(ids, SCORECARD_VERSION) is not None:
+    latest = reports.latest_scorecard([truth.id, detector.id], SCORECARD_VERSION)
+    current = latest is not None and not _staleness(latest.calendar_version_ids,
+                                                    (truth, detector))["stale"]  # fmt: skip
+    if not force and current:
         return None
     result = _graded(repo, truth, detector)
     row = RegimeReport(
