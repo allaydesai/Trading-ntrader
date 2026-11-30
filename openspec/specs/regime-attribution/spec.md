@@ -192,8 +192,9 @@ unchanged byte for byte, with no `report_version` key) or `2`. Version 2 SHALL a
 ground-truth run, a `stop_rule` verdict over the single ground-truth families only
 (`dependence` if any is `strong_dependence`, else `insufficient_evidence` if any is, else
 `no_dependence`), mark `cross` `exploratory: true`, and change no row, interval or outcome. It
-SHALL be recorded in `params` without declaring a robustness check; any other value SHALL be
-refused with `invalid_report_version`.
+SHALL be recorded in `params` without declaring a robustness check. Versions `3` (trade view
+and verdicts) and `4` (several runs) are specified by the requirements below; any other value
+SHALL be refused with `invalid_report_version`.
 
 #### Scenario: version 2 leaves the numbers alone
 - **WHEN** a run is profiled under ground truth with `report_version=2`
