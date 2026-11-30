@@ -109,6 +109,10 @@ grid by a factor that varies with date, so there is no meaningful tick to round 
 price to, and rounding would add a date-dependent bias. The real tick stays in
 `info["tick_size"]` for live trading (M5).
 
+> **Superseded** by `openspec/changes/fix-instrument-tick-sizes`: the continuous instrument's
+> `price_increment` is now the exchange tick (`tick_size`) padded to the bars' precision,
+> because strategies snap order prices to `price_increment`.
+
 ## Returns and stored fields
 
 `profit_pct` keeps the equity formula, `(exit - entry) / entry`: a return on the underlying.

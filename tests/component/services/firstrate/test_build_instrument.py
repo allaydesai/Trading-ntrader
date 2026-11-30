@@ -61,10 +61,17 @@ def test_futures_builds_contract(asset_class):
 
 
 def test_futures_precision_follows_bars():
-    bars = _bars("ES.CME", "5922.5")
+    bars = _bars("ES.CME", "5922.5800")
     got = build_instrument(asset_class="FUTURES", nautilus_id="ES.CME", ticker="ES", bars=bars)
-    assert got.price_precision == 1
-    assert got.price_increment == Price.from_str("0.1")
+    assert got.price_precision == 4
+    # The tick is ES's 0.25 at the bars' precision, not 10^-4.
+    assert got.price_increment == Price.from_str("0.2500")
+
+
+def test_futures_bars_too_coarse_for_the_tick_raise():
+    bars = _bars("ES.CME", "5922.5")
+    with pytest.raises(ValueError, match="tick"):
+        build_instrument(asset_class="FUTURES", nautilus_id="ES.CME", ticker="ES", bars=bars)
 
 
 def test_futures_unknown_root_raises():
@@ -78,9 +85,9 @@ def test_futures_venue_mismatch_raises():
 
 
 def test_futures_is_exactly_build_futures_contract():
-    bars = _bars("ES.CME", "5922.5")
+    bars = _bars("ES.CME", "5922.58")
     got = build_instrument(asset_class="FUTURES", nautilus_id="ES.CME", ticker="ES", bars=bars)
-    want = build_futures_contract(get_contract_spec("ES"), nautilus_id="ES.CME", price_precision=1)
+    want = build_futures_contract(get_contract_spec("ES"), nautilus_id="ES.CME", price_precision=2)
     assert isinstance(got, FuturesContract)
     assert got.to_dict(got) == want.to_dict(want)
 
