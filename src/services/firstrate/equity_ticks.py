@@ -80,15 +80,16 @@ def repad_equity(instrument: Equity, precision: int, increment: Price | None = N
     """``instrument`` at ``precision`` and ``increment``, with every other field kept.
 
     The stored instrument is copied, not re-synthesised: lot size, quantity limits, margins,
-    fees, ISIN, timestamps, tick scheme and ``info`` all carry over, so a tick correction
+    fees, ISIN, timestamps and ``info`` (a shallow copy) all carry over, so a tick correction
     changes nothing but the price grid. ``increment`` is the corrected tick (a USD equity's
-    window tick, already at ``precision``). Without it the instrument keeps its own tick,
-    padded to ``precision`` (``0.05`` -> ``0.0500``), as for equities outside the US tick
-    rule (non-USD listings).
+    window tick, at ``precision``). Without it the instrument keeps its own tick, padded to
+    ``precision`` (``0.05`` -> ``0.0500``), as for equities outside the US tick rule
+    (non-USD listings). A stored tick scheme is dropped: Nautilus steps prices by the scheme
+    rather than the increment, so keeping it would put ticks back on the stale grid.
 
     Raises:
-        ValueError: ``increment`` is not at ``precision``, or (without ``increment``) the
-            instrument's tick needs more decimals than ``precision``.
+        ValueError: without ``increment``, the instrument's tick needs more decimals than
+            ``precision``.
     """
     if increment is None:
         tick = instrument.price_increment.as_decimal()
@@ -97,8 +98,6 @@ def repad_equity(instrument: Equity, precision: int, increment: Price | None = N
                 f"{instrument.id} ticks at {tick}, finer than its bars' {precision} price decimals."
             )
         increment = Price(tick, precision)
-    elif increment.precision != precision:
-        raise ValueError(f"{instrument.id}: increment {increment} is not at {precision} decimals.")
     # Built directly: Equity.from_dict(Equity.to_dict(...)) drops max/min_quantity in 1.220.
     return Equity(
         instrument_id=instrument.id,
@@ -116,6 +115,6 @@ def repad_equity(instrument: Equity, precision: int, increment: Price | None = N
         maker_fee=instrument.maker_fee,
         taker_fee=instrument.taker_fee,
         isin=instrument.isin,
-        tick_scheme_name=instrument.tick_scheme_name,
-        info=instrument.info,
+        tick_scheme_name=None,
+        info=dict(instrument.info) if instrument.info is not None else None,
     )

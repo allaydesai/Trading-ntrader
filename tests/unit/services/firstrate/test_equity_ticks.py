@@ -184,15 +184,16 @@ def _rich_usd(precision: int, increment: str) -> Equity:
         maker_fee=Decimal("0.0001"),
         taker_fee=Decimal("0.0002"),
         isin="US74347X8314",
+        tick_scheme_name="FOREX_3DECIMAL",
         info={"source": "ib", "con_id": 72539702},
     )
 
 
-_TICK_FIELDS = ("price_precision", "price_increment")
+_TICK_FIELDS = ("price_precision", "price_increment", "tick_scheme_name")
 
 
 def _all_but_tick(instrument: Equity) -> dict:
-    """Every field Nautilus serialises for the equity, less the two a tick correction moves."""
+    """Every field Nautilus serialises, less the tick fields a correction moves or drops."""
     return {k: v for k, v in Equity.to_dict(instrument).items() if k not in _TICK_FIELDS}
 
 
@@ -216,6 +217,7 @@ class TestDefaultPathKeepsStoredUsdFields:
 
         assert result.price_increment == Price.from_str(want)
         assert result.price_precision == 4
+        assert result.tick_scheme_name is None  # the scheme would step on the stale grid
         assert _all_but_tick(result) == _all_but_tick(stored)
 
     @pytest.mark.parametrize(
@@ -294,6 +296,7 @@ class TestDefaultPathLeavesNonUsdEquities:
 
         assert result.price_precision == 4
         assert result.price_increment == Price.from_str("0.0500")
+        assert result.tick_scheme_name is None
         assert _all_but_tick(result) == _all_but_tick(stored)
 
 
@@ -307,6 +310,10 @@ class TestRepadEquityWithAnIncrement:
         assert result.price_increment == Price.from_str("0.0001")
         assert _all_but_tick(result) == _all_but_tick(stored)
 
-    def test_increment_at_another_precision_is_refused(self):
-        with pytest.raises(ValueError, match="not at 4 decimals"):
-            repad_equity(_rich_usd(2, "0.01"), 4, Price.from_str("0.01"))
+    def test_info_is_copied_not_shared(self):
+        stored = _rich_usd(4, "0.0100")
+
+        result = repad_equity(stored, 4, Price.from_str("0.0001"))
+        result.info["added"] = True
+
+        assert "added" not in stored.info
