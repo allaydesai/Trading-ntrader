@@ -111,10 +111,11 @@ updated or deleted. The wave-leg chart looks right to Allay.
 - [x] 1.13 Integration (failing first): `tests/integration/mcp_server/test_regime_calendar.py`:
       build SPY from the real `firstrate-etf` catalog, rebuild into a scratch schema, and check
       that every label is equal (**exit check: rebuild reproduces**).
-- [ ] 1.14 Exit check: render SPY 2000-2026 with the legs shaded per scale (an HTML file
+- [x] 1.14 Exit check: render SPY 2000-2026 with the legs shaded per scale (an HTML file
       attached to the PR), plus the leg count per scale and the median leg length. Allay
       confirms the 3 / 6 / 12 × ATR thresholds (`design.md` Q8) **before** phase 2 profiles
       any strategy.
+      _Q8 decided in the #92 decisions comment (https://github.com/allaydesai/Trading-ntrader/pull/92#issuecomment-7266626938)._
       _Done 2026-11-26 except Allay's confirmation:_ leg charts as PNGs outside the repo
       (`~/.ntrader/regime/charts/spy_legs_{minor,intermediate,major}.png` on the VPS),
       summarised in the PR. Legs (up / down, median sessions): minor 119 / 120, 21.0;
@@ -149,8 +150,9 @@ with `benchmark_symbol` and `catalog` set.
       is `up_to_date`, and `tests/integration/mcp_server/test_regime_calendar.py` rebuilds
       each into a second schema row for row and leaves a SPY calendar in the same schema
       unchanged.
-- [ ] 1b.4 Leg chart and leg counts per scale for ES and NQ, as in 1.14. Allay confirms the
+- [x] 1b.4 Leg chart and leg counts per scale for ES and NQ, as in 1.14. Allay confirms the
       thresholds read sensibly on futures.
+      _Q8 decided in the #92 decisions comment (https://github.com/allaydesai/Trading-ntrader/pull/92#issuecomment-7266626938)._
       _Done 2026-11-27 except Allay's confirmation:_ charts at
       `~/.ntrader/regime/charts/{es,nq}_legs_{minor,intermediate,major}.png` on the VPS.
       Legs (up / down, median sessions): ES minor 68 / 69, 25.0; intermediate 25 / 26, 63.0;
