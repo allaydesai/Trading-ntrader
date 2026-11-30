@@ -44,6 +44,11 @@ _TRADES = (
     ("avg_win", "Avg win"), ("avg_loss", "Avg loss"), ("expectancy", "Expectancy"),
     ("profit_factor", "PF"),
 )  # fmt: skip
+#: Version 3 (phase 4) trade rows also carry the expectancy interval.
+_TRADES_V3 = (
+    *_TRADES, ("expectancy_ci_low", "Exp. 90% low"), ("expectancy_ci_high", "Exp. 90% high"),
+    ("insufficient", "Insufficient"),
+)  # fmt: skip
 
 
 def _cell(value: Any) -> str:
@@ -74,12 +79,84 @@ def _family_lines(name: str, family: dict[str, Any], scaled: bool = False) -> li
     differences = [{**d, "pair": f"{d['a']} − {d['b']}"} for d in family["differences"]]
     lines += ["Differences:", "", *_table(differences, _DIFFERENCES), ""]
     view = family["trades"]
+    trades = _TRADES_V3 if "reconciliation" in view else _TRADES
     lines += [f"Trades (closed {view['closed_trades']}, open {view['open_trades']}):", ""]
-    lines += [*_table([*view["rows"], view["unlabelled"]], _TRADES), ""]
+    lines += [*_table([*view["rows"], view["unlabelled"]], trades), ""]
+    if "reconciliation" in view:
+        check = view["reconciliation"]
+        lines += [
+            f"Trades reconcile: **{_cell(check['reconciles'])}** (closed {check['closed_sum']}"
+            f", total_trades {_cell(check['total_trades'])}, open {check['open_trades']}, "
+            f"trade rows {check['trade_rows']})",
+            "",
+        ]
     if "alignment" in family:
         aligned = [{**r, "bucket": r["group"]} for r in family["alignment"]]
-        lines += ["Alignment:", "", *_table(aligned, _TRADES), ""]
+        lines += ["Alignment:", "", *_table(aligned, trades), ""]
     return lines
+
+
+def _codes(reading: dict[str, Any]) -> str:
+    names = [f"{c['code']}:{c['bucket']}" if "bucket" in c else c["code"] for c in reading["codes"]]
+    return ", ".join(names) or "none"
+
+
+def _verdict_lines(run: dict[str, Any]) -> list[str]:
+    """Version 3: the fixed verdicts, raw and Holm, the leads, the panel, the comparison."""
+    verdicts = run["verdicts"]
+    lines = [f"### Verdicts (raw / Holm, family-wise alpha {verdicts['alpha']:g})", ""]
+    rows = [
+        {"family": name, "raw_outcome": r["raw"]["outcome"], "holm_outcome": r["holm"]["outcome"],
+         "raw": _codes(r["raw"]), "holm": _codes(r["holm"])}
+        for name, r in verdicts["families"].items()
+    ]  # fmt: skip
+    columns = (("family", "Family"), ("raw_outcome", "Outcome raw"),
+               ("holm_outcome", "Outcome Holm"), ("raw", "Verdicts raw"),
+               ("holm", "Verdicts Holm"))  # fmt: skip
+    lines += [*_table(rows, columns), ""]
+    if "stop_rule" in verdicts:
+        lines += [f"Stop rule, Holm: **{verdicts['stop_rule']['holm']['verdict']}** (raw "
+                  f"{verdicts['stop_rule']['raw']['verdict']})", ""]  # fmt: skip
+    comparator = verdicts["drift_comparator"]
+    weight = comparator["mean_position_weight"]
+    lines += [
+        f"Drift comparator (Q15): mean position weight {_cell(weight)}"
+        + (f" (unavailable: {comparator['unavailable']})" if weight is None else ""),
+        "",
+    ]
+    leads = [f"- {lead['family']}: {_lead(lead)}" for lead in verdicts["leads"]]
+    lines += ["Leads (exploratory, never counted):", "", *(leads or ["- none"]), ""]
+    if "panel" in run:
+        lines += _panel_lines(run["panel"])
+    if "comparison" in run:
+        found = run["comparison"]
+        lines += [f"Ground truth vs detectors: raw **{found['raw']['conclusion']}**, Holm "
+                  f"**{found['holm']['conclusion']}** (strongest scale "
+                  f"{found['raw']['strongest_scale']})", ""]  # fmt: skip
+    return lines
+
+
+def _lead(lead: dict[str, Any]) -> str:
+    if "pair" in lead:
+        bounds = f"[{_cell(lead['low'])}, {_cell(lead['high'])}]"
+        return f"{lead['pair']} mean daily {_cell(lead['point'])} {bounds}"
+    return f"{lead['outcome']} (scale {lead.get('scale')})"
+
+
+def _panel_lines(panel: dict[str, Any]) -> list[str]:
+    rows = [
+        {"definition": r["definition"], "raw": ", ".join(r["raw"]["verdicts"]) if r["raw"] else "–",
+         "holm": ", ".join(r["holm"]["verdicts"]) if r["holm"] else "–"}
+        for r in panel["rows"]
+    ]  # fmt: skip
+    lines = ["### Panel (one row per trend definition)", ""]
+    lines += [*_table(rows, (("definition", "Definition"), ("raw", "Raw"), ("holm", "Holm"))), ""]
+    for mode in ("raw", "holm"):
+        held = [a for a in panel["across"][mode] if a["code"] == "holds_across_definitions"]
+        named = ", ".join(f"{a['verdict']} ({a['count']}/4)" for a in held) or "none"
+        lines += [f"- {mode}: holds_across_definitions: {named}; every other verdict is "
+                  "definition_dependent"]  # fmt: skip
+    return lines + [""]
 
 
 def _stop_rule_line(rule: dict[str, Any]) -> str:
@@ -122,6 +199,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines += [f"- {note}" for note in run["notes"]] + [""]
         if "stop_rule" in run:
             lines += [_stop_rule_line(run["stop_rule"]), ""]
+        if "verdicts" in run:
+            lines += _verdict_lines(run)
         for name, family in run["families"].items():
             lines += _family_lines(name, family, scaled)
     return "\n".join(lines) + "\n"

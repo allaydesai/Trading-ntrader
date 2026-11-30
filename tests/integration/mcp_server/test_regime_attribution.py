@@ -100,6 +100,24 @@ def test_bucket_pnl_reconciles_to_the_cent(reports_schema, label_set):
 
 
 @requires_stored_spy
+@pytest.mark.parametrize("label_set", ["detector", "ground_truth"])
+def test_version_3_trade_counts_reconcile_to_total_trades(reports_schema, label_set):
+    """Spec scenario (tasks.md 4.1, 4.5): 117 bucketed closed trades and 1 open."""
+    data = regime_reports.run_regime_attribution(
+        [RUN], label_set=label_set, bootstrap_samples=200, report_version=3
+    )
+    (run,) = data["runs"]
+    assert run["total_trades"] == 117
+    for name, family in run["families"].items():
+        assert family["trades"]["reconciliation"] == {
+            "closed_sum": 117, "total_trades": 117, "open_trades": 1, "trade_rows": 118,
+            "reconciles": True,
+        }, name  # fmt: skip
+    assert run["verdicts"]["drift_comparator"]["mean_position_weight"] is not None
+    assert ("panel" in run) == (label_set == "detector")
+
+
+@requires_stored_spy
 def test_lag_zero_and_lag_one_differ_on_the_stored_run(reports_schema):
     lag0 = regime_reports.run_regime_attribution([RUN], lag_days=0, bootstrap_samples=200)
     lag1 = regime_reports.run_regime_attribution([RUN], bootstrap_samples=200)

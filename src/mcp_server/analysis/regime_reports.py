@@ -6,6 +6,11 @@ read as of one build (the current one by default), and stores the reading append
 reference's closes are read only for the benchmark return. Ground-truth readings carry
 ``hindsight: true`` and the stamp ``"hindsight, not tradeable"``.
 
+``report_version=3`` (phase 4) adds the fixed verdicts, raw and Holm-corrected, the
+trade-view intervals and reconciliation and, for detector reports, the panel; a ground-truth
+version 3 call may name a stored detector report for the ground truth vs detector conclusion
+(``regime_verdicts``).
+
 A rerun with the recorded ``calendar_version`` and ``as_of_build`` reads the same label
 rows (``labels_hash`` matches) and the same ``data_end``, so it reproduces the report even
 after later builds extend the data or fill ground-truth values.
@@ -28,6 +33,7 @@ from src.core.regimes.attribution import (
     REPORT_VERSIONS,
     Calendar,
     TradeRecord,
+    average_position_weight,
     daily_frame,
     families_of,
     family_labels,
@@ -58,6 +64,14 @@ from src.mcp_server.analysis.regime_calendar import (
     load_reference_bars,
     resolve_build,
 )
+from src.mcp_server.analysis.regime_verdicts import (
+    DEFINITION as VERDICTS_DEFINITION,
+)
+from src.mcp_server.analysis.regime_verdicts import (
+    attach_comparison,
+    check_detector_report,
+    load_comparison,
+)
 from src.mcp_server.analysis.sleeves import Sleeve, load_sleeves
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.jsonable import to_jsonable
@@ -78,13 +92,15 @@ DEFAULTS: dict[str, Any] = {
     "as_of_build": None,
     "drift_scaling": "side",
     "report_version": 1,
+    "detector_report": None,
 }
 DETECTOR_LAG = 1
 #: Selectors, not settings: choosing the label set or a snapshot to rerun is no override.
 #: ``drift_scaling`` changes no label, bucket or interval, only the drift column, so it is
 #: recorded in ``params`` but declares no robustness check.
-#: ``report_version`` 2 adds the Q16 stop-rule reading and moves no number either.
-_NOT_OVERRIDES = ("label_set", "as_of_build", "drift_scaling", "report_version")
+#: ``report_version`` 2 adds the Q16 stop-rule reading and moves no number either, nor do
+#: version 3's verdicts; ``detector_report`` only names what the comparison reads.
+_NOT_OVERRIDES = ("label_set", "as_of_build", "drift_scaling", "report_version", "detector_report")
 _STOP_RULE = (
     "report_version 2 (design.md Q16, Allay 2026-11-27): verdict over the single "
     "ground-truth families (leg scales, ranging, volatility): dependence if any is "
@@ -160,7 +176,8 @@ def _check_report_version(report_version: int) -> None:
         raise ToolFailure(
             "invalid_report_version",
             f"Unknown report_version {report_version}.",
-            fix="Use 1 (the default, phase 2) or 2 (adds the Q16 stop-rule reading).",
+            fix="Use 1 (the default, phase 2), 2 (adds the Q16 stop-rule reading) or 3 (adds "
+            "the phase 4 verdicts, raw and Holm-corrected).",
         )
 
 
@@ -217,6 +234,18 @@ def _check_scalable(session: Session, sleeve: Sleeve, reference: str, catalog: s
             fix="Profile it against its own symbol's calendar (an ETF, stock or USD crypto "
             "catalog), or leave drift_scaling unset.",
         )
+
+
+def _comparator_note(
+    session: Session, sleeve: Sleeve, trades: list[TradeRecord], reference: str, catalog: str
+) -> str | None:
+    """Why the Q15 drift comparator (the mean position weight) is unavailable, or ``None``."""
+    try:
+        _check_scalable(session, sleeve, reference, catalog)
+        _check_sized(sleeve, trades)
+    except ToolFailure as refused:
+        return refused.message
+    return None
 
 
 def _check_sized(sleeve: Sleeve, trades: list[TradeRecord]) -> None:
@@ -329,15 +358,26 @@ def _closing_note(fields: dict[str, Any], frame: pd.DataFrame, open_trades: int)
     )
 
 
+def _phase4(
+    fields: dict[str, Any], frame: pd.DataFrame, trades: list, closes: pd.Series, note: Any
+) -> dict[str, Any]:
+    """``profile``'s version 3 inputs: the stored trade count and the Q15 comparator."""
+    weight = None if note else average_position_weight(frame, trades, closes)
+    comparator = {"mean_position_weight": weight} | ({"unavailable": note} if note else {})
+    return {"total_trades": fields["total_trades"], "drift_comparator": comparator}
+
+
 def _run_profile(
     sleeve: Sleeve,
-    inputs: tuple[dict[str, Any], list[TradeRecord]],
+    inputs: tuple[dict[str, Any], list[TradeRecord], str | None],
     read: _Read,
     closes: pd.Series,
     params: dict,
 ) -> tuple[dict[str, Any], pd.DataFrame]:
-    fields, trades = inputs
+    fields, trades, note = inputs
     frame = daily_frame(sleeve.equity, fields["initial_capital"])
+    version = params.get("report_version", DEFAULTS["report_version"])
+    phase4 = _phase4(fields, frame, trades, closes, note) if version == 3 else {}
     result = profile(
         frame,
         read.calendar,
@@ -350,9 +390,11 @@ def _run_profile(
         seed=params["seed"],
         initial_capital=fields["initial_capital"],
         drift_scaling=params.get("drift_scaling", DEFAULTS["drift_scaling"]),
-        report_version=params.get("report_version", DEFAULTS["report_version"]),
+        report_version=version,
+        **phase4,
     )
     notes = [n for n in (_closing_note(fields, frame, sum(t.exit is None for t in trades)),) if n]
+    notes += _trade_count_note(result, fields)
     if fields["symbol"].upper() != read.version.reference:
         notes.append(f"{fields['symbol']} is profiled against {read.version.reference}'s labels.")
     if _intraday_futures(sleeve):
@@ -363,8 +405,21 @@ def _run_profile(
     after = sum(1 for d in frame.index if d > read.calendar.data_end)
     if after:
         notes.append(f"{after} run day(s) after the calendar's data_end are unlabelled.")
-    extra = {"stop_rule": result["stop_rule"]} if "stop_rule" in result else {}
+    extra = {k: result[k] for k in ("stop_rule", "verdicts", "panel") if k in result}
     return {**fields, "families": result["families"], **extra, "notes": notes}, frame
+
+
+def _trade_count_note(result: dict[str, Any], fields: dict[str, Any]) -> list[str]:
+    """Version 3's exit check, said in words when a family's closed trades miss total_trades."""
+    checks = [f["trades"].get("reconciliation") for f in result["families"].values()]
+    failed = [c for c in checks if c is not None and not c["reconciles"]]
+    if not failed:
+        return []
+    return [
+        f"Trade view does not reconcile: closed trades {failed[0]['closed_sum']} (open "
+        f"{failed[0]['open_trades']}) against total_trades {fields['total_trades']} and "
+        f"{failed[0]['trade_rows']} trade rows."
+    ]
 
 
 def _intraday_futures(sleeve: Sleeve) -> bool:
@@ -413,6 +468,22 @@ def _calendar_stamp(read: _Read) -> dict[str, Any]:
     }
 
 
+def _inputs(
+    session: Session, sleeves: list[Sleeve], given: dict[str, Any], where: tuple[str, str]
+) -> dict[str, tuple[dict[str, Any], list[TradeRecord], str | None]]:
+    """Per run: its fields, its trades, and (version 3) why the Q15 comparator is missing."""
+    out = {}
+    for sleeve in sleeves:
+        trades = _trades(session, sleeve)
+        if given.get("drift_scaling") == "position":
+            _check_sized(sleeve, trades)
+        note = None
+        if given.get("report_version") == 3:
+            note = _comparator_note(session, sleeve, trades, *where)
+        out[sleeve.run_id] = (_run_fields(sleeve), trades, note)
+    return out
+
+
 def run_regime_attribution(
     run_ids: list[str],
     label_set: str = "detector",
@@ -427,12 +498,14 @@ def run_regime_attribution(
     as_of_build: int | None = None,
     drift_scaling: str = "side",
     report_version: int = 1,
+    detector_report: str | None = None,
 ) -> dict[str, Any]:
     """Profile runs against one stored calendar version; store and return the report."""
     lag = _resolve_lag(label_set, lag_days)
     _check_params(min_days, min_trades, bootstrap_samples, seed)
     _check_drift_scaling(drift_scaling)
     _check_report_version(report_version)
+    compared = check_detector_report(detector_report, label_set, report_version)
     reference = benchmark_symbol.strip().upper()
     given = {
         "label_set": label_set, "benchmark_symbol": reference, "catalog": catalog,
@@ -444,19 +517,23 @@ def run_regime_attribution(
         given["drift_scaling"] = drift_scaling
     if report_version != DEFAULTS["report_version"]:  # absent by default, as above
         given["report_version"] = report_version
+    if compared is not None:
+        given["detector_report"] = str(compared)
+    found = None
     with get_sync_session() as session:
         sleeves = load_sleeves(session, run_ids, minimum=1, maximum=MAX_RUNS)
         if drift_scaling == "position":  # refuse before any calendar or catalog read
             for sleeve in sleeves:
                 _check_scalable(session, sleeve, reference, catalog)
-        inputs = {s.run_id: (_run_fields(s), _trades(session, s)) for s in sleeves}
-        if drift_scaling == "position":
-            for sleeve in sleeves:
-                _check_sized(sleeve, inputs[sleeve.run_id][1])
+        inputs = _inputs(session, sleeves, given, (reference, catalog))
         read = _read_calendar(
             SyncRegimeRepository(session), (reference, catalog, label_set),
             calendar_version, as_of_build,
         )  # fmt: skip
+        if compared is not None:
+            found = load_comparison(
+                session, compared, [s.run_id for s in sleeves], reference, catalog, read
+            )
     closes = _benchmark_closes(load_reference_bars(catalog, reference), read)
     params, overrides = _params([s.run_id for s in sleeves], label_set, lag, given, read)
     runs, frames = [], {}
@@ -466,6 +543,8 @@ def run_regime_attribution(
         )
         runs.append(run)
     payload = _payload(read, params, overrides, runs)
+    if found is not None:
+        payload["comparison"] = attach_comparison(runs, found, (read.version.id, read.build))
     if len(frames) > 1:
         payload["correlation"] = _correlations(frames, read, params)
     return _store(payload, read, label_set)
@@ -517,7 +596,9 @@ def _definitions(read: _Read, params: dict) -> dict[str, str]:
     }
     definitions |= _POSITION_DRIFT if _scaling(params) else {}
     verdict = _version(params) and read.calendar.label_set == "ground_truth"
-    return definitions | ({"stop_rule": _STOP_RULE} if verdict else {})
+    definitions |= {"stop_rule": _STOP_RULE} if verdict else {}
+    phase4 = params.get("report_version") == 3
+    return definitions | ({"verdicts": VERDICTS_DEFINITION} if phase4 else {})
 
 
 def _version(params: dict) -> dict[str, Any]:
