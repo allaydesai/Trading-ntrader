@@ -401,3 +401,15 @@ boundary test, so it can never be permitted). Full rules: design.md section 7, D
 
 Phase 4 found no qualifying bucket; the 6.4 validation runs (SPY and QQQ 2001, the `sma200`
 direction gate's `counter_trend` days) are both `bucket_not_confirmed`: tasks.md 6.4.
+
+## Known limitations
+
+- **SPY Bollinger 2001 reference run predates tick-size snapping.** `614f5d10` (the Bollinger
+  SPY 2001-25 baseline above) was run before the instrument tick-size work. Re-running its
+  config on current main (2026-11-30) gives +16.67% vs the stored +16.40%, with 241 trades in
+  both, Sharpe 0.1648 vs 0.1625 and max drawdown −14.28% vs −14.33%. All verdicts are
+  unchanged, and the stored reports still reproduce exactly from the stored run. The
+  difference traces to strategies PR #9 (`42215fe`, snap bracket prices to the tick), part
+  of the tick-size work alongside ntrader #90. The USD equity re-pad (ntrader #96) has no measurable
+  effect: 2015 runs before and after it are identical. Refreshing the reference run is a
+  pending follow-up.
