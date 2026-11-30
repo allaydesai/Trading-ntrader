@@ -56,6 +56,9 @@ NTrader is a comprehensive backtesting platform designed for traders, quants, an
   no IBKR fetch, no fake instruments: missing data fails fast with the fix
 - Research studies: a locked out-of-sample window, a counted trial budget, frozen candidates
   tested out-of-sample once, regime splits and a scorecard against the vault's gates
+- Regime attribution: a stored regime calendar and detector panel, a per-run regime profile
+  with fixed verdicts, multi-run combination and a filter test against random removal
+  ([guide](docs/agent/regime-attribution.md))
 - Paper loop: the exact `live create` / `live start` commands for a tested candidate, and a
   read-only weekly check of the session against the band its out-of-sample run sets
 - Every run records its git commit, dirty state and config hash
