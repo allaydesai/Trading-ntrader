@@ -3,8 +3,9 @@
 The design and plan are the OpenSpec change `openspec/changes/add-regime-attribution/`
 (`design.md`, `tasks.md`). This page is the working summary of what is built. Phase 1 (the
 calendar), phase 2 (the daily-view regime profile, `run_regime_attribution`), phase 3 (the
-detector panel and its scorecard, `get_regime_scorecard`) and phase 4 (trade view, alignment,
-intervals and the fixed verdicts, `report_version=3`) are built; the phase 2 stop rule did
+detector panel and its scorecard, `get_regime_scorecard`), phase 4 (trade view, alignment,
+intervals and the fixed verdicts, `report_version=3`) and phase 5 (several runs: the
+equal-risk combination and `uncovered_regime`, `report_version=4`) are built; the phase 2 stop rule did
 not fire, and Allay gave the GO for phases 3-6 on 2026-11-27 (tasks.md 2.13).
 
 ## Calendar
@@ -336,3 +337,29 @@ Full rules: design.md 5.8, D21-D26.
   `no_dependence`), else `insufficient_evidence` or `unmatched`.
 
 Baseline readings: tasks.md 4.5.
+
+## Several runs (phase 5): `run_regime_attribution(report_version=4)`
+
+Code: core `src/core/regimes/attribution.py` (`shared_returns`, `run_correlations`,
+`equal_risk_weights`, `multi_run`) and `verdicts.py` (`uncovered_regimes`); glue
+`src/mcp_server/analysis/regime_multi_run.py`. Opt-in, so versions 1-3 reproduce; per run, a
+version 4 report is version 3. Full shape: design.md section 6, D27-D30.
+
+- **Correlation** (every version, 2+ runs): Pearson of daily returns on shared days, overall
+  and per bucket (`null` + `insufficient` under `min_days`; `null` for a run that never
+  moved). The matrix is `src/core/robustness/portfolio.py`'s `correlation`, rounded to 4.
+- **Equal-risk combination** (`multi_run.combination`): constant weights ∝ 1 / sd (ddof 1) of
+  each run's daily returns over the full shared window (hindsight, stated in
+  `weights_note`), daily rebalanced; whole-window metrics and contributions from
+  `portfolio.evaluate`. Profiled per deciding family like a run (interval, p-value, outcome,
+  differences; no dollar, exposure or drift columns, no `cross`); a bucket is insufficient
+  under `min_days` shared days or `min_trades` trades entered by all runs together. A zero-
+  volatility run leaves it `null` (`insufficient: true`, `reason: "zero_volatility"`,
+  `zero_volatility_runs`); fewer than two shared days, `too_few_shared_days`.
+- **`uncovered_regime`** (`multi_run.verdicts`, raw and Holm): two or more runs each have a
+  `reliable_loss_bucket` in the same family and bucket. `loss_buckets` lists every bucket a
+  run loses reliably in, with the combination's row there (`reliable_loss`).
+- **Vault note**: a "Several runs (phase 5)" section with the correlation tables, the weights
+  and the combination's families, `uncovered_regime` and the loss buckets.
+
+Baseline readings: tasks.md 5.4.

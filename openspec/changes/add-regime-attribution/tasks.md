@@ -774,17 +774,96 @@ Decided before phase 4 code (2026-11-29, under Allay's authority; PR #91 and #92
 Acceptance: several runs give a full-period and per-bucket correlation and an equal-risk
 combination profile.
 
-- [ ] 5.1 Unit (failing first): `test_attribution.py`:
+- [x] 5.1 Unit (failing first): `test_attribution.py`:
   - Inner join on shared days.
   - Per-bucket Pearson, `null` + insufficient under `min_days` shared days.
   - Inverse-volatility weights. A zero-volatility run makes the combination `null` with
     `reason: "zero_volatility"`, naming the run.
   - The combination profiled as a column.
   - `uncovered_regime` when two runs lose reliably in the same bucket.
-- [ ] 5.2 Implement it in `attribution.py`, reusing `src/core/robustness/portfolio.py`
+
+      _Done 2026-11-29:_ 11 tests (inner join; correlation overall and per bucket, `null` +
+      `insufficient` under `min_days`; 1/sd weights; a flat run gives a `null` combination
+      naming it and `null` correlation pairs; the combination column against a hand-mixed
+      return; combination sufficiency counts every run's trades; no `cross` in a ground-truth
+      combination; `uncovered_regime` raw and Holm, alone and in different buckets; version 4
+      is version 3 per run). All red on import first.
+- [x] 5.2 Implement it in `attribution.py`, reusing `src/core/robustness/portfolio.py`
       (`correlation`, `portfolio_returns`) rather than duplicating it.
-- [ ] 5.3 Component: a multi-run payload shape, and the full-window-weights note.
-- [ ] 5.4 Integration exit check: profile both baselines together. File the profile.
+
+      _Done:_ `shared_returns`, `run_correlations` (moved from the glue), `equal_risk_weights`,
+      `multi_run` in `attribution.py` (weights via `pf.check_weights`, the mix via
+      `pf.portfolio_returns`, whole-window metrics via `pf.evaluate`); `uncovered_regimes` in
+      `verdicts.py`; the phase 2 correlation copy in `trade_view.py` now delegates to
+      `pf.correlation` (the six stored multi-run reports recompute byte for byte, D30).
+      Opt-in as `report_version=4` (D27).
+- [x] 5.3 Component: a multi-run payload shape, and the full-window-weights note.
+
+      _Done:_ `tests/component/mcp_server/test_regime_multi_run.py` (6 tests: the version 4
+      payload keys, the definitions' full-window note, the zero-volatility `null`, versions
+      1-3 get the correlation only, the vault note's "Several runs" section) on the new glue
+      `src/mcp_server/analysis/regime_multi_run.py`. Integration through the MCP tool:
+      `test_regime_attribution_tool.py` (version 4 vs 3 on two runs, a single-run version 4,
+      a version 4 ground truth naming a version 4 detector report).
+- [x] 5.4 Integration exit check: profile both baselines together. File the profile.
+
+      _Done 2026-11-29_ at code **`9178aec`**, seed 0, 1,000 resamples, defaults,
+      `report_version=4`: detector v2 (lag 1), then ground truth naming that detector
+      report. Integration test: `test_both_baselines_profiled_together`
+      (`test_regime_attribution.py`, real DB). **Exit check passes for both sets:** a
+      full-period correlation matrix, one matrix per bucket and a combination column in
+      every family. Ground-truth rows are hindsight, not tradeable.
+
+      | Set | Shared days | Detector | Ground truth | Weights (1/sd) | Full-period ρ |
+      |---|---|---|---|---|---|
+      | SMA short-only `8a12e455` + Bollinger SPY `c4c9c098`, 2015-25 | 2,766 | `d0dd6295` | `6faf6d4b` | 0.779 / 0.221 | −0.298 |
+      | SMA long-only `e398e7d9` + Bollinger SPY `614f5d10`, 2001-25 | 6,267 | `f9676a91` | `2240c963` | 0.789 / 0.211 | −0.275 |
+
+      Combination (whole window): set A total −7.0%, CAGR −0.65%, Sharpe −0.51, max DD
+      −7.4%, 83% of the return from the SMA leg; set B +11.4%, CAGR +0.43%, Sharpe +0.40,
+      max DD −3.1%, return 67 / 33. No run is `quiet`.
+
+      **Per-bucket ρ** (runs A/B; `down/low` under `sma200` and `channel100` has 55 days in
+      set A, so `null` + insufficient): set A detector `sma200/volatility` up/high −0.57,
+      up/low −0.04, down/high −0.43; ground truth −0.15 (low vol) to −0.49 (major down).
+      Set B detector `sma200/volatility` up/high −0.08, up/low −0.48, down/high −0.11,
+      down/low −0.33 (`sma50` / `channel100` down buckets ≈ 0 to +0.06); ground truth up
+      legs −0.31 to −0.37, down legs −0.09 to −0.24, low vol −0.40, high vol −0.21. The
+      pairs are negatively correlated everywhere, but least so in down legs and high
+      volatility, where diversification is needed most.
+
+      Readings (raw / Holm):
+
+      - **Set A, detector:** combination `no_dependence` in all four families; no
+        `uncovered_regime`. The one run loss bucket (SMA short `sma50` `down/high`, raw
+        only, definition-dependent in 4.5) is not a reliable loss of the combination
+        (−0.49 bp/day [−1.04, +0.12]).
+      - **Set A, ground truth:** `uncovered_regime` **raw** in `volatility:low` (both runs
+        lose reliably there; the combination too, −0.49 bp/day [−0.74, −0.26]); **not under
+        Holm**, where only SMA short's loss survives (Bollinger's `volatility:low` raw loss
+        did not survive Holm in 4.5 either). SMA short's minor / intermediate / major up-leg
+        losses are not covered: the combination still loses reliably in all three, and is
+        `strong_dependence` at minor and intermediate.
+      - **Set B, detector:** no run loss bucket, no `uncovered_regime`; combination
+        `no_dependence` in all four families (it is reliably positive in `up/high` under
+        `sma200`, `sma50` and `channel100`).
+      - **Set B, ground truth (the long-only `detected_too_late` question):** no
+        `uncovered_regime` (Bollinger 2001 has no reliable loss bucket). The long-only's
+        loss buckets: `ranging` and high volatility **are covered** (the combination is no
+        reliable loss there: −0.11 bp/day [−0.30, +0.07] and −0.10 [−0.34, +0.13]); the
+        minor / intermediate / major **down legs are not** (combination −1.35 [−1.65,
+        −1.06], −0.82 [−1.12, −0.53], −0.54 [−0.88, −0.23] bp/day, `strong_dependence` at
+        all three scales). At equal risk, Bollinger SPY is too small a sleeve (21%) and too
+        weakly anti-correlated in down legs (ρ −0.09 to −0.24) to offset them. A partner
+        strategy for the long-only needs to earn in ground-truth down legs; Bollinger SPY
+        is not it. Hindsight: no detector sees these buckets (4.5), so this guides the
+        choice of strategy three, never a filter.
+      - **Phase 6:** nothing here sends a bucket to the filter test (no detector
+        `reliable_loss_bucket` holds across definitions).
+
+      Vault: `sma-short-boll-spy-2015-2025-{det,gt}-v4.regime.{json,md}` and
+      `sma-long-boll-spy-2001-2025-{det,gt}-v4.regime.{json,md}` in
+      `~/.ntrader/regime/vault/Lab/results/` (no vault on the VPS, as in 2.12).
 
 ## 6. Phase 6: filter test (gated on 2.13 = go, and only for a flagged strategy and bucket)
 

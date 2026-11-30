@@ -735,7 +735,11 @@ count, and for detector reports the panel (one row per trend definition; a verdi
 of the 4 holds across definitions). A ground-truth version 3 call with
 `detector_report=<id>` (a stored detector version 3 report of the same runs and settings)
 adds the ground truth vs detector conclusion (`regime_irrelevant`, `regime_detectable`,
-`detected_too_late`) from the stored scorecard.
+`detected_too_late`) from the stored scorecard. `report_version=4` (phase 5) is version 3
+per run plus, for two or more runs, a `multi_run` block: an equal-risk combination (constant
+weights ∝ 1 / volatility over the full shared window, which is hindsight; `null` with
+`reason: "zero_volatility"` naming a run that never moved) profiled per family like a run,
+and `uncovered_regime` where two runs lose reliably in the same bucket.
 
 A quick, unattributed check: `validate_config` → `submit_backtest` for the strategy and
 for `buy_and_hold` on the same window → `get_job` until both finish → `compare_runs` →

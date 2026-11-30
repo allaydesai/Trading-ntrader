@@ -162,9 +162,13 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         0.10), bucket p-values, trade-view expectancy intervals, a trade reconciliation
         against total_trades, exploratory leads and, for detector reports, the panel (one
         row per trend definition; holds_across_definitions at >= 3 of 4). detector_report
-        (ground_truth, report_version=3 only): a stored detector version 3 report of the
-        same runs; adds the ground truth vs detector conclusion (regime_irrelevant,
-        regime_detectable, detected_too_late) from the stored scorecard.
+        (ground_truth, report_version=3 or 4): a stored detector version 3 or 4 report of
+        the same runs; adds the ground truth vs detector conclusion (regime_irrelevant,
+        regime_detectable, detected_too_late) from the stored scorecard. report_version=4
+        (phase 5) is version 3 per run plus, for 2+ runs, multi_run: an equal-risk
+        combination (weights 1/sd over the full shared window, hindsight; null with
+        reason zero_volatility naming the run) profiled per family like a run, and
+        uncovered_regime where two runs lose reliably in the same bucket.
         """
         return await call(
             regime_reports.run_regime_attribution,

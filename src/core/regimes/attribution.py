@@ -23,6 +23,11 @@ Nothing here computes a label: labels come from the calendar only.
   expectancy intervals and reconciliation, the direction test, and the fixed verdicts raw
   and Holm-corrected (``src.core.regimes.verdicts``), plus the panel for detector profiles.
   Versions 1 and 2 are unchanged.
+- **Several runs** (phase 5, design.md 6): ``run_correlations`` (every version) and, for
+  ``report_version=4``, ``multi_run``: the runs inner-joined on shared days, an equal-risk
+  combination (constant weights proportional to 1 / sd over the full shared window, daily
+  rebalanced, from ``src.core.robustness.portfolio``) profiled like one more run, and
+  ``uncovered_regime``. A run with zero volatility leaves the combination ``null``.
 
 This module may read ground-truth rows (it is named in
 ``tests/unit/governance/test_regime_ground_truth_boundary.py``) but imports nothing from
@@ -48,12 +53,14 @@ from src.core.regimes.definition import SCALES, TREND_DETECTORS, VOLATILITY
 from src.core.regimes.trade_view import (
     UNLABELLED,
     alignment,
+    correlation,
     direction_test,
     expectancy_interval,
     trade_reconciliation,
     trade_view,
 )
-from src.core.regimes.verdicts import panel, reading
+from src.core.regimes.verdicts import MODES, panel, reading, uncovered_regimes
+from src.core.robustness import portfolio as pf
 from src.core.robustness.bootstrap import TRADING_DAYS, sharpe
 
 MIN_DAYS = 60
@@ -63,8 +70,27 @@ MIN_TRADES = 20
 DRIFT_SCALINGS = ("side", "position")
 #: 1: the phase 2 payload. 2 (design.md Q16): the cross is marked exploratory and a ground-
 #: truth profile carries the stop-rule verdict over the single families. 3 (phase 4,
-#: design.md 5.8): adds the verdicts, raw and Holm, and the trade-view intervals.
-REPORT_VERSIONS = (1, 2, 3)
+#: design.md 5.8): adds the verdicts, raw and Holm, and the trade-view intervals. 4 (phase
+#: 5, design.md 6): version 3 per run, plus ``multi_run`` for two or more runs.
+REPORT_VERSIONS = (1, 2, 3, 4)
+MULTI_RUN_VERSION = 4
+WEIGHTS_NOTE = (
+    "Equal-risk weights are constant, proportional to 1 / the standard deviation (ddof 1) "
+    "of each run's daily returns over the full shared window, normalised to sum to one; the "
+    "combination is rebalanced daily. Weights from the full window are hindsight: a "
+    "diagnostic, not a sizing rule (design.md 6)."
+)
+#: The columns of a run's bucket row a combination has: no dollar P&L, positions or drift
+#: of its own. An allowlist, so a column added to a run's row never leaks in unread.
+_MIX_COLUMNS = (
+    "bucket", "days", "ann_return", "ann_volatility", "sharpe", "worst_day",
+    "mean_daily_return", "time_share", "ci_low", "ci_high", "ci_redraws", "p_value",
+    "trades_entered", "insufficient",
+)  # fmt: skip
+QUIET_NOTE = (
+    "quiet_runs vary less than a tenth as much as the most volatile run (portfolio.quiet): "
+    "1/sd weighting hands them most of the weight, so the combination mostly reads them"
+)
 _CENT = 0.005
 #: Each label family: its key in the label payload, and the bucket order.
 GROUND_TRUTH_FAMILIES: dict[str, tuple[str, ...]] = {
@@ -525,7 +551,9 @@ def profile(
     if report_version == 1:
         return result
     out = _version_2(result)
-    return out if report_version == 2 else _version_3(out, min_trades, drift_comparator or {})
+    if report_version == 2:
+        return out
+    return _version_3(out, min_trades, drift_comparator or {}, report_version)
 
 
 def _check(
@@ -542,7 +570,7 @@ def _check(
 
 
 def _version_3(
-    result: dict[str, Any], min_trades: int, comparator: dict[str, Any]
+    result: dict[str, Any], min_trades: int, comparator: dict[str, Any], report_version: int
 ) -> dict[str, Any]:
     """Phase 4: the fixed verdicts, raw and Holm, and for a detector profile the panel."""
     truth = result["label_set"] == "ground_truth"
@@ -551,7 +579,7 @@ def _version_3(
         mean_weight=comparator.get("mean_position_weight"),
         weight_note=comparator.get("unavailable"), stop_rule=truth,
     )  # fmt: skip
-    out = {**result, "report_version": 3, "verdicts": verdicts}
+    out = {**result, "report_version": report_version, "verdicts": verdicts}
     return out if truth else out | {"panel": panel(verdicts)}
 
 
@@ -580,3 +608,186 @@ def _drift_weights(
         return carried_sides(days, trades)
     previous = (frame["equity"] - frame["pnl"]).to_numpy(float)  # E(d-1), as ``ret`` uses
     return position_weights(days, trades, closes, previous)
+
+
+# -- several runs (phase 5, design.md 6) ------------------------------------------------
+
+
+def shared_returns(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Each run's daily return (a column per run) on the days every run has, in date order."""
+    joined = pd.concat({name: f["ret"] for name, f in frames.items()}, axis=1, join="inner")
+    return joined.sort_index()
+
+
+def run_correlations(
+    frames: dict[str, pd.DataFrame], calendar: Calendar, *, lag: int, min_days: int
+) -> dict[str, Any]:
+    """Per family: the runs' correlation overall and inside each bucket (shared days)."""
+    returns = {run_id: frame["ret"] for run_id, frame in frames.items()}
+    days = sorted(set().union(*(set(f.index) for f in frames.values())))
+    out = {}
+    for family, buckets in families_of(calendar).items():
+        named = dict(zip(days, family_labels(days, calendar, family, lag=lag)))
+        out[family] = correlation(returns, named, buckets, min_days)
+    return out
+
+
+def equal_risk_weights(returns: pd.DataFrame) -> dict[str, Any]:
+    """Weights proportional to 1 / sd (ddof 1) of each column, normalised. ``None``, and the
+    runs to blame, when a column has an undefined (non-finite) return, which pandas would
+    skip in the sd and carry into the mix, or when its sd is zero: no weight is computed."""
+    undefined = [str(c) for c in returns.columns if not np.isfinite(returns[c]).all()]
+    spread = returns.std(ddof=1)
+    flat = [
+        str(name)
+        for name, sd in spread.items()
+        if str(name) not in undefined and not (math.isfinite(sd) and sd > 0)
+    ]
+    found = {"zero_volatility_runs": flat, "undefined_return_runs": undefined}
+    if flat or undefined:
+        return {"weights": None, **found}
+    inverse = {str(name): 1.0 / float(sd) for name, sd in spread.items()}
+    return {"weights": pf.check_weights(inverse, returns.columns), **found}
+
+
+def _mix_family(
+    name: str,
+    order: tuple[str, ...],
+    mixed: np.ndarray,
+    names: np.ndarray,
+    entry_buckets: list[str | None],
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """One family of the combination: a run's bucket rows (intervals, p-values, outcome and
+    differences from the same stationary bootstrap) without the dollar and position
+    columns. Its trades are every run's trades entered on a shared day."""
+    resampled = bucket_intervals(
+        mixed, names, list(order), samples=params["samples"], seed=params["seed"],
+        pairs=_pairs(order), p_values=True,
+    )  # fmt: skip
+    nothing = np.zeros(len(mixed))
+    arrays = (mixed, mixed, np.full(len(mixed), np.nan), nothing, nothing)
+    context = {
+        "entry_buckets": entry_buckets, "intervals": resampled["buckets"],
+        "labelled": int((names != UNLABELLED).sum()), "total_pnl": 0.0,
+    }  # fmt: skip
+
+    def trim(row: dict[str, Any]) -> dict[str, Any]:
+        return {k: row[k] for k in _MIX_COLUMNS if k in row}
+
+    rows = [trim(_bucket_row(b, names == b, arrays, context, params)) for b in order]
+    unlabelled = trim({"bucket": UNLABELLED, **_masked(arrays, names == UNLABELLED, params)})
+    unlabelled["trades_entered"] = sum(1 for b in entry_buckets if b is None)
+    return {
+        "family": name,
+        "rows": rows,
+        "unlabelled": unlabelled,
+        "total": trim({"bucket": "total", **_masked(arrays, np.ones(len(mixed), bool), params)}),
+        "outcome": dependence_outcome(rows),
+        "differences": [_rounded_difference(d) for d in resampled["differences"]],
+    }
+
+
+def _combination(
+    joined: pd.DataFrame,
+    weights: dict[str, float],
+    calendar: Calendar,
+    trades: dict[str, list[TradeRecord]],
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """The equal-risk combination's whole-window metrics and contributions, and its profile
+    under every deciding family (the data-picked ``cross`` is a per-run lead, Q16)."""
+    days = list(joined.index)
+    stamped = joined.set_axis(pd.DatetimeIndex(days))
+    series = pf.portfolio_returns(stamped, weights)
+    mixed = series.to_numpy(float)
+    equity = pd.Series(np.cumprod(1.0 + mixed), index=stamped.index, name="equity")
+    shared = set(days)
+    entries = [_utc_date(t.entry) for run in trades.values() for t in run]
+    entries = [d for d in entries if d in shared]
+    families = {}
+    for name, order in families_of(calendar).items():
+        labels = family_labels(days, calendar, name, lag=params["lag"])
+        names = np.array([b or UNLABELLED for b in labels], dtype=object)
+        entry_buckets = family_labels(entries, calendar, name, lag=params["lag"])
+        families[name] = _mix_family(name, order, mixed, names, entry_buckets, params)
+    return {
+        "weights": weights,
+        "metrics": pf.summary(equity, 1.0),
+        "contribution": pf.contribution(stamped, weights, equity),
+        "families": families,
+    }
+
+
+def _loss_buckets(
+    losses: list[dict[str, Any]], calendar: Calendar, combination: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """Each bucket some run loses reliably in, in calendar order, with the combination's
+    row there: whether the mix still loses reliably (``None`` without a combination)."""
+    order = families_of(calendar)
+    names = list(order)
+
+    def place(loss: dict[str, Any]) -> tuple[int, int]:
+        buckets = order.get(loss["family"], ())
+        at = buckets.index(loss["bucket"]) if loss["bucket"] in buckets else len(buckets)
+        return names.index(loss["family"]) if loss["family"] in order else len(names), at
+
+    out = []
+    for loss in sorted(losses, key=place):
+        row = None
+        if combination is not None and loss["family"] in combination["families"]:
+            rows = combination["families"][loss["family"]]["rows"]
+            row = next((r for r in rows if r["bucket"] == loss["bucket"]), None)
+        mix = None
+        if row is not None:
+            keys = ("mean_daily_return", "ci_low", "ci_high", "insufficient")
+            below = row["ci_high"] is not None and row["ci_high"] < 0
+            mix = {k: row[k] for k in keys} | {"reliable_loss": not row["insufficient"] and below}
+        out.append({**loss, "combination": mix})
+    return out
+
+
+def multi_run(
+    frames: dict[str, pd.DataFrame],
+    calendar: Calendar,
+    *,
+    trades: dict[str, list[TradeRecord]],
+    verdicts: dict[str, dict[str, Any]],
+    lag: int,
+    min_days: int = MIN_DAYS,
+    min_trades: int = MIN_TRADES,
+    samples: int = 1000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Phase 5 for two or more runs (``report_version=4``): the shared window, the
+    equal-risk combination profiled as one more column (``None`` with ``reason`` when it is
+    undefined), and ``uncovered_regime`` over each run's version 3 ``verdicts``."""
+    joined = shared_returns(frames)
+    days = list(joined.index)
+    out: dict[str, Any] = {
+        "shared_days": len(days),
+        "start": days[0] if days else None,
+        "end": days[-1] if days else None,
+        "weights_note": WEIGHTS_NOTE,
+    }
+    params = {
+        "min_days": min_days, "min_trades": min_trades, "samples": samples, "seed": seed,
+        "scaled": False, "lag": lag,
+    }  # fmt: skip
+    weights = equal_risk_weights(joined) if len(days) >= 2 else None
+    if weights is None:
+        out |= {"insufficient": True, "reason": "too_few_shared_days", "combination": None}
+    elif weights["undefined_return_runs"]:
+        out |= {"insufficient": True, "reason": "undefined_returns", "combination": None}
+        out["undefined_return_runs"] = weights["undefined_return_runs"]
+    elif weights["weights"] is None:
+        out |= {"insufficient": True, "reason": "zero_volatility", "combination": None}
+        out["zero_volatility_runs"] = weights["zero_volatility_runs"]
+    else:
+        mix = _combination(joined, weights["weights"], calendar, trades, params)
+        out |= {"insufficient": False, "combination": mix, "quiet_runs": pf.quiet(joined)}
+        out["quiet_note"] = QUIET_NOTE
+    found = uncovered_regimes(verdicts)
+    out["verdicts"] = {mode: found["verdicts"][mode] for mode in MODES}
+    out["loss_buckets"] = _loss_buckets(found["losses"], calendar, out["combination"])
+    return out
