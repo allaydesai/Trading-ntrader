@@ -23,10 +23,12 @@ from src.db.repositories.regime_repository_sync import SyncRegimeReportRepositor
 from src.mcp_server.analysis.regime_calendar import SCORECARD_VERSION
 from src.mcp_server.errors import ToolFailure
 
+#: Report versions that carry the phase 4 verdicts (4 adds the phase 5 multi-run block).
+VERDICT_VERSIONS = (3, 4)
 _FIX = (
-    "Pass the report_id of run_regime_attribution(label_set='detector', report_version=3) "
-    "for the same run_ids, benchmark_symbol and catalog, with label_set='ground_truth' and "
-    "report_version=3."
+    "Pass the report_id of run_regime_attribution(label_set='detector', report_version=3 "
+    "or 4) for the same run_ids, benchmark_symbol and catalog, with label_set='ground_truth' "
+    "and report_version=3 or 4."
 )
 DEFINITION = (
     "report_version 3 (design.md 5.8): fixed verdicts per deciding family, raw (90% "
@@ -55,8 +57,8 @@ def check_detector_report(
     """Parse the option and refuse it outside a ground-truth version 3 call."""
     if detector_report is None:
         return None
-    if label_set != "ground_truth" or report_version != 3:
-        raise _refuse("detector_report compares a ground-truth version 3 profile only.")
+    if label_set != "ground_truth" or report_version not in VERDICT_VERSIONS:
+        raise _refuse("detector_report compares a ground-truth version 3 or 4 profile only.")
     try:
         return UUID(detector_report)
     except ValueError:
@@ -88,7 +90,8 @@ def load_comparison(
         p for p, bad in (
             ("is not a profile", row.kind != "profile"),
             ("is not a detector profile", row.label_set != "detector"),
-            ("is not report_version 3", result.get("report_version") != 3),
+            ("is not report_version 3 or 4",
+             result.get("report_version") not in VERDICT_VERSIONS),
             ("profiles other runs", sorted(map(str, row.run_ids)) != sorted(run_ids)),
             ("reads another reference or catalog",
              (result.get("reference"), result.get("catalog")) != (reference, catalog)),

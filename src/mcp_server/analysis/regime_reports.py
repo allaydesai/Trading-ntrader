@@ -9,7 +9,8 @@ reference's closes are read only for the benchmark return. Ground-truth readings
 ``report_version=3`` (phase 4) adds the fixed verdicts, raw and Holm-corrected, the
 trade-view intervals and reconciliation and, for detector reports, the panel; a ground-truth
 version 3 call may name a stored detector report for the ground truth vs detector conclusion
-(``regime_verdicts``).
+(``regime_verdicts``). ``report_version=4`` (phase 5) is version 3 per run plus, for two or
+more runs, the equal-risk combination and ``uncovered_regime`` (``regime_multi_run``).
 
 A rerun with the recorded ``calendar_version`` and ``as_of_build`` reads the same label
 rows (``labels_hash`` matches) and the same ``data_end``, so it reproduces the report even
@@ -35,8 +36,6 @@ from src.core.regimes.attribution import (
     TradeRecord,
     average_position_weight,
     daily_frame,
-    families_of,
-    family_labels,
     profile,
 )
 from src.core.regimes.bootstrap import CONFIDENCE, MEAN_BLOCK
@@ -47,7 +46,6 @@ from src.core.regimes.definition import (
     definition_hash,
     detector_keys,
 )
-from src.core.regimes.trade_view import correlation
 from src.db.models.catalog_instrument import CatalogInstrument
 from src.db.models.regime import RegimeCalendarVersion, RegimeReport
 from src.db.models.trade import Trade
@@ -64,6 +62,8 @@ from src.mcp_server.analysis.regime_calendar import (
     load_reference_bars,
     resolve_build,
 )
+from src.mcp_server.analysis.regime_multi_run import DEFINITIONS as MULTI_RUN_DEFINITIONS
+from src.mcp_server.analysis.regime_multi_run import multi_run_payload
 from src.mcp_server.analysis.regime_verdicts import (
     DEFINITION as VERDICTS_DEFINITION,
 )
@@ -176,8 +176,9 @@ def _check_report_version(report_version: int) -> None:
         raise ToolFailure(
             "invalid_report_version",
             f"Unknown report_version {report_version}.",
-            fix="Use 1 (the default, phase 2), 2 (adds the Q16 stop-rule reading) or 3 (adds "
-            "the phase 4 verdicts, raw and Holm-corrected).",
+            fix="Use 1 (the default, phase 2), 2 (adds the Q16 stop-rule reading), 3 (adds "
+            "the phase 4 verdicts, raw and Holm-corrected) or 4 (version 3 plus, for two or "
+            "more runs, the equal-risk combination and uncovered_regime).",
         )
 
 
@@ -377,7 +378,7 @@ def _run_profile(
     fields, trades, note = inputs
     frame = daily_frame(sleeve.equity, fields["initial_capital"])
     version = params.get("report_version", DEFAULTS["report_version"])
-    phase4 = _phase4(fields, frame, trades, closes, note) if version == 3 else {}
+    phase4 = _phase4(fields, frame, trades, closes, note) if version >= 3 else {}
     result = profile(
         frame,
         read.calendar,
@@ -430,18 +431,6 @@ def _intraday_futures(sleeve: Sleeve) -> bool:
     return futures and "DAY" not in str(snapshot.get("bar_type", "")).upper()
 
 
-def _correlations(frames: dict[str, pd.DataFrame], read: _Read, params: dict) -> dict:
-    """Per family: the runs' correlation overall and inside each bucket (shared days)."""
-    returns = {run_id: frame["ret"] for run_id, frame in frames.items()}
-    days = sorted(set().union(*(set(f.index) for f in frames.values())))
-    out = {}
-    for family, buckets in families_of(read.calendar).items():
-        values = family_labels(days, read.calendar, family, lag=params["lag_days"])
-        named = dict(zip(days, values))
-        out[family] = correlation(returns, named, buckets, params["min_days"])
-    return out
-
-
 def _params(
     run_ids: list[str], label_set: str, lag: int, given: dict[str, Any], read: _Read
 ) -> tuple[dict, dict]:
@@ -480,7 +469,7 @@ def _inputs(
         if given.get("drift_scaling") == "position":
             _check_sized(sleeve, trades)
         note = None  # position scaling has already passed every eligibility check
-        if given.get("report_version") == 3 and given.get("drift_scaling") != "position":
+        if given.get("report_version", 1) >= 3 and given.get("drift_scaling") != "position":
             note = _comparator_note(session, sleeve, trades, *where)
         out[sleeve.run_id] = (_run_fields(sleeve), trades, note)
     return out
@@ -546,7 +535,8 @@ def run_regime_attribution(
     if found is not None:
         payload["comparison"] = attach_comparison(runs, found, (read.version.id, read.build))
     if len(frames) > 1:
-        payload["correlation"] = _correlations(frames, read, params)
+        trades = {run_id: found[1] for run_id, found in inputs.items()}
+        payload |= multi_run_payload(frames, runs, trades, read.calendar, params)
     return _store(payload, read, label_set)
 
 
@@ -597,8 +587,10 @@ def _definitions(read: _Read, params: dict) -> dict[str, str]:
     definitions |= _POSITION_DRIFT if _scaling(params) else {}
     verdict = _version(params) and read.calendar.label_set == "ground_truth"
     definitions |= {"stop_rule": _STOP_RULE} if verdict else {}
-    phase4 = params.get("report_version") == 3
-    return definitions | ({"verdicts": VERDICTS_DEFINITION} if phase4 else {})
+    version = params.get("report_version", DEFAULTS["report_version"])
+    definitions |= {"verdicts": VERDICTS_DEFINITION} if version >= 3 else {}
+    several = version == 4 and len(params["run_ids"]) > 1
+    return definitions | (MULTI_RUN_DEFINITIONS if several else {})
 
 
 def _version(params: dict) -> dict[str, Any]:

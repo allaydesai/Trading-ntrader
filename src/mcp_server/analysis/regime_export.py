@@ -204,7 +204,83 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines += _verdict_lines(run)
         for name, family in run["families"].items():
             lines += _family_lines(name, family, scaled)
+    if "multi_run" in report:
+        lines += _multi_run_lines(report)
     return "\n".join(lines) + "\n"
+
+
+#: Version 4 combination rows: a run's columns without dollar P&L, exposure or drift.
+_MIX = (
+    ("bucket", "Bucket"), ("days", "Days"), ("time_share", "Time"), ("ann_return", "Ann. ret"),
+    ("ann_volatility", "Ann. vol"), ("sharpe", "Sharpe"), ("ci_low", "90% CI low"),
+    ("ci_high", "90% CI high"), ("p_value", "p"), ("trades_entered", "Trades in"),
+    ("insufficient", "Insufficient"),
+)  # fmt: skip
+
+
+def _correlation_lines(correlation: dict[str, Any]) -> list[str]:
+    """Each family's pairwise correlation, overall and per bucket (shared days)."""
+    lines = []
+    for name, found in correlation.items():
+        runs = list(found["overall"])
+        pairs = [(a, b) for i, a in enumerate(runs) for b in runs[i + 1 :]]
+        columns = (("bucket", "Bucket"), ("days", "Days"),
+                   *((f"{a}|{b}", f"{a[:8]} × {b[:8]}") for a, b in pairs))  # fmt: skip
+        rows = [{"bucket": "overall", "days": found["shared_days"],
+                 **{f"{a}|{b}": found["overall"][a][b] for a, b in pairs}}]  # fmt: skip
+        rows += [
+            {"bucket": r["bucket"], "days": r["days"],
+             **{f"{a}|{b}": (r["matrix"] or {}).get(a, {}).get(b) for a, b in pairs}}
+            for r in found["buckets"]
+        ]  # fmt: skip
+        lines += [f"#### Correlation: {name}", "", *_table(rows, columns), ""]
+    return lines
+
+
+def _combination_lines(block: dict[str, Any]) -> list[str]:
+    mix = block["combination"]
+    if mix is None:
+        named = ", ".join(block.get("zero_volatility_runs", [])) or "–"
+        return [f"Combination: **null** ({block['reason']}; runs: {named})", ""]
+    weights = ", ".join(f"{k[:8]} {_cell(v)}" for k, v in mix["weights"].items())
+    metrics = mix["metrics"]
+    lines = [
+        f"Combination weights: {weights}. Sharpe {_cell(metrics['sharpe_ratio'])}, CAGR "
+        f"{_cell(metrics['cagr'])}, max drawdown {_cell(metrics['max_drawdown'])}",
+        "",
+    ]
+    for name, family in mix["families"].items():
+        outcome = family["outcome"]
+        rows = [*family["rows"], family["unlabelled"], family["total"]]
+        lines += [f"#### Combination: {name}", ""]
+        lines += [f"Outcome: **{outcome['outcome']}** ({outcome['sufficient']} sufficient)", ""]
+        lines += [*_table(rows, _MIX), ""]
+    return lines
+
+
+def _multi_run_lines(report: dict[str, Any]) -> list[str]:
+    """Version 4, two or more runs: correlation, the equal-risk combination, uncovered."""
+    block = report["multi_run"]
+    lines = ["## Several runs (phase 5)", "",
+             f"Shared days {block['shared_days']} ({block['start']} → {block['end']}). "
+             f"{block['weights_note']}", ""]  # fmt: skip
+    lines += _correlation_lines(report.get("correlation", {}))
+    lines += _combination_lines(block)
+    for mode in ("raw", "holm"):
+        found = [f"{c['family']} {c['bucket']} ({', '.join(r[:8] for r in c['runs'])})"
+                 for c in block["verdicts"][mode]]  # fmt: skip
+        lines.append(f"- uncovered_regime, {mode}: {'; '.join(found) or 'none'}")
+    lines += ["", "Loss buckets (a run's reliable_loss_bucket) and the combination there:", ""]
+    for loss in block["loss_buckets"]:
+        runs = {m: ", ".join(r[:8] for r in loss["runs"][m]) or "–" for m in ("raw", "holm")}
+        there = loss["combination"]
+        covered = "–" if there is None else (
+            f"mean {_cell(there['mean_daily_return'])} [{_cell(there['ci_low'])}, "
+            f"{_cell(there['ci_high'])}], reliable loss {_cell(there['reliable_loss'])}"
+        )  # fmt: skip
+        lines.append(f"- {loss['family']} {loss['bucket']}: raw {runs['raw']}, Holm "
+                     f"{runs['holm']}; combination {covered}")  # fmt: skip
+    return lines + (["- none"] if not block["loss_buckets"] else []) + [""]
 
 
 def _stored(report_id: str) -> dict[str, Any]:

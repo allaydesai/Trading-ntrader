@@ -826,3 +826,47 @@ async def test_a_detector_report_on_another_reference_can_be_compared(server, st
     )
     assert truth["ok"] is True, truth
     assert "comparison" in truth["runs"][0]
+
+
+# -- report_version 4: several runs (phase 5, design.md 6) --------------------------------
+
+
+async def test_version_4_adds_the_combination_and_version_3_does_not(server, store, bars):
+    await _call(server, "build_regime_calendar")
+    days = _run_days(bars["frame"], 300)
+    one, two = seed_run(store, days), seed_run(store, days[50:])
+    args = {"run_ids": [one, two], "min_days": 20, "min_trades": 0}
+    v3 = await _call(server, "run_regime_attribution", {**args, "report_version": 3})
+    v4 = await _call(server, "run_regime_attribution", {**args, "report_version": 4})
+    assert v4["ok"] is True and v4["report_version"] == 4
+    assert v4["overrides"] == v3["overrides"]  # the version is no override
+    assert "multi_run" not in v3 and "combination" not in v3["definitions"]
+    assert v4["correlation"] == v3["correlation"]
+    assert [r["verdicts"] for r in v4["runs"]] == [r["verdicts"] for r in v3["runs"]]
+    block = v4["multi_run"]
+    assert block["shared_days"] == len(days) - 50
+    assert "full shared window" in v4["definitions"]["combination"]
+    assert set(block["combination"]["weights"]) == {one, two}
+    assert list(block["combination"]["families"]) == list(v4["runs"][0]["families"])
+    assert set(block["verdicts"]) == {"raw", "holm"}
+
+
+async def test_a_single_run_version_4_report_is_version_3_with_its_marker(server, store, bars):
+    await _call(server, "build_regime_calendar")
+    run_id = seed_run(store, _run_days(bars["frame"], 300))
+    data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 4})
+    assert data["ok"] is True and data["report_version"] == 4
+    assert "multi_run" not in data and "correlation" not in data
+    assert "verdicts" in data["runs"][0] and "combination" not in data["definitions"]
+
+
+async def test_a_version_4_ground_truth_reads_a_version_4_detector_report(server, store, bars):
+    run_id, detector = await _profiles(server, store, bars, report_version=4)
+    truth = await _call(
+        server,
+        "run_regime_attribution",
+        {"run_ids": [run_id], "label_set": "ground_truth", "report_version": 4,
+         "detector_report": detector["report_id"]},
+    )  # fmt: skip
+    assert truth["ok"] is True and truth["comparison"]["detector_report"] == detector["report_id"]
+    assert "comparison" in truth["runs"][0]
