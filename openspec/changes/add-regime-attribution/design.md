@@ -640,6 +640,10 @@ sufficient buckets (5.4), and is computed for every family except the explorator
   counter-trend; p-value from an i.i.d. two-sample bootstrap of the difference), at
   family-wise α = **0.10** (`FAMILY_ALPHA`, the 90% convention). A test is Holm-significant
   when its adjusted p ≤ α **and** its raw 90% rule holds, so Holm is never looser than raw.
+  Holm only withholds findings, it never adds reassurance: `no_regime_harm` under Holm also
+  needs no raw loss bucket, and a raw `strong_dependence` that Holm does not confirm is
+  `insufficient_evidence` under Holm (Q12), never `no_dependence`, so a Holm stop rule can
+  never turn a raw dependence into `regime_irrelevant`.
   Under `holm`, `reliable_loss_bucket`, `no_regime_harm`, each family's dependence outcome,
   the ground-truth stop rule and `direction_gate_candidate` use the Holm-significant tests;
   `fragile_concentration`, `differences_are_noise` and `drift_not_edge` test no null
@@ -658,7 +662,9 @@ sufficient buckets (5.4), and is computed for every family except the explorator
   lacks counts as not reaching it.
 - **Ground truth vs detectors (D26).** A ground-truth `report_version=3` call may name a
   stored detector `report_version=3` profile of the same runs and reference
-  (`detector_report`). The conclusion per run reads the ground-truth stop rule, the detector
+  (`detector_report`), made with the same `min_days`, `min_trades`, `bootstrap_samples`
+  and `seed` and not itself a declared robustness check (`invalid_detector_report`
+  otherwise). The conclusion per run reads the ground-truth stop rule, the detector
   families' outcomes and the stored scorecard of that version pair, raw and Holm:
   - `regime_irrelevant`: the ground-truth stop rule is `no_dependence`.
   - `regime_detectable`: a ground-truth family is `strong_dependence` and a detector the
