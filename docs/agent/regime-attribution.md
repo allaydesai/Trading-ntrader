@@ -1,9 +1,10 @@
 # Regime calendar and attribution
 
-The design and plan are the OpenSpec change `openspec/changes/add-regime-attribution/`
-(`design.md`, `tasks.md`). This page is the working summary of what is built. Phase 1 (the
-calendar), phase 2 (the daily-view regime profile, `run_regime_attribution`), phase 3 (the
-detector panel and its scorecard, `get_regime_scorecard`), phase 4 (trade view, alignment,
+The design and plan are the archived OpenSpec change
+`openspec/changes/archive/2026-11-30-add-regime-attribution/` (`design.md`, `tasks.md`).
+This page is the working summary of what is built. Phase 1 (the calendar), phase 2 (the
+daily-view regime profile, `run_regime_attribution`), phase 3 (the detector panel and its
+scorecard, `get_regime_scorecard`), phase 4 (trade view, alignment,
 intervals and the fixed verdicts, `report_version=3`), phase 5 (several runs: the
 equal-risk combination and `uncovered_regime`, `report_version=4`) and phase 6 (the filter
 test, `run_regime_filter_test`) are built; the phase 2 stop rule did

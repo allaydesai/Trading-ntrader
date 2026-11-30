@@ -965,7 +965,7 @@ D31-D36, Q20-Q22):
 
 ## 7. Archive
 
-- [ ] 7.1 After the last phase that merges (phase 2 if the stop rule fires), run
+- [x] 7.1 After the last phase that merges (phase 2 if the stop rule fires), run
       `/openspec-archive-change add-regime-attribution` so `openspec/specs/regime-calendar` and
       `openspec/specs/regime-attribution` match the code. If the build stops at phase 2, first
       trim the phase 3-6 requirements from the deltas (detector panel, scorecard, trade view
