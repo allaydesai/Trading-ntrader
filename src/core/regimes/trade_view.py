@@ -1,8 +1,11 @@
 """Trade view, alignment and cross-run correlation by regime bucket (design.md 5.7, 6).
 
-Descriptive tables beside the daily view, which stays the reference (a trade entered in one
-regime can exit in another). No verdict rule reads them in phase 2; the fixed verdicts are
-phase 4.
+Tables beside the daily view, which stays the reference (a trade entered in one regime can
+exit in another). Descriptive in phase 2; from ``report_version=3`` (phase 4) each row and
+alignment group also carries a 90% i.i.d. expectancy interval (the stored metrics' interval
+helper, ``src.core.robustness.bootstrap``), the trade view a reconciliation against the run's
+``total_trades``, and trend families the with- vs counter-trend expectancy test the
+direction-gate verdict reads (``src.core.regimes.verdicts``).
 
 - **Trade view**: closed trades bucketed by the label in force on their entry day (the same
   lag rule as the daily view); unlabelled entries in their own row; open trades counted apart.
@@ -16,18 +19,22 @@ phase 4.
   ``insufficient`` under ``min_days`` shared days.
 """
 
+from collections.abc import Callable
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 
-from src.core.robustness.bootstrap import profit_factor, win_rate
+from src.core.regimes.bootstrap import CONFIDENCE
+from src.core.robustness.bootstrap import profit_factor, statistic_interval, win_rate
 
 if TYPE_CHECKING:  # attribution imports this module
     from src.core.regimes.attribution import TradeRecord
 
 UNLABELLED = "unlabelled"
+#: Extra keys for a row from its closed trades' P&L (phase 4: the expectancy interval).
+Extra = Callable[[np.ndarray], dict[str, Any]] | None
 
 
 def _round(value: float | None, places: int = 4) -> float | None:
@@ -49,18 +56,44 @@ def trade_metrics(pnls: list[float]) -> dict[str, Any]:
     }
 
 
+def _with_extra(pnls: list[float], extra: Extra) -> dict[str, Any]:
+    row = trade_metrics(pnls)
+    return row if extra is None else row | extra(np.asarray(pnls, dtype=float))
+
+
+def expectancy_interval(
+    pnls: np.ndarray, *, samples: int, seed: int, min_trades: int
+) -> dict[str, Any]:
+    """The 90% i.i.d. bootstrap interval on mean P&L per trade, and the insufficient flag
+    (fewer than ``min_trades`` trades: reported, never cited by a verdict)."""
+    values = np.asarray(pnls, dtype=float)
+    found = {"low": None, "high": None}
+    if len(values) >= 2:
+        found = statistic_interval(
+            values, np.mean, iterations=samples, seed=seed, confidence=CONFIDENCE
+        )
+    return {
+        "expectancy_ci_low": _round(found["low"], 2),
+        "expectancy_ci_high": _round(found["high"], 2),
+        "insufficient": len(values) < min_trades,
+    }
+
+
 def trade_view(
-    trades: list["TradeRecord"], entry_buckets: list[str | None], order: tuple[str, ...]
+    trades: list["TradeRecord"],
+    entry_buckets: list[str | None],
+    order: tuple[str, ...],
+    extra: Extra = None,
 ) -> dict[str, Any]:
     """Closed trades per bucket of their entry day, plus the unlabelled row and open count."""
     closed = [(t, b) for t, b in zip(trades, entry_buckets) if t.exit is not None]
     rows = [
-        {"bucket": bucket, **trade_metrics([t.pnl for t, b in closed if b == bucket])}
+        {"bucket": bucket, **_with_extra([t.pnl for t, b in closed if b == bucket], extra)}
         for bucket in order
     ]
     unlabelled = {
         "bucket": UNLABELLED,
-        **trade_metrics([t.pnl for t, b in closed if b not in order]),
+        **_with_extra([t.pnl for t, b in closed if b not in order], extra),
     }
     return {
         "rows": rows,
@@ -77,13 +110,65 @@ def _alignment_group(side: str, direction: str | None) -> str:
     return "with_trend" if long == (direction == "up") else "counter_trend"
 
 
-def alignment(trades: list["TradeRecord"], entry_directions: list[str | None]) -> list[dict]:
-    """Trade-view metrics of closed with-trend, counter-trend and unclassified trades."""
+def trade_reconciliation(
+    view: dict[str, Any], *, total_trades: int | None, trade_rows: int
+) -> dict[str, Any]:
+    """Spec exit check: the closed rows, ``unlabelled`` included, sum to the run's
+    ``total_trades``, and closed plus open trades are the stored trade rows."""
+    closed_sum = sum(r["trades"] for r in view["rows"]) + view["unlabelled"]["trades"]
+    reconciles = closed_sum == view["closed_trades"] == total_trades
+    return {
+        "closed_sum": closed_sum,
+        "total_trades": total_trades,
+        "open_trades": view["open_trades"],
+        "trade_rows": trade_rows,
+        "reconciles": reconciles and closed_sum + view["open_trades"] == trade_rows,
+    }
+
+
+def _groups(trades: list["TradeRecord"], directions: list[str | None]) -> dict[str, list[float]]:
     groups: dict[str, list[float]] = {"with_trend": [], "counter_trend": [], "unclassified": []}
-    for trade, direction in zip(trades, entry_directions):
+    for trade, direction in zip(trades, directions):
         if trade.exit is not None:
             groups[_alignment_group(trade.side, direction)].append(trade.pnl)
-    return [{"group": name, **trade_metrics(pnls)} for name, pnls in groups.items()]
+    return groups
+
+
+def alignment(
+    trades: list["TradeRecord"], entry_directions: list[str | None], extra: Extra = None
+) -> list[dict]:
+    """Trade-view metrics of closed with-trend, counter-trend and unclassified trades."""
+    groups = _groups(trades, entry_directions)
+    return [{"group": name, **_with_extra(pnls, extra)} for name, pnls in groups.items()]
+
+
+def direction_test(
+    trades: list["TradeRecord"], entry_directions: list[str | None], *, samples: int, seed: int
+) -> dict[str, Any]:
+    """With-trend minus counter-trend expectancy over closed trades: the point, a 90%
+    percentile interval and a two-sided p-value from an i.i.d. two-sample bootstrap (each
+    group resampled on its own, seeded). Unclassified trades are never read. The direction
+    gate's Holm test (design.md 5.8, D21)."""
+    groups = _groups(trades, entry_directions)
+    a = np.asarray(groups["with_trend"], dtype=float)
+    b = np.asarray(groups["counter_trend"], dtype=float)
+    out: dict[str, Any] = {"with_trend": len(a), "counter_trend": len(b)}
+    out |= {"point": None, "low": None, "high": None, "p_value": None}
+    if len(a) < 2 or len(b) < 2:
+        return out
+    rng = np.random.default_rng(seed)
+    draws = a[rng.integers(0, len(a), (samples, len(a)))].mean(axis=1) - b[
+        rng.integers(0, len(b), (samples, len(b)))
+    ].mean(axis=1)
+    tail = (1.0 - CONFIDENCE) / 2.0
+    low, high = np.quantile(draws, [tail, 1.0 - tail])
+    p_value = min(1.0, 2.0 * min(float(np.mean(draws <= 0)), float(np.mean(draws >= 0))))
+    return out | {
+        "point": _round(float(a.mean() - b.mean()), 2),
+        "low": _round(float(low), 2),
+        "high": _round(float(high), 2),
+        "p_value": round(p_value, 6),
+    }
 
 
 def _matrix(frame: pd.DataFrame) -> dict[str, dict[str, float | None]]:

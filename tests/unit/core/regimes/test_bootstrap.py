@@ -252,3 +252,20 @@ def test_the_deciding_families_are_the_ground_truth_families():
         _families(**{n: "no_dependence" for n in GROUND_TRUTH_FAMILIES}, other="strong_dependence")
     )
     assert extra["verdict"] == "no_dependence" and "other" not in extra["deciding"]
+
+
+def test_bucket_p_values_are_opt_in_and_agree_with_the_interval():
+    """Phase 4 (D21): a two-sided p-value per bucket from the same resamples, for Holm."""
+    rng = np.random.default_rng(5)
+    returns = np.concatenate([rng.normal(0.003, 0.004, 300), rng.normal(0.0, 0.004, 300)])
+    labels = np.array(["up"] * 300 + ["flat"] * 300, dtype=object)
+    plain = bucket_intervals(returns, labels, ["up", "flat"], samples=300, seed=0)
+    assert "p_value" not in plain["buckets"]["up"]
+    out = bucket_intervals(returns, labels, ["up", "flat"], samples=300, seed=0, p_values=True)
+    up = out["buckets"]["up"]
+    assert {k: v for k, v in up.items() if k != "p_value"} == plain["buckets"]["up"]
+    assert out["buckets"]["up"]["low"] > 0 and out["buckets"]["up"]["p_value"] < 0.10
+    flat = out["buckets"]["flat"]
+    assert flat["low"] < 0 < flat["high"] and flat["p_value"] >= 0.10
+    empty = bucket_intervals(returns, labels, ["none"], samples=50, seed=0, p_values=True)
+    assert empty["buckets"]["none"]["p_value"] is None

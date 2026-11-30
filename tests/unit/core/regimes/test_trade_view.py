@@ -11,7 +11,15 @@ import pandas as pd
 import pytest
 
 from src.core.regimes.attribution import TradeRecord
-from src.core.regimes.trade_view import alignment, correlation, trade_view
+from src.core.regimes.trade_view import (
+    alignment,
+    correlation,
+    direction_test,
+    expectancy_interval,
+    trade_reconciliation,
+    trade_view,
+)
+from src.core.robustness.bootstrap import statistic_interval
 
 pytestmark = pytest.mark.unit
 
@@ -83,3 +91,67 @@ def test_correlation_of_a_flat_run_is_null():
     moving = _series(np.linspace(-0.01, 0.01, len(days)), days)
     out = correlation({"flat": flat, "moving": moving}, {d: "up" for d in days}, ("up",), 5)
     assert out["overall"]["flat"]["moving"] is None
+
+
+# --- phase 4 (tasks.md 4.1): intervals, reconciliation, the direction test ---------------
+
+
+def _interval_extra(pnls):
+    return {"expectancy_ci_low": float(pnls.min()) if len(pnls) else None}
+
+
+def test_an_extra_adds_keys_to_every_trade_view_row_and_alignment_group():
+    trades = [_trade(10), _trade(-5), _trade(20, "SELL"), _trade(-1)]
+    view = trade_view(trades, ["up", "up", "down", None], ("up", "down"), extra=_interval_extra)
+    assert [r["expectancy_ci_low"] for r in view["rows"]] == [-5.0, 20.0]
+    assert view["unlabelled"]["expectancy_ci_low"] == -1.0
+    rows = alignment(trades, ["up", "up", "down", None], extra=_interval_extra)
+    assert {r["group"]: r["expectancy_ci_low"] for r in rows} == {
+        "with_trend": -5.0, "counter_trend": None, "unclassified": -1.0,  # SELL/down: with
+    }  # fmt: skip
+    # without an extra, the phase 2 rows are unchanged
+    assert "expectancy_ci_low" not in trade_view(trades, ["up"] * 4, ("up",))["rows"][0]
+
+
+def test_expectancy_interval_is_the_seeded_iid_bootstrap_at_90pct():
+    pnls = np.random.default_rng(1).normal(5.0, 10.0, 80)
+    one = expectancy_interval(pnls, samples=500, seed=0, min_trades=20)
+    assert one == expectancy_interval(pnls, samples=500, seed=0, min_trades=20)
+    assert one["expectancy_ci_low"] < pnls.mean() < one["expectancy_ci_high"]
+    assert one["insufficient"] is False
+    wide = statistic_interval(pnls, np.mean, iterations=500, seed=0, confidence=0.95)
+    assert wide["low"] < one["expectancy_ci_low"]  # 95% is wider than 90%
+    thin = expectancy_interval(pnls[:5], samples=500, seed=0, min_trades=20)
+    assert thin["insufficient"] is True
+    assert expectancy_interval(np.array([]), samples=500, seed=0, min_trades=20) == {
+        "expectancy_ci_low": None, "expectancy_ci_high": None, "insufficient": True,
+    }  # fmt: skip
+
+
+def test_trade_reconciliation_sums_closed_rows_with_unlabelled_to_total_trades():
+    trades = [_trade(10), _trade(-5), _trade(20), _trade(-1), _trade(0, closed=False)]
+    view = trade_view(trades, ["up", "down", "down", None, "up"], ("up", "down"))
+    ok = trade_reconciliation(view, total_trades=4, trade_rows=5)
+    assert ok == {
+        "closed_sum": 4, "total_trades": 4, "open_trades": 1, "trade_rows": 5, "reconciles": True,
+    }  # fmt: skip
+    assert trade_reconciliation(view, total_trades=5, trade_rows=5)["reconciles"] is False
+    assert trade_reconciliation(view, total_trades=4, trade_rows=6)["reconciles"] is False
+
+
+def test_direction_test_compares_with_and_counter_trend_expectancy_only():
+    rng = np.random.default_rng(2)
+    trades = [_trade(float(v), "BUY") for v in rng.normal(8, 4, 30)]
+    trades += [_trade(float(v), "BUY") for v in rng.normal(-4, 4, 30)]
+    trades += [_trade(-500.0, "BUY") for _ in range(5)]  # unclassified: never read
+    trades.append(_trade(0.0, "BUY", closed=False))
+    directions = ["up"] * 30 + ["down"] * 30 + [None] * 5 + ["up"]
+    out = direction_test(trades, directions, samples=500, seed=0)
+    assert (out["with_trend"], out["counter_trend"]) == (30, 30)
+    assert out["point"] == pytest.approx(
+        np.mean([t.pnl for t in trades[:30]]) - np.mean([t.pnl for t in trades[30:60]]), abs=0.005
+    )
+    assert out["low"] > 0 and out["p_value"] < 0.01
+    assert out == direction_test(trades, directions, samples=500, seed=0)
+    none = direction_test(trades[:30], directions[:30], samples=500, seed=0)
+    assert none["p_value"] is None and none["counter_trend"] == 0
