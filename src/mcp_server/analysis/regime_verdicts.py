@@ -66,6 +66,7 @@ def check_detector_report(
 #: Settings both profiles must share for their verdicts to be compared: the sufficiency
 #: rule and the resamples the intervals and p-values come from.
 _SHARED = ("min_days", "min_trades", "bootstrap_samples", "seed")
+_WHERE = ("benchmark_symbol", "catalog")
 
 
 def load_comparison(
@@ -81,6 +82,8 @@ def load_comparison(
         raise _refuse(f"No regime report {key}.")
     result, stored = row.result or {}, row.params or {}
     differing = [k for k in _SHARED if stored.get(k) != given[k]]
+    # the reference and catalog are matched below, so naming them is no robustness check
+    declared = {k: v for k, v in (result.get("overrides") or {}).items() if k not in _WHERE}
     problems = [
         p for p, bad in (
             ("is not a profile", row.kind != "profile"),
@@ -90,8 +93,7 @@ def load_comparison(
             ("reads another reference or catalog",
              (result.get("reference"), result.get("catalog")) != (reference, catalog)),
             (f"was made with other {', '.join(differing)}", bool(differing)),
-            ("is a declared robustness check (its overrides: "
-             f"{result.get('overrides')})", bool(result.get("declared_robustness_check"))),
+            (f"is a declared robustness check (its overrides: {declared})", bool(declared)),
         ) if bad
     ]  # fmt: skip
     if problems:

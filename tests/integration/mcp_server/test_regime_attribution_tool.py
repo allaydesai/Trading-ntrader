@@ -812,3 +812,20 @@ async def test_the_vault_note_shows_verdicts_panel_and_leads(server, store, bars
     assert "Ground truth vs detectors" in gt and "Trades reconcile" in gt
     assert "Stop rule, Holm" in gt
     assert "Panel (one row per trend definition)" in det and "Panel" not in gt
+
+
+async def test_a_detector_report_on_another_reference_can_be_compared(server, store, bars):
+    """A non-default reference is recorded as an override but is no robustness check: the
+    comparison checks the reference matches instead (QQQ / IWM baselines, tasks.md 4.5)."""
+    await _call(server, "build_regime_calendar", {"benchmark_symbol": "QQQ"})
+    run_id = seed_run(store, _run_days(bars["frame"], 300), symbol="QQQ")
+    args = {"run_ids": [run_id], "report_version": 3, "benchmark_symbol": "QQQ"}
+    detector = await _call(server, "run_regime_attribution", args)
+    assert detector["overrides"] == {"benchmark_symbol": "QQQ"}
+    truth = await _call(
+        server,
+        "run_regime_attribution",
+        {**args, "label_set": "ground_truth", "detector_report": detector["report_id"]},
+    )
+    assert truth["ok"] is True, truth
+    assert "comparison" in truth["runs"][0]
