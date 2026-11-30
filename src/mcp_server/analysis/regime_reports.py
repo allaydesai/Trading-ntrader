@@ -48,7 +48,6 @@ from src.core.regimes.definition import (
 )
 from src.db.models.catalog_instrument import CatalogInstrument
 from src.db.models.regime import RegimeCalendarVersion, RegimeReport
-from src.db.models.trade import Trade
 from src.db.repositories.regime_repository_sync import (
     SyncRegimeReportRepository,
     SyncRegimeRepository,
@@ -72,7 +71,7 @@ from src.mcp_server.analysis.regime_verdicts import (
     check_detector_report,
     load_comparison,
 )
-from src.mcp_server.analysis.sleeves import Sleeve, load_sleeves
+from src.mcp_server.analysis.sleeves import Sleeve, load_sleeves, load_trades
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.jsonable import to_jsonable
 from src.services.provenance import REPO_ROOT, git_output
@@ -310,21 +309,6 @@ def _benchmark_closes(bars: pd.DataFrame, read: _Read) -> pd.Series:
     return inside["close"]
 
 
-def _trades(session: Session, sleeve: Sleeve) -> list[TradeRecord]:
-    stmt = (
-        select(
-            Trade.entry_timestamp, Trade.exit_timestamp, Trade.order_side, Trade.profit_loss,
-            Trade.quantity,
-        )
-        .where(Trade.backtest_run_id == sleeve.run.id)
-        .order_by(Trade.entry_timestamp, Trade.id)
-    )  # fmt: skip
-    return [
-        TradeRecord(entry, exit_, side, float(pnl or 0), abs(float(qty or 0)))
-        for entry, exit_, side, pnl, qty in session.execute(stmt).all()
-    ]
-
-
 def _run_fields(sleeve: Sleeve) -> dict[str, Any]:
     run = sleeve.run
     metrics = run.metrics
@@ -465,7 +449,7 @@ def _inputs(
     """Per run: its fields, its trades, and (version 3) why the Q15 comparator is missing."""
     out = {}
     for sleeve in sleeves:
-        trades = _trades(session, sleeve)
+        trades = load_trades(session, sleeve)
         if given.get("drift_scaling") == "position":
             _check_sized(sleeve, trades)
         note = None  # position scaling has already passed every eligibility check

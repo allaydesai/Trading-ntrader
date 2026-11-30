@@ -191,17 +191,19 @@ def beats_baseline(
 ) -> dict[str, Any]:
     """Whether the filtered Sharpe and max drawdown each beat (strictly) the 95th percentile
     of the random versions'; the pass needs both."""
-    sharpe_p95 = float(np.nanpercentile(sharpes, PERCENTILE))
-    drawdown_p95 = float(np.nanpercentile(drawdowns, PERCENTILE))
+    finite = sharpes[np.isfinite(sharpes)]
+    sharpe_p95 = float(np.percentile(finite, PERCENTILE)) if len(finite) else None
+    drawdown_p95 = float(np.percentile(drawdowns, PERCENTILE))
     beats = {
-        "sharpe": sharpe is not None and bool(sharpe > sharpe_p95),
+        "sharpe": sharpe is not None and sharpe_p95 is not None and bool(sharpe > sharpe_p95),
         "max_drawdown": bool(drawdown > drawdown_p95),
     }
-    finite = sharpes[np.isfinite(sharpes)]
     return {
         "sharpe_p95": sharpe_p95,
         "max_drawdown_p95": drawdown_p95,
-        "sharpe_share_below": None if sharpe is None else float(np.mean(finite < sharpe)),
+        "sharpe_share_below": None
+        if sharpe is None or not len(finite)
+        else float(np.mean(finite < sharpe)),
         "max_drawdown_share_below": float(np.mean(drawdowns < drawdown)),
         "beats": beats,
         "passed": beats["sharpe"] and beats["max_drawdown"],
@@ -266,6 +268,44 @@ def _metrics(returns: np.ndarray) -> dict[str, Any]:
     return {"sharpe": _number(sharpe[0]), "max_drawdown": float(drawdown[0])}
 
 
+def _second_half(
+    later: np.ndarray, flags: np.ndarray, length: int, scale: float, *, removals: int, seed: int
+) -> dict[str, Any]:
+    """The filtered second half against the random removals: metrics, baseline, the pass."""
+    count = int(flags.sum())
+    lengths = run_lengths(count, length)
+    filtered = _metrics(scaled(later, flags, scale))
+    sharpes, drawdowns = _baseline(later, lengths, scale, samples=removals, seed=seed)
+    reading = beats_baseline(filtered["sharpe"], filtered["max_drawdown"], sharpes, drawdowns)
+    return {
+        "second_half": {
+            "flagged_days": count,
+            "runs": lengths,
+            "unfiltered": _metrics(later),
+            "filtered": filtered,
+        },
+        "baseline": {
+            "removals": removals,
+            "seed": seed,
+            "percentile": PERCENTILE,
+            "undefined_sharpes": int(np.isnan(sharpes).sum()),
+            **{k: v for k, v in reading.items() if k not in ("beats", "passed")},
+        },
+        "beats": reading["beats"],
+        "passed": reading["passed"],
+        "status": status(reading["passed"], corroborated=False),
+    }
+
+
+def _split(days: list[date]) -> tuple[int, dict[str, Any]]:
+    first, second = split_by_date(days)
+    return len(first), {
+        "labelled_days": len(days),
+        "first": {"start": first[0], "end": first[-1], "days": len(first)},
+        "second": {"start": second[0], "end": second[-1], "days": len(second)},
+    }
+
+
 def filter_test(
     days: list[date], returns: np.ndarray, flags: np.ndarray, entries: list[date],
     *, mode: str, min_days: int, min_trades: int, bootstrap_samples: int, seed: int,
@@ -280,50 +320,25 @@ def filter_test(
     order = np.argsort(np.array(days, dtype="datetime64[D]"), kind="stable")
     ordered = [days[i] for i in order]
     returns, flags = np.asarray(returns, float)[order], np.asarray(flags, bool)[order]
-    first, second = split_by_date(ordered)
-    half = len(first)
-    split = {
-        "labelled_days": len(ordered),
-        "first": {"start": first[0], "end": first[-1], "days": len(first)},
-        "second": {"start": second[0], "end": second[-1], "days": len(second)},
-    }
-    out: dict[str, Any] = {"mode": mode, "scale": SCALES[mode], "split": split}
+    half, split = _split(ordered)
     if not flags[half:].any():
         raise ValueError("no flagged day in the second half: nothing to filter")
-    entered = sum(1 for d in entries if d <= first[-1])
+    out: dict[str, Any] = {"mode": mode, "scale": SCALES[mode], "split": split}
+    entered = sum(1 for d in entries if d <= split["first"]["end"])
     out["confirmation"] = confirm(
         returns[:half], flags[:half], entered, min_days=min_days, min_trades=min_trades,
         samples=bootstrap_samples, seed=seed,
     )  # fmt: skip
     spells = spell_lengths(flags[:half])
-    length = run_length(spells)
     out["spells"] = {
         "count": len(spells),
         "median": float(np.median(spells)) if spells else None,
-        "run_length": length,
+        "run_length": run_length(spells),
     }
     if not out["confirmation"]["confirmed"]:
         return out | {"second_half": None, "baseline": None, "passed": False,
                       "status": "bucket_not_confirmed"}  # fmt: skip
-    later, later_flags = returns[half:], flags[half:]
-    count = int(later_flags.sum())
-    lengths = run_lengths(count, length)
-    filtered = _metrics(scaled(later, later_flags, SCALES[mode]))
-    out["second_half"] = {
-        "flagged_days": count,
-        "runs": lengths,
-        "unfiltered": _metrics(later),
-        "filtered": filtered,
-    }
-    sharpes, drawdowns = _baseline(later, lengths, SCALES[mode], samples=removals, seed=seed)
-    reading = beats_baseline(filtered["sharpe"], filtered["max_drawdown"], sharpes, drawdowns)
-    out["baseline"] = {
-        "removals": removals,
-        "seed": seed,
-        "percentile": PERCENTILE,
-        "undefined_sharpes": int(np.isnan(sharpes).sum()),
-        **{k: v for k, v in reading.items() if k not in ("beats", "passed")},
-    }
-    out["beats"], out["passed"] = reading["beats"], reading["passed"]
-    out["status"] = status(reading["passed"], corroborated=False)
-    return out
+    return out | _second_half(
+        returns[half:], flags[half:], out["spells"]["run_length"], SCALES[mode],
+        removals=removals, seed=seed,
+    )  # fmt: skip

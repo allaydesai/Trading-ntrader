@@ -250,6 +250,11 @@ class SyncRegimeReportRepository:
             )
         return self.session.scalars(stmt.order_by(RegimeReport.id.desc()).limit(1)).first()
 
+    def filter_tests(self) -> list[RegimeReport]:
+        """Every stored filter test, oldest first (the corroboration lookup reads them)."""
+        stmt = select(RegimeReport).where(RegimeReport.kind == "filter_test")
+        return list(self.session.scalars(stmt.order_by(RegimeReport.id)))
+
     def find_report(self, report_id: UUID) -> RegimeReport | None:
         """A stored report by its public id."""
         stmt = select(RegimeReport).where(RegimeReport.report_id == report_id)
