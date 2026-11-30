@@ -17,6 +17,7 @@ from src.core.regimes.attribution import (
     CROSS_BUCKETS as CROSS,
 )
 from src.core.regimes.attribution import (
+    GROUND_TRUTH_FAMILIES,
     Calendar,
     TradeRecord,
     average_position_weight,
@@ -24,12 +25,16 @@ from src.core.regimes.attribution import (
     carried_sides,
     daily_frame,
     detector_families,
+    equal_risk_weights,
     exposed_days,
     families_of,
     family_labels,
     labels_in_force,
+    multi_run,
     position_weights,
     profile,
+    run_correlations,
+    shared_returns,
 )
 
 pytestmark = pytest.mark.unit
@@ -397,7 +402,7 @@ def test_report_version_2_of_a_detector_profile_changes_no_family():
 
 def test_an_unknown_report_version_is_refused():
     with pytest.raises(ValueError, match="report_version"):
-        _default_profiles(report_version=4)
+        _default_profiles(report_version=5)
 
 
 def test_position_weight_is_the_carried_notional_over_the_previous_equity():
@@ -707,3 +712,182 @@ def test_the_drift_comparator_is_the_average_position_weight():
 def test_phase_4_arguments_are_refused_below_version_3():
     with pytest.raises(ValueError, match="report_version 3"):
         _default_profiles(report_version=2, total_trades=50)
+
+
+# -- several runs (phase 5, tasks.md 5.1; design.md 6) -----------------------------------
+
+
+def _frames(days: list[date], returns: dict[str, np.ndarray]) -> dict[str, pd.DataFrame]:
+    """One daily frame per run from its daily returns; a run may cover only some days."""
+    return {
+        name: daily_frame(_equity(days[: len(r)], INITIAL * np.cumprod(1 + r)), INITIAL)
+        for name, r in returns.items()
+    }
+
+
+def _two_runs(n=300, seed=7):
+    sessions = _sessions(n + 20)
+    days = sessions[20:]
+    rng = np.random.default_rng(seed)
+    a = rng.normal(0.0005, 0.01, n)
+    b = rng.normal(0.0002, 0.02, n)
+    return sessions, days, {"a": a, "b": b}
+
+
+def _multi(frames, calendar, *, verdicts=None, trades=None, lag=1, **kwargs):
+    kwargs = {"samples": 100, "min_days": 30, "min_trades": 0} | kwargs
+    return multi_run(
+        frames, calendar, trades=trades or {n: [] for n in frames},
+        verdicts=verdicts or {n: {"families": {}} for n in frames}, lag=lag, **kwargs,
+    )  # fmt: skip
+
+
+def test_runs_are_inner_joined_on_the_days_they_share():
+    sessions, days, returns = _two_runs()
+    returns["b"] = returns["b"][:200]
+    frames = _frames(days, returns)
+    joined = shared_returns(frames)
+    assert list(joined.columns) == ["a", "b"] and list(joined.index) == days[:200]
+    out = _multi(frames, _detector(sessions, flip=150))
+    assert out["shared_days"] == 200
+    assert (out["start"], out["end"]) == (days[0], days[199])
+    family = out["combination"]["families"]["sma200"]
+    assert family["total"]["days"] == 200
+    assert sum(r["days"] for r in family["rows"]) + family["unlabelled"]["days"] == 200
+
+
+def test_correlation_is_reported_overall_and_per_bucket_null_under_min_days():
+    sessions, days, returns = _two_runs()
+    frames = _frames(days, returns)
+    calendar = _detector(sessions, flip=290)  # the down bucket holds 9 lag-1 days
+    correlation = run_correlations(frames, calendar, lag=1, min_days=30)["sma200"]
+    a, b = frames["a"]["ret"], frames["b"]["ret"]
+    assert correlation["overall"]["a"]["b"] == pytest.approx(
+        float(np.corrcoef(a, b)[0, 1]), abs=1e-4
+    )
+    up, down = correlation["buckets"]
+    assert up["insufficient"] is False and up["matrix"]["a"]["b"] is not None
+    assert down["days"] < 30 and down["insufficient"] is True and down["matrix"] is None
+
+
+def test_weights_are_inverse_volatility_over_the_shared_window():
+    sessions, days, returns = _two_runs()
+    frames = _frames(days, returns)
+    joined = shared_returns(frames)
+    spread = joined.std(ddof=1)
+    expected = (1 / spread) / (1 / spread).sum()
+    assert equal_risk_weights(joined) == {
+        "weights": pytest.approx(expected.to_dict()), "zero_volatility_runs": [],
+    }  # fmt: skip
+    out = _multi(frames, _detector(sessions, flip=150))
+    assert out["combination"]["weights"] == pytest.approx(expected.to_dict())
+    assert out["insufficient"] is False and "full shared window" in out["weights_note"]
+    assert "hindsight" in out["weights_note"]
+
+
+def test_a_zero_volatility_run_makes_the_combination_null_and_names_the_run():
+    sessions, days, returns = _two_runs()
+    returns["flat"] = np.zeros(len(days))
+    frames = _frames(days, returns)
+    assert equal_risk_weights(shared_returns(frames)) == {
+        "weights": None, "zero_volatility_runs": ["flat"],
+    }  # fmt: skip
+    out = _multi(frames, _detector(sessions, flip=150))
+    assert out["combination"] is None
+    assert out["insufficient"] is True and out["reason"] == "zero_volatility"
+    assert out["zero_volatility_runs"] == ["flat"]
+    calendar = _detector(sessions, flip=150)
+    overall = run_correlations(frames, calendar, lag=1, min_days=30)["sma200"]["overall"]
+    assert overall["a"]["flat"] is None and overall["flat"]["b"] is None
+    assert overall["a"]["b"] is not None
+
+
+def test_the_combination_is_profiled_as_one_more_column():
+    sessions, days, returns = _two_runs()
+    frames = _frames(days, returns)
+    calendar = _detector(sessions, flip=150)
+    out = _multi(frames, calendar)
+    combo = out["combination"]
+    weights = combo["weights"]
+    mixed = sum(weights[n] * frames[n]["ret"].to_numpy() for n in frames)
+    assert combo["families"]["sma200"]["total"]["mean_daily_return"] == pytest.approx(
+        float(mixed.mean()), abs=1e-8
+    )
+    labels = family_labels(days, calendar, "sma200", lag=1)
+    up = combo["families"]["sma200"]["rows"][0]
+    inside = np.array([b == "up" for b in labels])
+    assert up["bucket"] == "up" and up["days"] == int(inside.sum())
+    assert up["mean_daily_return"] == pytest.approx(float(mixed[inside].mean()), abs=1e-8)
+    assert up["ci_low"] <= up["mean_daily_return"] <= up["ci_high"]
+    assert {"outcome", "differences", "unlabelled"} <= set(combo["families"]["sma200"])
+    assert combo["metrics"]["days"] == len(days)
+    assert set(combo["contribution"]["return"]) == {"a", "b"}
+
+
+def test_combination_buckets_count_every_runs_trades_against_min_trades():
+    sessions, days, returns = _two_runs()
+    frames = _frames(days, returns)
+    calendar = _detector(sessions, flip=150)
+    trades = {
+        "a": [TradeRecord(_at(days[i]), _at(days[i + 1]), "BUY", 1.0) for i in range(0, 60, 6)],
+        "b": [TradeRecord(_at(days[i]), _at(days[i + 1]), "BUY", 1.0) for i in range(0, 60, 6)],
+    }
+    out = _multi(frames, calendar, trades=trades, min_trades=15)
+    up, down = out["combination"]["families"]["sma200"]["rows"]
+    assert up["trades_entered"] == 20 and up["insufficient"] is False
+    assert down["trades_entered"] == 0 and down["insufficient"] is True
+
+
+def test_the_ground_truth_combination_leaves_out_the_exploratory_cross():
+    sessions, days, returns = _two_runs()
+    out = _multi(_frames(days, returns), _gt_calendar(sessions), lag=0)
+    assert set(out["combination"]["families"]) == set(GROUND_TRUTH_FAMILIES)
+
+
+def _loss(bucket):
+    return {"code": "reliable_loss_bucket", "bucket": bucket, "ci_low": -2e-3, "ci_high": -1e-4}
+
+
+def _verdict(raw: list[str], holm: list[str], family: str = "sma200") -> dict:
+    codes = {mode: [_loss(b) for b in found] for mode, found in (("raw", raw), ("holm", holm))}
+    return {"families": {family: {m: {"outcome": "x", "codes": c} for m, c in codes.items()}}}
+
+
+def test_two_runs_losing_reliably_in_one_bucket_is_an_uncovered_regime():
+    sessions, days, returns = _two_runs()
+    frames = _frames(days, returns)
+    verdicts = {"a": _verdict(["down"], ["down"]), "b": _verdict(["down"], [])}
+    out = _multi(frames, _detector(sessions, flip=150), verdicts=verdicts)
+    (raw,) = out["verdicts"]["raw"]
+    assert raw == {"code": "uncovered_regime", "family": "sma200", "bucket": "down",
+                   "runs": ["a", "b"]}  # fmt: skip
+    assert out["verdicts"]["holm"] == []  # only one run's loss survives Holm
+    (loss,) = out["loss_buckets"]
+    assert (loss["family"], loss["bucket"]) == ("sma200", "down")
+    assert loss["runs"] == {"raw": ["a", "b"], "holm": ["a"]}
+    combo = out["combination"]["families"]["sma200"]["rows"][1]
+    assert loss["combination"] == {
+        k: combo[k] for k in ("mean_daily_return", "ci_low", "ci_high", "insufficient")
+    } | {"reliable_loss": (not combo["insufficient"]) and combo["ci_high"] < 0}
+
+
+def test_one_run_losing_or_two_losing_in_different_buckets_is_no_uncovered_regime():
+    sessions, days, returns = _two_runs()
+    frames = _frames(days, returns)
+    calendar = _detector(sessions, flip=150)
+    alone = _multi(frames, calendar, verdicts={"a": _verdict(["down"], []), "b": _verdict([], [])})
+    apart = _multi(
+        frames, calendar, verdicts={"a": _verdict(["down"], []), "b": _verdict(["up"], [])}
+    )
+    for out in (alone, apart):
+        assert out["verdicts"] == {"raw": [], "holm": []}
+    assert [loss["bucket"] for loss in apart["loss_buckets"]] == ["up", "down"]
+
+
+def test_report_version_4_is_version_3_per_run():
+    v3, v4 = _v3(), _default_profiles(report_version=4, total_trades=50)
+    for label_set in ("detector", "ground_truth"):
+        assert v4[label_set]["report_version"] == 4
+        assert {k: v for k, v in v4[label_set].items() if k != "report_version"} == {
+            k: v for k, v in v3[label_set].items() if k != "report_version"
+        }

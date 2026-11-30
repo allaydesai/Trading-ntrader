@@ -30,6 +30,10 @@ withholds findings: ``no_regime_harm`` under Holm needs no raw loss bucket eithe
 dependence", Q12). The rules that test no null hypothesis (concentration, noise, drift) read
 the same under both.
 
+Several runs (``uncovered_regimes``, phase 5): ``uncovered_regime`` when at least
+``UNCOVERED_MIN_RUNS`` runs each have a ``reliable_loss_bucket`` in the same family and
+bucket, read raw and Holm like the codes it reads.
+
 Panel (``panel``): one row per trend definition; a verdict reached under at least
 ``HOLDS_ACROSS_MIN`` of the four ``holds_across_definitions``, otherwise it is
 ``definition_dependent``. Ground truth against detectors (``compare``):
@@ -58,6 +62,8 @@ PANEL_DEFINITIONS = TREND_DETECTORS
 WELL_RATED_AGREEMENT = 0.70
 WELL_RATED_MAX_MISSED = 0.25
 MODES = ("raw", "holm")
+#: ``uncovered_regime`` (phase 5): this many runs losing reliably in one bucket.
+UNCOVERED_MIN_RUNS = 2
 
 
 def holm(p_values: dict[str, float], alpha: float = FAMILY_ALPHA) -> dict[str, dict[str, Any]]:
@@ -422,3 +428,27 @@ def _strongest(truth: dict[str, Any], dependent: list[str]) -> str | None:
         and (truth["families"][name].get("difference") or {}).get("point") is not None
     }
     return max(gaps, key=lambda scale: gaps[scale]) if gaps else None
+
+
+def uncovered_regimes(verdicts: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The spec's "two strategies lose in the same bucket" over each run's version 3
+    verdicts: every (family, bucket) some run loses reliably in, with the losing runs per
+    mode, and ``uncovered_regime`` per mode where at least ``UNCOVERED_MIN_RUNS`` do."""
+    losses: dict[tuple[str, str], dict[str, list[str]]] = {}
+    for run_id, verdict in verdicts.items():
+        for family, found in (verdict.get("families") or {}).items():
+            for mode in MODES:
+                for code in found[mode]["codes"]:
+                    if code["code"] == "reliable_loss_bucket":
+                        key = (family, code["bucket"])
+                        losses.setdefault(key, {m: [] for m in MODES})[mode].append(run_id)
+    codes = {
+        mode: [
+            {"code": "uncovered_regime", "family": family, "bucket": bucket, "runs": runs[mode]}
+            for (family, bucket), runs in losses.items()
+            if len(runs[mode]) >= UNCOVERED_MIN_RUNS
+        ]
+        for mode in MODES
+    }
+    found = [{"family": f, "bucket": b, "runs": runs} for (f, b), runs in losses.items()]
+    return {"verdicts": codes, "losses": found}

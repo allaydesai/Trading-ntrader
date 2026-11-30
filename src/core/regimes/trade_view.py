@@ -16,7 +16,8 @@ direction-gate verdict reads (``src.core.regimes.verdicts``).
   either group.
 - **Correlation**: Pearson of daily returns on the days every run shares, over the full window
   and inside each bucket; ``None`` where a run never moved, and per bucket ``None`` with
-  ``insufficient`` under ``min_days`` shared days.
+  ``insufficient`` under ``min_days`` shared days. The matrix is the robustness module's
+  (``src.core.robustness.portfolio.correlation``), rounded to 4 places.
 """
 
 from collections.abc import Callable
@@ -27,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from src.core.regimes.bootstrap import CHUNK, CONFIDENCE, percentile_bounds, two_sided_p
+from src.core.robustness import portfolio as pf
 from src.core.robustness.bootstrap import profit_factor, statistic_interval, win_rate
 
 if TYPE_CHECKING:  # attribution imports this module
@@ -175,17 +177,9 @@ def direction_test(
 
 
 def _matrix(frame: pd.DataFrame) -> dict[str, dict[str, float | None]]:
-    names = list(frame.columns)
-    values = frame.to_numpy(dtype=float)
-    spread = values.std(axis=0) if len(values) > 1 else np.zeros(len(names))
-    out: dict[str, dict[str, float | None]] = {n: {} for n in names}
-    for i, a in enumerate(names):
-        for j, b in enumerate(names):
-            if spread[i] == 0 or spread[j] == 0 or len(values) < 2:
-                out[a][b] = None
-            else:
-                out[a][b] = _round(float(np.corrcoef(values[:, i], values[:, j])[0, 1]))
-    return out
+    """``src.core.robustness.portfolio.correlation`` rounded to 4 places (a flat run, or
+    fewer than two days, correlates with nothing)."""
+    return {a: {b: _round(v) for b, v in row.items()} for a, row in pf.correlation(frame).items()}
 
 
 def correlation(

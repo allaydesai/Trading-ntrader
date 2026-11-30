@@ -555,7 +555,7 @@ async def test_report_version_2_flags_the_cross_and_records_the_verdict(server, 
 async def test_an_unknown_report_version_is_refused_with_a_fix(server, store, bars):
     await _call(server, "build_regime_calendar")
     run_id = seed_run(store, _run_days(bars["frame"], 300))
-    data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 4})
+    data = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "report_version": 5})
     assert data["ok"] is False and data["error"]["code"] == "invalid_report_version"
 
 
