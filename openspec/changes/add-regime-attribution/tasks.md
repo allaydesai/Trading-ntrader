@@ -347,16 +347,20 @@ phase 4's `drift_not_edge` uses the run's average weight × each bucket's market
       recorded in `params`, not an override, `invalid_report_version`, the vault note).
       Code `0e2e07f`. A rerun of the stored `de90d577` / `5072d9b1` at that code equals the
       stored payloads byte for byte (rows `7d822649` / `013a4ff9`, kept, append-only).
-      Version 2 reports for the earlier baselines (ground truth): `8a12e455` `4575f1ac`,
-      `b9ead99e` `b6139ae8`, `c4c9c098` `276b63d0`, `614f5d10` `e8a736bc`, `0fb0d72f`
-      `4f3855ba`; their verdicts match the 2b reading below.
+      Version 2 reports (ground truth, code `520c9d8`, after the review fix that reads the
+      profile's own family map and adds `missing_families`): `8a12e455` `66d0e7aa`,
+      `b9ead99e` `ffc87d0c`, `e398e7d9` `95535df7`, `c4c9c098` `b1235e95`, `614f5d10`
+      `d99287c1`, `0fb0d72f` `739e4ca7`, `2ad76f56` `6b833e08`. Their verdicts match the 2b
+      reading. Earlier version 2 rows at `0e2e07f` (`4575f1ac`, `b6139ae8`, `276b63d0`,
+      `e8a736bc`, `4f3855ba`, `5d8167ab`, `c4ebb633`) have the same verdicts and stay in the
+      append-only table, superseded.
 - [x] 2c.3 **Long-only SPY 2001-2025.** Run **`e398e7d9-2470-4e71-a866-8d61ad02e0a1`**
       through the CLI (`backtest run --symbol SPY --strategy sma_crossover_long_only
       --catalog firstrate-etf --timeframe 1-day --start 2001-01-01 --end 2025-12-31`) from a
       clean tree at `59250c6`, strategies `028db77`, the `b9ead99e` config (SMA 10 / 20,
       `position_size_pct` 10, `portfolio_value` 10,000,000, `1-DAY-LAST`, fill seed 42,
       `mark_to_market`): 150 closed trades, 0 open, +9.48% (+0.37% a year). Reports (code
-      `0e2e07f`): ground truth side `28fd557f`, position `4b5be7b8`, version 2 `5d8167ab`;
+      `0e2e07f`): ground truth side `28fd557f`, position `4b5be7b8`, version 2 `95535df7`;
       `sma200` side `2f95a596`, position `bb47f5d3`. **All five single families
       `strong_dependence`**, with 25-46 trades entered in every down leg, so the 2015-2025
       `insufficient_evidence` at minor and intermediate is resolved (Q12):
@@ -385,7 +389,7 @@ phase 4's `drift_not_edge` uses the run's average weight × each bucket's market
         clean tree at `546d605`: 206 closed trades + 1 open, +15.62% (+0.67% a year), no
         order rejected. Profiled against IWM's own calendar (ground truth v1 / detector v1,
         build 1). Reports: ground truth side `9a535c72`, position `b96ed91e`, version 2
-        `c4ebb633`; `sma200` side `37aac65e`, position `77a72872`, version 2 `70e4dff3`.
+        `6b833e08`; `sma200` side `37aac65e`, position `77a72872`, version 2 `70e4dff3`.
         Every family reconciles.
   - Outcomes: all five single families `no_dependence`; `cross` (intermediate ×
         volatility, exploratory) `no_dependence` (down/low insufficient, 19 trades);
