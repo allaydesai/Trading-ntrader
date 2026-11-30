@@ -20,12 +20,23 @@ from src.services.futures.instrument_builder import (
 pytestmark = pytest.mark.component
 
 CASES = {
-    # root: (instrument id, nautilus asset class, multiplier, increment)
-    "ES": ("ES.CME", AssetClass.INDEX, 50, "0.01"),
-    "NQ": ("NQ.CME", AssetClass.INDEX, 20, "0.01"),
-    "CL": ("CL.NYMEX", AssetClass.COMMODITY, 1000, "0.001"),
+    # root: (instrument id, nautilus asset class, multiplier, increment = the exchange tick
+    # at the continuous series' precision; CL's 0.01 is padded to its 3-dp data)
+    "ES": ("ES.CME", AssetClass.INDEX, 50, "0.25"),
+    "NQ": ("NQ.CME", AssetClass.INDEX, 20, "0.25"),
+    "CL": ("CL.NYMEX", AssetClass.COMMODITY, 1000, "0.010"),
     "GC": ("GC.COMEX", AssetClass.COMMODITY, 100, "0.1"),
-    "ZN": ("ZN.CBOT", AssetClass.DEBT, 1000, "0.000001"),
+    "ZN": ("ZN.CBOT", AssetClass.DEBT, 1000, "0.015625"),
+}
+
+# Dollar value of one tick per contract, from the exchange contract specs (CME Group):
+# ES 0.25 x $50, NQ 0.25 x $20, CL 0.01 x 1,000 bbl, GC 0.10 x 100 oz, ZN 1/64 x $1,000.
+TICK_VALUE_USD = {
+    "ES": Decimal("12.50"),
+    "NQ": Decimal("5.00"),
+    "CL": Decimal("10.00"),
+    "GC": Decimal("10.00"),
+    "ZN": Decimal("15.625"),
 }
 
 
@@ -49,6 +60,21 @@ def test_builds_valid_continuous_contract(root):
     assert contract.size_precision == 0
     assert contract.activation_ns == CONTINUOUS_ACTIVATION_NS
     assert contract.expiration_ns == CONTINUOUS_EXPIRATION_NS
+
+
+@pytest.mark.parametrize("root", sorted(CASES))
+def test_increment_is_the_exchange_tick(root):
+    """The tick comes from the root's spec, never from the bars' decimals."""
+    spec = get_contract_spec(root)
+    contract = build_futures_contract(spec)
+    assert contract.price_increment.as_decimal() == spec.tick_size
+
+
+@pytest.mark.parametrize("root", sorted(TICK_VALUE_USD))
+def test_tick_times_multiplier_is_the_exchange_tick_value(root):
+    contract = build_futures_contract(get_contract_spec(root))
+    tick_value = contract.price_increment.as_decimal() * contract.multiplier.as_decimal()
+    assert tick_value == TICK_VALUE_USD[root]
 
 
 def test_continuous_window_never_expires_on_history():
@@ -93,10 +119,16 @@ def test_non_positive_reference_price_rejected():
         build_futures_contract(get_contract_spec("ES"), reference_price=Decimal("0"))
 
 
-def test_precision_override_sets_increment():
+def test_precision_override_pads_the_tick():
     contract = build_futures_contract(get_contract_spec("ES"), price_precision=4)
     assert contract.price_precision == 4
-    assert contract.price_increment == Price.from_str("0.0001")
+    assert contract.price_increment == Price.from_str("0.2500")
+
+
+def test_precision_too_coarse_for_the_tick_rejected():
+    """ES bars at 1 dp cannot carry a 0.25 tick; refuse rather than fall back to 0.1."""
+    with pytest.raises(ValueError, match=r"ES.*0\.25"):
+        build_futures_contract(get_contract_spec("ES"), price_precision=1)
 
 
 def test_negative_precision_rejected():

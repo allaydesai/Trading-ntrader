@@ -47,6 +47,10 @@ M5 (live orders). Precision follows the bars when bars are given (same rule as
 `build_equity`, because Nautilus rejects a bar/instrument precision mismatch), otherwise
 `continuous_price_precision`.
 
+> **Superseded** by `openspec/changes/fix-instrument-tick-sizes`: the continuous instrument's
+> `price_increment` is now the exchange tick (`tick_size`) padded to the bars' precision,
+> because strategies snap order prices to `price_increment`.
+
 ## Margin
 
 Nautilus expresses `margin_init`/`margin_maint` as a fraction of notional; the spec holds

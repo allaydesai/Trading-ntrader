@@ -25,6 +25,7 @@ from src.services.crypto.coin_specs import get_coin_spec
 from src.services.crypto.instrument_builder import build_crypto_pair
 from src.services.exceptions import DataNotFoundError, UnknownCatalogError
 from src.services.firstrate.catalog_manager import CatalogManager
+from src.services.firstrate.equity_ticks import repad_equity, window_price_increment
 from src.services.firstrate.metadata_service import MetadataService
 from src.services.futures.contract_specs import get_contract_spec
 from src.services.futures.instrument_builder import build_futures_contract
@@ -59,7 +60,7 @@ def _infer_price_precision(bars) -> int:
         return 2
 
 
-def build_equity(nautilus_id: str, ticker: str, bars=None):
+def build_equity(nautilus_id: str, ticker: str, bars=None, price_increment: Price | None = None):
     """Synthesise an ``Equity`` instrument for the given nautilus_id.
 
     Uses ``InstrumentId.from_str`` to parse the venue — correctly handles
@@ -68,7 +69,10 @@ def build_equity(nautilus_id: str, ticker: str, bars=None):
     When ``bars`` are provided the returned Equity's ``price_precision`` is
     inferred from ``bars[0].open.precision`` — required because FirstRate
     intraday bars carry precision=4 but ``TestInstrumentProvider.equity``
-    defaults to precision=2.
+    defaults to precision=2. The ``price_increment`` is the market tick for the load
+    window (:func:`~src.services.firstrate.equity_ticks.window_price_increment`): 0.01, or
+    0.0001 when a bar's low is under $1, padded to the bars' precision, so strategies that
+    snap order prices to it place them on the real grid.
     """
     inst_id = InstrumentId.from_str(nautilus_id)
     venue_str = str(inst_id.venue)
@@ -78,7 +82,6 @@ def build_equity(nautilus_id: str, ticker: str, bars=None):
         return TestInstrumentProvider.equity(symbol=ticker, venue=venue_str)
 
     precision = _infer_price_precision(bars)
-    increment_str = "0." + "0" * (precision - 1) + "1" if precision > 0 else "1"
 
     # Preserve the original ticker in instrument_id so it matches bar_type.instrument_id
     # exactly (strict Nautilus check). No truncation — Nautilus's Symbol accepts
@@ -91,7 +94,7 @@ def build_equity(nautilus_id: str, ticker: str, bars=None):
         raw_symbol=inst_symbol,
         currency=USD,
         price_precision=precision,
-        price_increment=Price.from_str(increment_str),
+        price_increment=price_increment or window_price_increment(bars, precision),
         lot_size=Quantity.from_int(1),
         isin=None,
         ts_event=0,
@@ -137,18 +140,29 @@ def reconcile_equity_price_precision(instrument, bars):
     The default (no ``--catalog``) path loads the instrument the importer stored in the
     catalog, which carries ``price_precision=2``; FirstRate bars carry 4 decimals and the
     engine rejects the mismatch. When ``instrument`` is an ``Equity`` whose precision differs
-    from the bars', it is rebuilt through :func:`build_equity` so this path and the
-    named-catalog path derive precision identically. Anything else (non-``Equity``
-    instruments, empty bars, an already-matching precision) is returned unchanged.
+    from the bars', or whose tick is not the window's tick at that precision, it is rebuilt through
+    :func:`build_equity` so this path and the named-catalog path derive precision and tick
+    identically. The tick rule applies to USD equities only (the US rule); any other equity
+    keeps its own currency and tick, re-padded to the bars' precision on a mismatch
+    (:func:`~src.services.firstrate.equity_ticks.repad_equity`).
+    Anything else (non-``Equity`` instruments, empty bars, an already-matching instrument)
+    is returned unchanged.
     """
     if not bars or not isinstance(instrument, Equity):
         return instrument
-    if _infer_price_precision(bars) == instrument.price_precision:
+    precision = _infer_price_precision(bars)
+    if instrument.quote_currency != USD:
+        if precision == instrument.price_precision:
+            return instrument
+        return repad_equity(instrument, precision)
+    increment = window_price_increment(bars, precision)  # raises for bars under 2 dp
+    if precision == instrument.price_precision and instrument.price_increment == increment:
         return instrument
     return build_equity(
         nautilus_id=str(instrument.id),
         ticker=instrument.id.symbol.value,
         bars=bars,
+        price_increment=increment,
     )
 
 
