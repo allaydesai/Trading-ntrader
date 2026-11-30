@@ -88,8 +88,9 @@ def test_version_4_payload_has_correlation_per_bucket_and_the_combination_column
     block = out["multi_run"]
     assert set(block) == {
         "shared_days", "start", "end", "weights_note", "insufficient", "combination",
-        "verdicts", "loss_buckets",
+        "verdicts", "loss_buckets", "quiet_runs", "quiet_note",
     }  # fmt: skip
+    assert block["quiet_runs"] == []
     assert block["insufficient"] is False and block["shared_days"] == 400
     combination = block["combination"]
     assert set(combination) == {"weights", "metrics", "contribution", "families"}

@@ -891,3 +891,24 @@ def test_report_version_4_is_version_3_per_run():
         assert {k: v for k, v in v4[label_set].items() if k != "report_version"} == {
             k: v for k, v in v3[label_set].items() if k != "report_version"
         }
+
+
+def test_a_near_flat_run_is_named_quiet_beside_the_combination():
+    sessions, days, returns = _two_runs()
+    returns["b"] = np.random.default_rng(1).normal(0, 1e-6, len(days))
+    out = _multi(_frames(days, returns), _detector(sessions, flip=150))
+    assert out["combination"] is not None and out["quiet_runs"] == ["b"]
+    assert out["combination"]["weights"]["b"] > 0.99
+    plain = _multi(_frames(days, _two_runs()[2]), _detector(sessions, flip=150))
+    assert plain["quiet_runs"] == []
+
+
+def test_combination_trades_count_only_entries_on_shared_days():
+    sessions, days, returns = _two_runs()
+    frames = _frames(days, returns)
+    frames["b"] = frames["b"].drop(index=days[10:40])  # a gap inside the shared range
+    trades = {"a": [TradeRecord(_at(days[i]), _at(days[i + 1]), "BUY", 1.0) for i in range(10, 40)],
+              "b": []}  # fmt: skip
+    out = _multi(frames, _detector(sessions, flip=150), trades=trades)
+    up = out["combination"]["families"]["sma200"]["rows"][0]
+    assert out["shared_days"] == len(days) - 30 and up["trades_entered"] == 0

@@ -178,8 +178,14 @@ def direction_test(
 
 def _matrix(frame: pd.DataFrame) -> dict[str, dict[str, float | None]]:
     """``src.core.robustness.portfolio.correlation`` rounded to 4 places (a flat run, or
-    fewer than two days, correlates with nothing)."""
-    return {a: {b: _round(v) for b, v in row.items()} for a, row in pf.correlation(frame).items()}
+    fewer than two days, correlates with nothing). A run with an undefined return on any
+    shared day correlates with nothing either: pandas would drop the day pairwise, the
+    phase 2 matrix did not (D30)."""
+    broken = {str(c) for c in frame.columns if frame[c].isna().any()}
+    return {
+        a: {b: None if {a, b} & broken else _round(v) for b, v in row.items()}
+        for a, row in pf.correlation(frame).items()
+    }
 
 
 def correlation(

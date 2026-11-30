@@ -182,3 +182,16 @@ def test_the_expectancy_interval_is_batched_and_unchanged_by_it(monkeypatch):
     batched = statistic_interval(pnls, np.mean, iterations=400, seed=0, confidence=0.9)
     assert seen and seen[0] == robust.INTERVAL_BATCH
     assert batched == unbatched
+
+
+def test_a_run_with_an_undefined_return_correlates_with_nothing():
+    """As the phase 2 matrix did: a NaN return is not dropped pairwise (D30)."""
+    days = [date(2020, 1, d) for d in range(2, 30)]
+    rng = np.random.default_rng(3)
+    broken = rng.normal(0, 0.01, len(days))
+    broken[5] = np.nan
+    out = correlation(
+        {"broken": _series(broken, days), "moving": _series(rng.normal(0, 0.01, len(days)), days)},
+        {d: "up" for d in days}, ("up",), 5,
+    )  # fmt: skip
+    assert out["overall"]["broken"]["moving"] is None and out["overall"]["moving"]["moving"] == 1.0

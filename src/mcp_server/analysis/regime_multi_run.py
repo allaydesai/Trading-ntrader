@@ -23,10 +23,12 @@ from src.core.regimes.attribution import (
 DEFINITIONS = {
     "combination": f"{WEIGHTS_NOTE} Profiled per deciding family on the shared days like a "
     "run (stationary-bootstrap 90% interval and p-value per bucket); a bucket is insufficient "
-    "under min_days shared days or under min_trades trades entered by all runs together. "
+    "under min_days shared days or under min_trades trades entered by all runs together on "
+    "shared days. "
     "It has no dollar P&L, exposure or drift columns, and no cross (the cross's scale is "
     "picked per run, Q16). null with insufficient: true and a reason when it is undefined: "
-    "zero_volatility (naming the runs) or too_few_shared_days",
+    "zero_volatility (naming the runs) or too_few_shared_days. quiet_runs names runs with "
+    "under a tenth of the most volatile run's sd, which the 1/sd weights let dominate",
     "uncovered_regime": "two or more runs each have a reliable_loss_bucket in the same "
     "family and bucket, read raw and Holm separately (each run's own Holm set). "
     "loss_buckets lists every bucket a run loses reliably in, the losing runs per mode and "
@@ -47,7 +49,7 @@ def multi_run_payload(
     out: dict[str, Any] = {
         "correlation": run_correlations(frames, calendar, lag=lag, min_days=min_days)
     }
-    if params.get("report_version", 1) != MULTI_RUN_VERSION:
+    if params.get("report_version") != MULTI_RUN_VERSION:  # absent: the default, version 1
         return out
     out["multi_run"] = multi_run(
         frames, calendar, trades=trades,

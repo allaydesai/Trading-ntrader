@@ -714,6 +714,7 @@ multi_run: {
   insufficient: bool,
   reason?: "zero_volatility" | "too_few_shared_days",
   zero_volatility_runs?: [run_id],    # with reason zero_volatility
+  quiet_runs?, quiet_note?,           # with a combination: runs under 1/10 of the loudest sd
   combination: null | {
     weights: {run_id: w},             # ∝ 1/sd (ddof 1) over the shared window, sum 1
     metrics: {total_return, cagr, sharpe_ratio, ..., max_drawdown}   # pf.summary
@@ -737,7 +738,9 @@ multi_run: {
   resampler and seed, trades entered), its outcome and its paired differences. It has no
   dollar P&L, exposure, benchmark or drift columns, and no `cross` (its scale is picked per
   run, Q16). A bucket is insufficient under `min_days` shared days or under `min_trades`
-  trades entered by all runs together inside the shared window.
+  trades entered by all runs together on shared days. A run whose sd is under a tenth of the
+  most volatile run's (`pf.quiet`) is named in `quiet_runs`: 1/sd weighting hands it most of
+  the weight, so the combination mostly reads it.
 - **`uncovered_regime`** (D29): per mode, a (family, bucket) in which at least two runs each
   have a `reliable_loss_bucket` in their own version 3 verdicts (raw reads raw, Holm reads
   each run's own Holm set, Q19). `loss_buckets` lists every bucket some run loses reliably in,
@@ -897,7 +900,7 @@ while the dashboard runs, integration tier `--forked`.
 | D27 | `report_version=4` (opt-in) is version 3 per run plus, for two or more runs, the `multi_run` block (section 6); versions 1-3 are unchanged, and a single-run version 4 report is version 3 with its marker. `detector_report` accepts a stored version 3 or 4 detector profile | 5 |
 | D28 | The combination is profiled with the run's interval machinery and sufficiency rule, its trades being every run's trades entered in the shared window; dollar, exposure and drift columns and the data-picked `cross` are left out. A combination that cannot be built (a zero-volatility run, or fewer than two shared days, `too_few_shared_days`) is `null` with `insufficient: true` and the reason | 5 |
 | D29 | `uncovered_regime` reads the spec's "two strategies lose in the same bucket" as two or more runs with a `reliable_loss_bucket` in the same family and bucket, raw and Holm separately; the combination's row there is reported beside it, never a condition of it | 5 |
-| D30 | The per-bucket correlation matrix delegates to `src/core/robustness/portfolio.py` `correlation` (rounded to 4 places) instead of its phase 2 copy; the six stored multi-run reports' correlation recomputes byte for byte | 5 |
+| D30 | The per-bucket correlation matrix delegates to `src/core/robustness/portfolio.py` `correlation` (rounded to 4 places) instead of its phase 2 copy; a run with an undefined (NaN) return still correlates with nothing, as before, rather than pandas' pairwise drop; the six stored multi-run reports' correlation recomputes byte for byte | 5 |
 
 ## 13. Open questions for Allay
 

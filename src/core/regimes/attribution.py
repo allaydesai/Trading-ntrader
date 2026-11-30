@@ -80,11 +80,17 @@ WEIGHTS_NOTE = (
     "combination is rebalanced daily. Weights from the full window are hindsight: a "
     "diagnostic, not a sizing rule (design.md 6)."
 )
-#: Columns of a run's bucket row that a combination has no counterpart for (no dollar P&L,
-#: positions or drift of its own).
-_NOT_FOR_A_MIX = (
-    "pnl", "pnl_share", "exposure", "benchmark_ann_return", "drift_return", "excess_vs_drift",
+#: The columns of a run's bucket row a combination has: no dollar P&L, positions or drift
+#: of its own. An allowlist, so a column added to a run's row never leaks in unread.
+_MIX_COLUMNS = (
+    "bucket", "days", "ann_return", "ann_volatility", "sharpe", "worst_day",
+    "mean_daily_return", "time_share", "ci_low", "ci_high", "ci_redraws", "p_value",
+    "trades_entered", "insufficient",
 )  # fmt: skip
+QUIET_NOTE = (
+    "quiet_runs vary less than a tenth as much as the most volatile run (portfolio.quiet): "
+    "1/sd weighting hands them most of the weight, so the combination mostly reads them"
+)
 _CENT = 0.005
 #: Each label family: its key in the label payload, and the bucket order.
 GROUND_TRUTH_FAMILIES: dict[str, tuple[str, ...]] = {
@@ -647,7 +653,7 @@ def _mix_family(
 ) -> dict[str, Any]:
     """One family of the combination: a run's bucket rows (intervals, p-values, outcome and
     differences from the same stationary bootstrap) without the dollar and position
-    columns. Its trades are every run's trades entered in the shared window."""
+    columns. Its trades are every run's trades entered on a shared day."""
     resampled = bucket_intervals(
         mixed, names, list(order), samples=params["samples"], seed=params["seed"],
         pairs=_pairs(order), p_values=True,
@@ -660,7 +666,7 @@ def _mix_family(
     }  # fmt: skip
 
     def trim(row: dict[str, Any]) -> dict[str, Any]:
-        return {k: v for k, v in row.items() if k not in _NOT_FOR_A_MIX}
+        return {k: row[k] for k in _MIX_COLUMNS if k in row}
 
     rows = [trim(_bucket_row(b, names == b, arrays, context, params)) for b in order]
     unlabelled = trim({"bucket": UNLABELLED, **_masked(arrays, names == UNLABELLED, params)})
@@ -685,10 +691,13 @@ def _combination(
     """The equal-risk combination's whole-window metrics and contributions, and its profile
     under every deciding family (the data-picked ``cross`` is a per-run lead, Q16)."""
     days = list(joined.index)
-    evaluated = pf.evaluate(joined.set_axis(pd.DatetimeIndex(days)), weights, initial=1.0)
-    mixed = pf.portfolio_returns(joined, weights).to_numpy(float)
+    stamped = joined.set_axis(pd.DatetimeIndex(days))
+    series = pf.portfolio_returns(stamped, weights)
+    mixed = series.to_numpy(float)
+    equity = pd.Series(np.cumprod(1.0 + mixed), index=stamped.index, name="equity")
+    shared = set(days)
     entries = [_utc_date(t.entry) for run in trades.values() for t in run]
-    entries = [d for d in entries if days[0] <= d <= days[-1]]
+    entries = [d for d in entries if d in shared]
     families = {}
     for name, order in families_of(calendar).items():
         labels = family_labels(days, calendar, name, lag=params["lag"])
@@ -697,8 +706,8 @@ def _combination(
         families[name] = _mix_family(name, order, mixed, names, entry_buckets, params)
     return {
         "weights": weights,
-        "metrics": evaluated["metrics"],
-        "contribution": evaluated["contribution"],
+        "metrics": pf.summary(equity, 1.0),
+        "contribution": pf.contribution(stamped, weights, equity),
         "families": families,
     }
 
@@ -766,7 +775,8 @@ def multi_run(
         out["zero_volatility_runs"] = weights["zero_volatility_runs"]
     else:
         mix = _combination(joined, weights["weights"], calendar, trades, params)
-        out |= {"insufficient": False, "combination": mix}
+        out |= {"insufficient": False, "combination": mix, "quiet_runs": pf.quiet(joined)}
+        out["quiet_note"] = QUIET_NOTE
     found = uncovered_regimes(verdicts)
     out["verdicts"] = {mode: found["verdicts"][mode] for mode in MODES}
     out["loss_buckets"] = _loss_buckets(found["losses"], calendar, out["combination"])

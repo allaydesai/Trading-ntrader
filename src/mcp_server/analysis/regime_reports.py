@@ -469,7 +469,10 @@ def _inputs(
         if given.get("drift_scaling") == "position":
             _check_sized(sleeve, trades)
         note = None  # position scaling has already passed every eligibility check
-        if given.get("report_version", 1) >= 3 and given.get("drift_scaling") != "position":
+        if (
+            given.get("report_version", DEFAULTS["report_version"]) >= 3
+            and given.get("drift_scaling") != "position"
+        ):
             note = _comparator_note(session, sleeve, trades, *where)
         out[sleeve.run_id] = (_run_fields(sleeve), trades, note)
     return out
@@ -535,7 +538,7 @@ def run_regime_attribution(
     if found is not None:
         payload["comparison"] = attach_comparison(runs, found, (read.version.id, read.build))
     if len(frames) > 1:
-        trades = {run_id: found[1] for run_id, found in inputs.items()}
+        trades = {run_id: entry[1] for run_id, entry in inputs.items()}
         payload |= multi_run_payload(frames, runs, trades, read.calendar, params)
     return _store(payload, read, label_set)
 

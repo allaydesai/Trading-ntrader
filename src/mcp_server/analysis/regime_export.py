@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from src.core.regimes.verdicts import verdict_key
+from src.core.regimes.verdicts import MODES, verdict_key
 from src.db.repositories.regime_repository_sync import SyncRegimeReportRepository
 from src.db.session_sync import get_sync_session
 from src.mcp_server.errors import ToolFailure
@@ -249,6 +249,8 @@ def _combination_lines(block: dict[str, Any]) -> list[str]:
         f"{_cell(metrics['cagr'])}, max drawdown {_cell(metrics['max_drawdown'])}",
         "",
     ]
+    if block.get("quiet_runs"):
+        lines += [f"Quiet runs: {', '.join(block['quiet_runs'])}. {block['quiet_note']}", ""]
     for name, family in mix["families"].items():
         outcome = family["outcome"]
         rows = [*family["rows"], family["unlabelled"], family["total"]]
@@ -266,13 +268,13 @@ def _multi_run_lines(report: dict[str, Any]) -> list[str]:
              f"{block['weights_note']}", ""]  # fmt: skip
     lines += _correlation_lines(report.get("correlation", {}))
     lines += _combination_lines(block)
-    for mode in ("raw", "holm"):
+    for mode in MODES:
         found = [f"{c['family']} {c['bucket']} ({', '.join(r[:8] for r in c['runs'])})"
                  for c in block["verdicts"][mode]]  # fmt: skip
         lines.append(f"- uncovered_regime, {mode}: {'; '.join(found) or 'none'}")
     lines += ["", "Loss buckets (a run's reliable_loss_bucket) and the combination there:", ""]
     for loss in block["loss_buckets"]:
-        runs = {m: ", ".join(r[:8] for r in loss["runs"][m]) or "–" for m in ("raw", "holm")}
+        runs = {m: ", ".join(r[:8] for r in loss["runs"][m]) or "–" for m in MODES}
         there = loss["combination"]
         covered = "–" if there is None else (
             f"mean {_cell(there['mean_daily_return'])} [{_cell(there['ci_low'])}, "
