@@ -40,7 +40,7 @@ from src.core.regimes.bootstrap import (
     dependence_outcome,
     stop_rule_reading,
 )
-from src.core.regimes.definition import SCALES
+from src.core.regimes.definition import SCALES, TREND_DETECTORS
 from src.core.regimes.trade_view import UNLABELLED, alignment, trade_view
 from src.core.robustness.bootstrap import TRADING_DAYS, sharpe
 
@@ -59,10 +59,13 @@ GROUND_TRUTH_FAMILIES: dict[str, tuple[str, ...]] = {
     "ranging": ("ranging", "not_ranging"),
     "volatility": ("high", "low"),
 }
+#: Detector version 1 (``sma200`` only): one up/down family, as in phase 2.
 DETECTOR_FAMILIES: dict[str, tuple[str, ...]] = {"sma200": ("up", "down")}
-#: Families whose buckets are trend directions: they get the with/counter-trend split.
-TREND_FAMILIES = (*(f"leg_{scale}" for scale in SCALES), "sma200")
+#: Families whose buckets are (or, crossed, start with) trend directions: they get the
+#: with/counter-trend split.
+TREND_FAMILIES = (*(f"leg_{scale}" for scale in SCALES), *TREND_DETECTORS)
 CROSS_BUCKETS = ("up/high", "up/low", "down/high", "down/low")
+VOLATILITY = "volatility"
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,14 @@ class Calendar:
     sessions: list[date]
     labels: list[dict[str, Any]]
     data_end: date
+    #: The detectors the version labels (``detector_keys`` of its stored definition).
+    #: ``None``: read from the rows, ``sma200`` alone when there are none.
+    keys: tuple[str, ...] | None = None
+
+    def detectors(self) -> tuple[str, ...]:
+        if self.keys is not None:
+            return self.keys
+        return tuple(self.labels[0]) if self.labels else ("sma200",)
 
 
 def daily_frame(equity: pd.Series, initial_capital: float) -> pd.DataFrame:
@@ -241,9 +252,30 @@ def _metrics(
     }
 
 
-def _entry_buckets(trades: list[TradeRecord], calendar: Calendar, key: str, lag: int) -> list:
-    entries = [_utc_date(t.entry) for t in trades]
-    return [bucket_name(key, v) for v in labels_in_force(entries, calendar, key, lag=lag)]
+def _joined(on: list[date], calendar: Calendar, first: str, second: str, lag: int) -> list:
+    """``"<first>/<second>"`` per day, ``None`` when either label is missing."""
+    a = labels_in_force(on, calendar, first, lag=lag)
+    b = labels_in_force(on, calendar, second, lag=lag)
+    return [f"{x}/{y}" if x and y else None for x, y in zip(a, b)]
+
+
+def family_labels(on: list[date], calendar: Calendar, name: str, *, lag: int) -> list:
+    """The bucket of each day in family ``name``: a label key's bucket, or for a crossed
+    detector family ``"<trend>/volatility"`` the two lag-aligned labels joined."""
+    first, _, second = name.partition("/")
+    if second:
+        return _joined(on, calendar, first, second, lag)
+    return [bucket_name(name, v) for v in labels_in_force(on, calendar, name, lag=lag)]
+
+
+def detector_families(keys: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+    """Detector families of a panel: each trend detector x ``volatility`` (4 buckets) when
+    the panel has a volatility detector (version 2), else each trend detector on its own
+    (version 1: ``sma200`` up/down, the phase 2 payload)."""
+    trends = [k for k in TREND_DETECTORS if k in keys]
+    if VOLATILITY not in keys:
+        return {k: ("up", "down") for k in trends}
+    return {f"{k}/{VOLATILITY}": CROSS_BUCKETS for k in trends}
 
 
 def _masked(
@@ -330,8 +362,10 @@ def _family(
         "differences": [_rounded_difference(d) for d in resampled["differences"]],
         "trades": trade_view(inputs["trades"], entry_buckets, order),
     }
-    if name in TREND_FAMILIES:
-        family["alignment"] = alignment(inputs["trades"], entry_buckets)
+    trend, _, crossed = name.partition("/")
+    if trend in TREND_FAMILIES:
+        directions = [b.split("/")[0] if b else None for b in entry_buckets]
+        family["alignment"] = alignment(inputs["trades"], directions if crossed else entry_buckets)
     return family
 
 
@@ -358,20 +392,20 @@ def _excess(row: dict[str, Any]) -> float | None:
     return _rounded(row["ann_return"] - row["drift_return"])
 
 
-def families_of(label_set: str) -> dict[str, tuple[str, ...]]:
-    """Each label family of a label set, with its bucket order."""
-    return GROUND_TRUTH_FAMILIES if label_set == "ground_truth" else DETECTOR_FAMILIES
+def families_of(calendar: Calendar) -> dict[str, tuple[str, ...]]:
+    """Each label family of a calendar version, with its bucket order."""
+    if calendar.label_set == "ground_truth":
+        return GROUND_TRUTH_FAMILIES
+    return detector_families(calendar.detectors())
 
 
 def _cross_labels(
     days: list[date], calendar: Calendar, scale: str, lag: int, entries: list[date]
 ) -> tuple[list[str | None], list[str | None]]:
-    def joined(on: list[date]) -> list[str | None]:
-        legs = labels_in_force(on, calendar, f"leg_{scale}", lag=lag)
-        vols = labels_in_force(on, calendar, "volatility", lag=lag)
-        return [f"{leg}/{vol}" if leg and vol else None for leg, vol in zip(legs, vols)]
-
-    return joined(days), joined(entries)
+    key = f"leg_{scale}"
+    return _joined(days, calendar, key, VOLATILITY, lag), _joined(
+        entries, calendar, key, VOLATILITY, lag
+    )
 
 
 def _widest_gap(families: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -434,14 +468,14 @@ def profile(
         "scaled": drift_scaling == "position",
     }  # fmt: skip
     families: dict[str, dict[str, Any]] = {}
-    for name, order in families_of(calendar.label_set).items():
-        day_buckets = [bucket_name(name, v) for v in labels_in_force(days, calendar, name, lag=lag)]
-        entry_buckets = _entry_buckets(trades, calendar, name, lag)
+    entries = [_utc_date(t.entry) for t in trades]
+    for name, order in families_of(calendar).items():
+        day_buckets = family_labels(days, calendar, name, lag=lag)
+        entry_buckets = family_labels(entries, calendar, name, lag=lag)
         families[name] = _family(name, order, day_buckets, entry_buckets, inputs, params)
     if calendar.label_set == "ground_truth":
         choice = _widest_gap(families)
         scale = choice["scale"]
-        entries = [_utc_date(t.entry) for t in trades]
         day_buckets, entry_buckets = _cross_labels(days, calendar, scale, lag, entries)
         cross = _family("cross", CROSS_BUCKETS, day_buckets, entry_buckets, inputs, params)
         families["cross"] = {**cross, **choice}

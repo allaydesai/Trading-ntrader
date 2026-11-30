@@ -28,10 +28,9 @@ from src.core.regimes.attribution import (
     REPORT_VERSIONS,
     Calendar,
     TradeRecord,
-    bucket_name,
     daily_frame,
     families_of,
-    labels_in_force,
+    family_labels,
     profile,
 )
 from src.core.regimes.bootstrap import CONFIDENCE, MEAN_BLOCK
@@ -40,6 +39,7 @@ from src.core.regimes.definition import (
     bar_hash,
     build_definition,
     definition_hash,
+    detector_keys,
 )
 from src.core.regimes.trade_view import correlation
 from src.db.models.catalog_instrument import CatalogInstrument
@@ -242,7 +242,10 @@ def _read_calendar(
     assert data_end is not None, "every build has a history row"
     reader = repo.ground_truth_labels if key[2] == "ground_truth" else repo.detector_labels
     rows = [r for r in reader(version, as_of_build=build) if r.session_date <= data_end]
-    calendar = Calendar(key[2], [r.session_date for r in rows], [r.labels for r in rows], data_end)
+    keys = detector_keys(version.definition) if key[2] == "detector" else None
+    calendar = Calendar(
+        key[2], [r.session_date for r in rows], [r.labels for r in rows], data_end, keys
+    )
     digest = labels_hash([(r.session_date, r.labels) for r in rows])
     return _Read(version, build, calendar, digest, {r.session_date: r.bar_hash for r in rows})
 
@@ -375,9 +378,9 @@ def _correlations(frames: dict[str, pd.DataFrame], read: _Read, params: dict) ->
     returns = {run_id: frame["ret"] for run_id, frame in frames.items()}
     days = sorted(set().union(*(set(f.index) for f in frames.values())))
     out = {}
-    for family, buckets in families_of(read.calendar.label_set).items():
-        values = labels_in_force(days, read.calendar, family, lag=params["lag_days"])
-        named = {d: bucket_name(family, v) for d, v in zip(days, values)}
+    for family, buckets in families_of(read.calendar).items():
+        values = family_labels(days, read.calendar, family, lag=params["lag_days"])
+        named = dict(zip(days, values))
         out[family] = correlation(returns, named, buckets, params["min_days"])
     return out
 

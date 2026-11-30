@@ -50,6 +50,10 @@ TABLES = [
     )
 ]  # fmt: skip
 INITIAL = 1_000_000.0
+#: The default detector calendar is version 2: each trend detector x volatility.
+SMA = "sma200/volatility"
+CROSSED = ["sma200/volatility", "sma50/volatility", "channel100/volatility", "swing5/volatility"]
+DETECTOR_V1 = {"sma50": None, "channel100": None, "swing5": None, "volatility": None}
 
 
 @pytest.fixture
@@ -205,7 +209,7 @@ async def test_payload_records_versions_hash_params_and_overrides(server, store,
     assert data["params"]["min_days"] == 40 and data["params"]["lag_days"] == 1
     assert data["overrides"] == {"min_days": 40} and data["declared_robustness_check"] is True
     (run,) = data["runs"]
-    family = run["families"]["sma200"]
+    family = run["families"][SMA]
     assert family["reconciliation"]["reconciles"] is True
     with store() as session:
         # The build stored the calendar's scorecard; the profile is the one other report.
@@ -257,15 +261,15 @@ async def test_detector_saturday_past_data_end_stays_unlabelled_on_a_rerun(serve
     days = [*_run_days(bars["frame"], 400), friday + timedelta(days=1)]
     run_id = seed_run(store, days)
     first = await _call(server, "run_regime_attribution", {"run_ids": [run_id]})
-    assert first["runs"][0]["families"]["sma200"]["unlabelled"]["days"] == 1
+    assert first["runs"][0]["families"][SMA]["unlabelled"]["days"] == 1
     bars["frame"] = make_bars(700)[lambda f: f.index <= friday + timedelta(days=3)]
     built = await _call(server, "build_regime_calendar")
     assert built["versions"]["detector"]["build_no"] == 2
     again = await _call(server, "run_regime_attribution", {"run_ids": [run_id], "as_of_build": 1})
-    assert again["runs"][0]["families"]["sma200"]["unlabelled"]["days"] == 1
+    assert again["runs"][0]["families"][SMA]["unlabelled"]["days"] == 1
     assert again["labels_hash"] == first["labels_hash"]
     latest = await _call(server, "run_regime_attribution", {"run_ids": [run_id]})
-    assert latest["runs"][0]["families"]["sma200"]["unlabelled"]["days"] == 0
+    assert latest["runs"][0]["families"][SMA]["unlabelled"]["days"] == 0
 
 
 async def test_two_runs_report_correlation_overall_and_per_bucket(server, store, bars):
@@ -273,10 +277,10 @@ async def test_two_runs_report_correlation_overall_and_per_bucket(server, store,
     days = _run_days(bars["frame"], 300)
     one, two = seed_run(store, days), seed_run(store, days[50:])
     data = await _call(server, "run_regime_attribution", {"run_ids": [one, two]})
-    corr = data["correlation"]["sma200"]
+    corr = data["correlation"][SMA]
     assert corr["shared_days"] == len(days) - 50
     assert corr["overall"][one][two] == pytest.approx(corr["overall"][two][one])
-    assert [b["bucket"] for b in corr["buckets"]] == ["up", "down"]
+    assert [b["bucket"] for b in corr["buckets"]] == ["up/high", "up/low", "down/high", "down/low"]
 
 
 async def test_export_writes_both_files_with_the_stamp(server, store, bars, tmp_path):
@@ -381,7 +385,7 @@ async def test_the_default_payload_is_the_phase_2_payload(server, store, bars):
         assert data["definitions"]["drift_return"] == SIDE_DRIFT_TEXT
         assert data["overrides"] == {}
     assert side["runs"] == default["runs"] and side["params"] == default["params"]
-    assert "mean_position_weight" not in default["runs"][0]["families"]["sma200"]["rows"][0]
+    assert "mean_position_weight" not in default["runs"][0]["families"][SMA]["rows"][0]
     with store() as session:
         rows = session.scalars(select(RegimeReport)).all()
         assert all("drift_scaling" not in r.params for r in rows)
@@ -399,8 +403,8 @@ async def test_position_scaled_drift_is_recorded_and_moves_only_the_drift(server
     assert data["overrides"] == {} and data["declared_robustness_check"] is False
     assert "position" in data["definitions"]["drift_return"]
     assert "mean_position_weight" in data["definitions"]
-    rows = data["runs"][0]["families"]["sma200"]["rows"]
-    before = plain["runs"][0]["families"]["sma200"]["rows"]
+    rows = data["runs"][0]["families"][SMA]["rows"]
+    before = plain["runs"][0]["families"][SMA]["rows"]
     drift = ("drift_return", "excess_vs_drift", "mean_position_weight")
     for row, old in zip(rows, before):
         assert "mean_position_weight" in row
@@ -586,3 +590,37 @@ def test_a_non_int_report_version_is_a_structured_refusal(bad):
     with pytest.raises(ToolFailure) as refused:
         regime_reports.run_regime_attribution(["any"], report_version=bad)
     assert refused.value.code == "invalid_report_version"
+
+
+async def test_detector_buckets_are_each_trend_detector_x_volatility(server, store, bars):
+    await _call(server, "build_regime_calendar")
+    run_ids = [seed_run(store, _run_days(bars["frame"], 300)) for _ in range(2)]
+    data = await _call(server, "run_regime_attribution", {"run_ids": run_ids, "min_days": 20})
+    for run in data["runs"]:
+        assert list(run["families"]) == CROSSED
+        for family in run["families"].values():
+            assert [r["bucket"] for r in family["rows"]] == [
+                "up/high", "up/low", "down/high", "down/low",
+            ]  # fmt: skip
+            assert family["reconciliation"]["reconciles"] is True
+    assert list(data["correlation"]) == CROSSED
+
+
+async def test_a_detector_v1_report_still_has_the_single_sma200_family(server, store, bars):
+    """A stored v1 report reruns as it was, beside the v2 default."""
+    v1 = {"definition_overrides": {"detector": DETECTOR_V1}}
+    await _call(server, "build_regime_calendar", v1)
+    await _call(server, "build_regime_calendar")  # detector v2, the new default
+    run_id = seed_run(store, _run_days(bars["frame"], 300))
+    pinned = await _call(
+        server, "run_regime_attribution", {"run_ids": [run_id], "calendar_version": 1}
+    )
+    assert list(pinned["runs"][0]["families"]) == ["sma200"]
+    assert pinned["calendar"][0]["version"] == 1
+    default = await _call(server, "run_regime_attribution", {"run_ids": [run_id]})
+    assert list(default["runs"][0]["families"]) == CROSSED
+    assert default["calendar"][0]["version"] == 2
+    # The v2 cross splits the v1 sma200 buckets by volatility, so the P&L adds back up.
+    up = pinned["runs"][0]["families"]["sma200"]["rows"][0]
+    crossed = {r["bucket"]: r for r in default["runs"][0]["families"][SMA]["rows"]}
+    assert crossed["up/high"]["days"] + crossed["up/low"]["days"] <= up["days"]

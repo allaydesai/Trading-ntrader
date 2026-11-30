@@ -14,12 +14,18 @@ import pandas as pd
 import pytest
 
 from src.core.regimes.attribution import (
+    CROSS_BUCKETS as CROSS,
+)
+from src.core.regimes.attribution import (
     Calendar,
     TradeRecord,
     benchmark_returns,
     carried_sides,
     daily_frame,
+    detector_families,
     exposed_days,
+    families_of,
+    family_labels,
     labels_in_force,
     position_weights,
     profile,
@@ -476,3 +482,100 @@ def test_report_version_must_be_an_int():
     for bad in (True, 2.0):
         with pytest.raises(ValueError, match="report_version"):
             _default_profiles(report_version=bad)
+
+
+# -- detector version 2: each trend detector x volatility (tasks.md 3.6) -------------------
+
+PANEL = ("sma200", "sma50", "channel100", "swing5", "volatility")
+CROSSED = {f"{t}/volatility": CROSS for t in PANEL[:4]}
+
+
+def _panel(sessions: list[date], seed: int = 4) -> Calendar:
+    """A detector v2 calendar: four trend labels and a volatility level per session."""
+    rng = np.random.default_rng(seed)
+    labels = []
+    for i in range(len(sessions)):
+        row = {k: ("up" if (i // (7 + 3 * j)) % 2 else "down") for j, k in enumerate(PANEL[:4])}
+        row["volatility"] = "high" if rng.random() < 0.5 else "low"
+        labels.append(row)
+    labels[0] = {k: None for k in PANEL}  # warm-up
+    return Calendar("detector", sessions, labels, sessions[-1], keys=PANEL)
+
+
+def test_detector_families_are_each_trend_detector_crossed_with_volatility():
+    assert detector_families(PANEL) == CROSSED
+    assert len(detector_families(PANEL)) == 4
+    assert all(len(order) == 4 for order in detector_families(PANEL).values())
+
+
+def test_a_version_1_panel_keeps_the_single_sma200_family():
+    assert detector_families(("sma200",)) == {"sma200": ("up", "down")}
+    sessions = _sessions(10)
+    v1 = _detector(sessions, flip=5)
+    assert families_of(v1) == {"sma200": ("up", "down")}  # keys read from the rows
+
+
+def test_family_labels_join_the_lag_1_trend_and_volatility_labels():
+    sessions = _sessions(6)
+    labels = [
+        {"sma200": None, "sma50": None, "channel100": None, "swing5": None, "volatility": None},
+        {"sma200": "up", "sma50": "up", "channel100": "up", "swing5": None, "volatility": "high"},
+        {"sma200": "down", "sma50": "up", "channel100": "up", "swing5": "up", "volatility": "low"},
+        {"sma200": "down", "sma50": "down", "channel100": "up", "swing5": "up",
+         "volatility": None},
+        {"sma200": "up", "sma50": "down", "channel100": "up", "swing5": "up", "volatility": "low"},
+        {"sma200": "up", "sma50": "down", "channel100": "up", "swing5": "up", "volatility": "high"},
+    ]  # fmt: skip
+    calendar = Calendar("detector", sessions, labels, sessions[-1], keys=PANEL)
+    days = sessions[1:]
+    assert family_labels(days, calendar, "sma200/volatility", lag=1) == [
+        None, "up/high", "down/low", None, "up/low",
+    ]  # fmt: skip
+    assert family_labels(days, calendar, "swing5/volatility", lag=1) == [
+        None, None, "up/low", None, "up/low",
+    ]  # fmt: skip
+    assert family_labels(days, calendar, "sma200/volatility", lag=0) == [
+        "up/high", "down/low", None, "up/low", "up/high",
+    ]  # fmt: skip
+    # A single family is the label itself, as in phase 2.
+    assert family_labels(days, calendar, "sma50", lag=1) == [None, "up", "up", "down", "down"]
+
+
+def test_version_2_profile_has_the_four_crossed_families_and_each_reconciles():
+    days, equity, trades, _, closes = _run()
+    frame = daily_frame(equity, INITIAL)
+    calendar = _panel(_sessions(320))
+    result = profile(frame, calendar, trades, closes, lag=1, samples=50, seed=0)
+    assert list(result["families"]) == list(CROSSED)
+    for name, family in result["families"].items():
+        assert [r["bucket"] for r in family["rows"]] == list(CROSS)
+        assert family["reconciliation"]["reconciles"] is True
+        assert (
+            family["reconciliation"]["bucket_days_sum"] == family["reconciliation"]["labelled_days"]
+        )
+        assert len(family["differences"]) == 4
+        # With/counter-trend reads the trend half of the bucket.
+        assert {r["group"] for r in family["alignment"]} == {
+            "with_trend", "counter_trend", "unclassified",
+        }  # fmt: skip
+        view = family["trades"]
+        closed = sum(r["trades"] for r in view["rows"]) + view["unlabelled"]["trades"]
+        assert closed == view["closed_trades"]
+    # The crossed buckets are exactly the lag-1 labels joined.
+    sma = result["families"]["sma200/volatility"]
+    joined = family_labels(list(frame.index), calendar, "sma200/volatility", lag=1)
+    assert [r["days"] for r in sma["rows"]] == [joined.count(b) for b in CROSS]
+
+
+def test_alignment_of_a_crossed_family_uses_the_trend_direction():
+    days, equity, trades, _, closes = _run()
+    frame = daily_frame(equity, INITIAL)
+    calendar = _panel(_sessions(320))
+    result = profile(frame, calendar, trades, closes, lag=1, samples=20, seed=0)
+    entries = [t.entry.date() for t in trades]
+    trend = [b.split("/")[0] if b else None
+             for b in family_labels(entries, calendar, "sma50/volatility", lag=1)]  # fmt: skip
+    closed = [(t, d) for t, d in zip(trades, trend) if t.exit is not None]
+    with_trend = sum(1 for t, d in closed if d and (t.side == "BUY") == (d == "up"))
+    rows = {r["group"]: r for r in result["families"]["sma50/volatility"]["alignment"]}
+    assert rows["with_trend"]["trades"] == with_trend
