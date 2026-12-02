@@ -27,6 +27,7 @@ from src.mcp_server.studies.submit import StudyJob, require_status
 from src.mcp_server.studies.views import candidate_view, study_view
 from src.mcp_server.tools import build_spec
 from src.models.backtest_request import DEFAULT_FILL_SEED
+from src.services.fx.symbols import without_price_type
 from src.services.provenance import compute_candidate_hash, git_provenance
 
 TESTABLE = frozenset({"frozen", "tested"})
@@ -94,7 +95,7 @@ def _new_candidate(study: ResearchStudy, run: Any) -> tuple[ResearchCandidate, l
         source_run_id=run.run_id,
         strategy_type=run.strategy_type,
         symbol=run.instrument_symbol,
-        timeframe=(snapshot.get("bar_type") or "1-DAY-LAST").removesuffix("-LAST"),
+        timeframe=without_price_type(snapshot.get("bar_type") or "1-DAY"),
         catalog=run_catalog(run) or study.catalog,
         params=snapshot.get("config") or {},
         starting_balance=run.initial_capital,

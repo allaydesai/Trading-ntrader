@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, ValidationError
 
-from src.mcp_server.catalogs import timeframe_spec
+from src.mcp_server.catalogs import require_price_type, timeframe_spec
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.jsonable import to_jsonable
 from src.mcp_server.strategies import StrategyRef, resolve_params, resolve_strategy
@@ -43,7 +43,9 @@ class BacktestSpec(BaseModel):
     symbol: str = Field(min_length=1, description="Ticker, e.g. QQQ")
     start: date = Field(description="First day of the window (inclusive)")
     end: date = Field(description="Last day of the window (inclusive)")
-    timeframe: str = Field(default="1-DAY", description="1-DAY, 1-HOUR, 30-MINUTE, 5-MINUTE, ...")
+    timeframe: str = Field(
+        default="1-DAY", description="1-DAY, 1-HOUR, 30-MINUTE, 5-MINUTE, ... (LAST; MID for FX)"
+    )
     catalog: str | None = Field(default=None, description="Named catalog; server default if unset")
     params: dict[str, Any] = Field(default_factory=dict, description="Strategy parameters")
     starting_balance: Decimal = Field(default=Decimal("1000000"), gt=0)
@@ -214,6 +216,7 @@ def resolve(spec: BacktestSpec, *, default_catalog: str) -> ResolvedRequest:
     # FX (M5): an FX catalog row has MID bars, not the -LAST default
     if fx := resolve_fx_symbol(catalog, symbol, bar_type):
         symbol, bar_type = fx
+    require_price_type(spec.timeframe, bar_type, symbol, catalog)
     params = {**params, **_sizing(ref, spec, symbol, catalog, fx is not None)}
     try:
         request = BacktestRequest(

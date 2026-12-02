@@ -11,9 +11,15 @@ import pandas as pd
 
 from src.db.repositories.catalog_instrument_repository import SyncCatalogInstrumentRepository
 from src.db.session_sync import get_sync_session
-from src.mcp_server.catalogs import catalog_manager, require_catalog, timeframe_spec
+from src.mcp_server.catalogs import (
+    catalog_manager,
+    require_catalog,
+    require_price_type,
+    timeframe_spec,
+)
 from src.mcp_server.errors import ToolFailure
 from src.services.firstrate.metadata_service import MetadataService
+from src.services.fx.symbols import fx_ticker, price_type_for, with_price_type
 
 COLUMNS = ("open", "high", "low", "close", "volume")
 
@@ -23,13 +29,17 @@ def _bar_type(catalog: str, symbol: str, timeframe: str) -> str:
         service = MetadataService(sync_repo=SyncCatalogInstrumentRepository(session))
         row = service.get_instrument_sync(catalog, symbol)
         nautilus_id = row.nautilus_id if row is not None else None
+        price_type = price_type_for(row.asset_class if row is not None else None)
     if not nautilus_id:
         raise ToolFailure(
             "symbol_not_in_catalog",
             f"'{symbol}' has no backtestable instrument in catalog '{catalog}'.",
             fix="Check catalog_availability for this symbol.",
         )
-    return f"{nautilus_id}-{timeframe_spec(timeframe)}-EXTERNAL"
+    # An FX row has MID bars, everything else LAST (M5), as resolve() picks for a run
+    spec = with_price_type(timeframe_spec(timeframe), price_type)
+    require_price_type(timeframe, spec, symbol, catalog)
+    return f"{nautilus_id}-{spec}-EXTERNAL"
 
 
 def read_bars(
@@ -37,7 +47,7 @@ def read_bars(
 ) -> pd.DataFrame:
     """Bars in ``[start, end]``, indexed by UTC bar time; empty when there are none."""
     require_catalog(catalog)
-    symbol = symbol.strip().upper()
+    symbol = fx_ticker(symbol) or symbol.strip().upper()  # EUR/USD -> EURUSD, as resolve()
     bar_type = _bar_type(catalog, symbol, timeframe)
     bars = (
         catalog_manager().resolve_catalog(catalog).bars(bar_types=[bar_type], start=start, end=end)
