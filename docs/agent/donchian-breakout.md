@@ -4,7 +4,8 @@ A daily Donchian channel breakout with a close-checked ATR stop (Turtle system 2
 one strategy for stocks, ETFs, futures, spot FX and spot crypto. The code and its rule tests
 live in the private strategies submodule (`src/core/strategies/custom/donchian_breakout.py`,
 parameters `DonchianBreakoutParameters` in `models.py`). The design and its rulings are the
-OpenSpec change `openspec/changes/add-donchian-breakout/` (D1-D10).
+OpenSpec change `openspec/changes/archive/2026-12-01-add-donchian-breakout/` (D1-D10); the
+live spec is `openspec/specs/donchian-breakout-strategy/spec.md`.
 
 ## Rules
 
