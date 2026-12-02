@@ -141,6 +141,33 @@ late, on the next bar's re-check.
   PF, max drawdown, trades, buy-and-hold beside it, breadth PFs, and the basket portfolio's
   pooled trades and Sharpe. Statuses (rejected / parked / promoted) are left to Allay.
 
+### D10. NTrader-side implementation decisions (2026-12-01)
+
+Made while wiring the strategy into NTrader; none changes platform behaviour.
+
+- **Config-mode runs keep the class-name label.** `BacktestRequest.from_yaml_config` labels a
+  run by the lower-cased strategy class (`donchianbreakout`), as it does for every config
+  (`bollingerreversalstrategy`); `--strategy donchian_breakout` and the research server use
+  the registry name. Changing the YAML label is a platform change (Non-goals) that would
+  also split existing runs' history, so it is left as is and noted in the strategy guide.
+- **One config per asset class.** Besides `configs/donchian_breakout.yaml` (AAPL, task 3.2),
+  `donchian_futures.yaml` (CL), `donchian_fx.yaml` (EURUSD) and `donchian_crypto.yaml` (BTC)
+  ship, following `bollinger_fx` / `bollinger_crypto`: `allow_short` has no CLI flag, and
+  the FX config needs `MID` bars. Each carries its D9 in-sample window and D2 short setting.
+- **NTrader's engine test covers the wiring, not the rules.** The rule, sizing and stop
+  tick-snap tests live in the submodule. NTrader adds one orchestrator run per asset class on
+  real daily excerpts (production venues: equity costs, the futures margin gate, FX spread,
+  Kraken spot): every order a MARKET order filled on its signal bar, nothing denied, sizes
+  in the class's unit, shorts on CL and EURUSD and a counted skip on BTC. Because every order
+  is a market order there is no limit/stop price for the engine to check against the tick;
+  the stop *level*'s snap (SELL up, BUY down) stays covered by the submodule's
+  `TestStopOnTheTick`.
+- **Pin before merge.** Until the strategies PR merges, the NTrader branch pins its head
+  (`d0d6d6d`); the pin must move to the merge commit before the NTrader PR merges (task 3.1/3.2).
+- **Branch base.** `origin/main` was merged into the change branch (no rebase, no
+  force-push): the submodule's tests expect main's futures builder that uses the exchange tick
+  (`8ebf6e4`), absent from the branch's original base.
+
 ## Risks / Trade-offs
 
 - [Trade counts under 30 on slow channels, especially OOS] → the grid includes 20/10 and the
