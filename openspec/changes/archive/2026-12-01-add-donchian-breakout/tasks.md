@@ -66,32 +66,65 @@ Strategy work happens in the submodule (`src/core/strategies/custom/`, repo
 
 ## 4. Studies (research server, after 3.4 is merged)
 
-- [ ] 4.1 Verify the research server sees the strategy: `list_strategies`,
+- [x] 4.1 Verify the research server sees the strategy: `list_strategies`,
       `describe_strategy("donchian_breakout")`, and `validate_config` for each lead on its
       catalog and windows (design D9).
-- [ ] 4.2 Create the five studies (`create_study`, design D9 windows, grid, trial budget 30,
+      *(2026-12-01, VPS research server at `31985cb` / strategies `6e33f47`: listed, described
+      with the D8 defaults, all five leads valid on both windows; EURUSD data starts 2010-01-03.)*
+- [x] 4.2 Create the five studies (`create_study`, design D9 windows, grid, trial budget 30,
       hypothesis stating D3 and, for SPY, the seen holdout); verify `list_studies` shows five
       with locked OOS windows.
-- [ ] 4.3 Per study: submit the 21 grid trials and the in-sample buy-and-hold benchmark; verify
+      *(`donchian-aapl`, `-spy`, `-cl`, `-eurusd`, `-btc`; `allow_short` declared as a one-value
+      axis so every sweep carries the D2 setting.)*
+- [x] 4.3 Per study: submit the 21 grid trials and the in-sample buy-and-hold benchmark; verify
       every job finished (`list_jobs`) and the study ledger has 21 trials.
-- [ ] 4.4 Per study: pick the candidate by the D9 rule, `freeze_candidate`, `run_out_of_sample`
+      *(Submitted as two sweeps per study ({20}x{10}x{2,3,4} and {55,100}x{10,20,50}x{2,3,4}),
+      since the 7 pairs are not one cartesian grid; 110 jobs succeeded, 21 trials each.)*
+- [x] 4.4 Per study: pick the candidate by the D9 rule, `freeze_candidate`, `run_out_of_sample`
       once, `submit_benchmark` on the OOS window; verify each study has exactly one OOS run.
-- [ ] 4.5 Per study: cost stress (2x), neighbourhood sweep + `run_sensitivity`,
+      *(Done for AAPL 20/10/3, SPY 20/10/3, CL 55/20/3, BTC 20/10/2: one OOS run each.
+      EURUSD was blocked by the FX freeze bug (`1-DAY-MID` refused) until PR #100 fixed it; then
+      frozen as chosen (trial 9, 55/20/4, shorts on, no new trials) and run out of sample once:
+      -2.5%, PF 0.61, 18 trades.)*
+- [x] 4.5 Per study: cost stress (2x), neighbourhood sweep + `run_sensitivity`,
       `run_monte_carlo`, breadth on the basket for both windows, walk-forward; verify
       `get_scorecard` shows no G0-G3 row `missing` except where design Risks says why.
-- [ ] 4.6 Per study: `run_portfolio_backtest` for the basket view; verify a 'portfolio'
+      *(Four frozen studies: nothing missing except BTC breadth (2 coins). Decisions: neighbourhood
+      = 3x3 entry x stop at +/-20% with exit fixed (9 trials, budget 30/30; a full 3-axis cube is
+      27); walk-forward over the 18-cell valid block entry {55,100} x exit {10,20,50} x stop
+      {2,3,4}, rolling 6y/2y; EEM and EURGBP dropped from their baskets (not in the catalogs).
+      EURUSD after its freeze: cost stress, walk-forward (same grid and windows) and OOS breadth on
+      GBPUSD/USDJPY; no neighbourhood sweep (no new trials), so G2 reads the 21-trial grid
+      neighbours; Monte Carlo is the pre-freeze run on the same source run. Breadth is `missing`
+      for EURUSD and BTC (2 instruments).)*
+  - [ ] 4.5a EURUSD +/-20% neighbourhood sweep (9 trials, budget 21/30): **not run**. Allay ruled
+        no new trials for EURUSD after its delayed freeze, so its G2 neighbourhood check reads the
+        coarse 21-trial grid neighbours instead. Left open for his decision.
+- [x] 4.6 Per study: `run_portfolio_backtest` for the basket view; verify a 'portfolio'
       analysis is stored (`get_analysis(kind='portfolio')`).
-- [ ] 4.7 Optional crypto cross-check: one unattributed BTC run of the frozen parameters on
+      *(Stored for all five; EURUSD's after PR #100 fixed FX bar reads. Pooled OOS trades: AAPL 85,
+      SPY 79, CL 43, EURUSD 55, BTC 74.)*
+- [x] 4.7 Optional crypto cross-check: one unattributed BTC run of the frozen parameters on
       `kraken-crypto`; record it beside the crypto row.
+      *(Run `0234f594`, 2014-2021: +141.8%, Sharpe 1.24, 31 trades vs firstrate +126.3%, 1.08, 30.)*
 
 ## 5. Cross-market scorecard
 
-- [ ] 5.1 `export_results(study=...)` for each study; verify five study notes in the vault.
-- [ ] 5.2 Write the cross-market scorecard note (`Experiments/`, design D9 columns, D3 stated
+- [x] 5.1 `export_results(study=...)` for each study; verify five study notes in the vault.
+      *(VPS vault `~/.ntrader/donchian/vault/Lab/results/donchian-*.{json,study.json,trades.csv}`;
+      gates from a stand-in `System/Gates.md` there, as the real one is on Allay's Mac.)*
+- [x] 5.2 Write the cross-market scorecard note (`Experiments/`, design D9 columns, D3 stated
       on every row, inconclusive where trades < 30); verify every number in it traces to a
       `get_scorecard` / `get_analysis` result, and hand the study status decisions to Allay.
+      *(`~/.ntrader/donchian/vault/Experiments/donchian-cross-market-scorecard.md`. No market
+      lead reached 30 OOS trades; every basket did, and the note judges on that pooled basis. Gate
+      verdicts are provisional (stand-in Gates.md). Recommended, not applied: CL rejected; AAPL,
+      SPY, EURUSD, BTC parked pending a re-score against Allay's real Gates.md.)*
 
 ## Workflow follow-up
 
-- Archive the change with `/openspec-archive-change` once both PRs are merged and the
-  scorecard is filed, so `openspec/specs/donchian-breakout-strategy/` matches the code.
+- [x] Archive the change once both PRs are merged and the scorecard is filed, so
+      `openspec/specs/donchian-breakout-strategy/` matches the code.
+      *(Strategies PR #11 and NTrader PR #98 merged; scorecard filed. Archived by hand in the
+      research PR (no OpenSpec CLI on the VPS), as add-regime-attribution was in #97, with 4.5a
+      open by ruling, as regime archived with 1.14/1b.4 open.)*
