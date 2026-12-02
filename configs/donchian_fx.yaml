@@ -1,0 +1,37 @@
+# configs/donchian_fx.yaml
+# donchian_breakout on spot FX, daily MID bars from `firstrate-fx` (EURUSD; GBPUSD, USDJPY,
+# EURGBP with --symbol). Rules, execution model and smoke runs: configs/donchian_breakout.yaml
+# and docs/agent/donchian-breakout.md.
+#
+#   backtest run configs/donchian_fx.yaml --catalog firstrate-fx --no-persist
+#   backtest run configs/donchian_fx.yaml --catalog firstrate-fx --symbol USDJPY
+#   backtest run configs/donchian_fx.yaml --catalog firstrate-fx --units 100000
+#
+# FX differences from equities:
+# - Shorts on (design D2): a close below the prior 55-bar low sells the base currency.
+# - Risk sizing prices the stop in USD (a yen stop is converted at 1/price for USDJPY; crosses
+#   such as EURGBP use the USD rate of their quote currency). Units are whole base-currency
+#   units, floored. The notional cap is USD notional. `units: N` (or `--units N`) trades
+#   exactly N base units.
+# - The stop level keeps the pair's precision (EURUSD 5 dp, USDJPY 3 dp).
+# - Financing (rollover interest) is not modelled; see docs/agent/fx-backtesting.md.
+strategy_path: "src.core.strategies.custom.donchian_breakout:DonchianBreakout"
+config_path: "src.core.strategies.custom.donchian_breakout:DonchianBreakoutConfig"
+
+config:
+  instrument_id: "EUR/USD.IDEALPRO"
+  bar_type: "EUR/USD.IDEALPRO-1-DAY-MID-EXTERNAL"
+
+  portfolio_value: 1000000   # Should match backtest.initial_capital (USD)
+  entry_lookback: 55
+  exit_lookback: 20
+  atr_period: 20
+  stop_atr_mult: 2.0
+  max_risk_pct: 1.0          # USD 10,000 lost at the stop level
+  max_position_pct: 100.0    # USD notional cap; the risk size usually exceeds it on FX
+  allow_short: true
+
+backtest:
+  start_date: "2010-01-01"
+  end_date: "2021-12-31"
+  initial_capital: 1000000
