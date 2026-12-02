@@ -28,6 +28,7 @@ from src.mcp_server.studies.lifecycle import load_study
 from src.mcp_server.studies.spec import outside_space
 from src.mcp_server.studies.split import Split, require_in_sample
 from src.mcp_server.tools import build_spec
+from src.services.fx.symbols import without_price_type
 
 #: Called with the locked study and its repository before a job is reserved.
 LockedCheck = Callable[[SyncResearchRepository, ResearchStudy], None]
@@ -172,7 +173,7 @@ def prepare_in_sample(
                 f"{symbol} is not one of the study's symbols ({', '.join(study.symbols)}).",
                 fix="Use a study symbol; submit_breadth runs untuned symbols.",
             )
-        bare_timeframe = timeframe and timeframe.upper().removesuffix("-LAST")
+        bare_timeframe = timeframe and without_price_type(timeframe)
         _same(bare_timeframe, study.timeframe, "timeframe", study)
         _same(catalog, study.catalog, "catalog", study)
         split = Split.of(study)

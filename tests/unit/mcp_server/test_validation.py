@@ -212,3 +212,11 @@ def test_a_cross_whose_conversion_pair_is_missing_is_refused(fx_availability):
 def test_a_usd_quoted_pair_needs_no_conversion_check(fx_availability):
     del fx_availability["GBPUSD"]
     assert validation.validate(_fx_spec("EURUSD"), default_catalog="")["errors"] == []
+
+
+def test_a_mid_timeframe_is_checked_against_coverage(fx_availability):
+    spec = _fx_spec("EURUSD").model_copy(
+        update={"timeframe": "1-HOUR-MID", "start": date(2010, 1, 1), "end": date(2011, 1, 1)}
+    )
+    [error] = validation.validate(spec, default_catalog="")["errors"]
+    assert error["code"] == "window_outside_coverage"

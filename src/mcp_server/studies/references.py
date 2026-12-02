@@ -24,6 +24,7 @@ from src.mcp_server.studies.split import Split, require_in_sample, require_out_o
 from src.mcp_server.studies.submit import StudyJob, require_status
 from src.mcp_server.tools import build_spec
 from src.services.crypto.cost_overrides import CryptoOverrideError, apply_crypto_overrides
+from src.services.fx.symbols import without_price_type
 from src.services.provenance import compute_config_hash, git_provenance
 
 WINDOWS = ("in_sample", "out_of_sample")
@@ -103,7 +104,7 @@ def _reproducible_spec(run: Any) -> BacktestSpec:
         # Stored as timestamptz and read back in the session's zone: the run's days are UTC.
         start=run.start_date.astimezone(timezone.utc).date(),
         end=run.end_date.astimezone(timezone.utc).date(),
-        timeframe=bar_type.removesuffix("-LAST"),
+        timeframe=without_price_type(bar_type),
         catalog=catalog,
         params=snapshot.get("config") or {},
         starting_balance=run.initial_capital,

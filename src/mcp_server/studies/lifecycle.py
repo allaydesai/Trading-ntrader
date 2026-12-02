@@ -18,6 +18,7 @@ from src.mcp_server.studies.split import Split, check_split
 from src.mcp_server.studies.status import move, touch
 from src.mcp_server.studies.views import study_view, summary_view
 from src.mcp_server.validation import validate
+from src.services.fx.symbols import without_price_type
 
 #: Status changes update_study accepts, and the statuses each may leave from.
 #: ``active`` resumes a parked study at the status it was parked from.
@@ -133,7 +134,7 @@ def create_study(settings: McpSettings, spec: StudySpec) -> dict[str, Any]:
     spec = spec.model_copy(
         update={
             "symbols": list(dict.fromkeys(s.strip().upper() for s in spec.symbols)),
-            "timeframe": timeframe_spec(spec.timeframe).removesuffix("-LAST"),
+            "timeframe": without_price_type(timeframe_spec(spec.timeframe)),
             "catalog": catalog,
         }
     )

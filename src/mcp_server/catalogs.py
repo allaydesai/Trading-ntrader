@@ -18,17 +18,21 @@ from src.db.session_sync import get_sync_session
 from src.mcp_server.errors import ToolFailure
 from src.services.firstrate.catalog_manager import CatalogManager
 from src.services.firstrate.metadata_service import MetadataService
+from src.services.fx.symbols import without_price_type
 from src.services.metadata.backtestable import non_backtestable_reason
 
 #: Timeframes the MCP accepts: exactly those instrument metadata tracks coverage for.
 SUPPORTED_TIMEFRAMES: dict[str, ExplorerTimeframe] = {
-    tf.bar_type_spec.removesuffix("-LAST"): tf for tf in ExplorerTimeframe
+    without_price_type(tf.bar_type_spec): tf for tf in ExplorerTimeframe
 }
 
 
 def timeframe_spec(timeframe: str) -> str:
-    """``"1-DAY"`` → ``"1-DAY-LAST"``; refuses timeframes without metadata coverage."""
-    key = timeframe.strip().upper().removesuffix("-LAST")
+    """``"1-DAY"`` (or ``"1-DAY-MID"``) → ``"1-DAY-LAST"``; refuses timeframes without coverage.
+
+    Always the LAST spec: ``resolve`` and ``read_bars`` switch an FX row to MID bars (M5).
+    """
+    key = without_price_type(timeframe)
     if key not in SUPPORTED_TIMEFRAMES:
         raise ToolFailure(
             "unsupported_timeframe",
