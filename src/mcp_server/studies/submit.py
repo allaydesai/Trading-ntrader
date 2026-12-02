@@ -18,6 +18,7 @@ import anyio
 from src.db.models.research import ResearchStudy
 from src.db.repositories.research_repository import SyncResearchRepository
 from src.db.session_sync import get_sync_session
+from src.mcp_server.catalogs import require_price_type
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.jobs import service
 from src.mcp_server.jobs.runner import JobRunner
@@ -194,6 +195,8 @@ def prepare_in_sample(
         warnings = outside_space(study.param_space, params)
         slug = study.slug
     payload = service.prepare_backtest(spec, default_catalog=spec.catalog or "")
+    if timeframe:  # the study's bare timeframe ran; a given suffix must match its bars
+        require_price_type(timeframe, payload["resolved"]["bar_type"], symbol, spec.catalog or "")
     payload["study"] = {"slug": slug, "role": "in_sample"}
     job = StudyJob(
         study=slug,

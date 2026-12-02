@@ -2,7 +2,12 @@
 
 import pytest
 
-from src.services.fx.symbols import conversion_ticker, with_price_type, without_price_type
+from src.services.fx.symbols import (
+    conversion_ticker,
+    price_type_of,
+    with_price_type,
+    without_price_type,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -42,3 +47,11 @@ def test_without_price_type_drops_only_a_known_price_type(spec, expected):
 def test_with_and_without_price_type_round_trip():
     assert with_price_type(without_price_type("1-DAY-MID"), "LAST") == "1-DAY-LAST"
     assert with_price_type("1-DAY-LAST", "MID") == "1-DAY-MID"
+
+
+@pytest.mark.parametrize(
+    ("spec", "expected"),
+    [("1-DAY-LAST", "LAST"), ("1-hour-mid", "MID"), ("1-DAY", None), ("1-DAY-FOO", None)],
+)
+def test_price_type_of_names_only_an_explicit_known_price_type(spec, expected):
+    assert price_type_of(spec) == expected

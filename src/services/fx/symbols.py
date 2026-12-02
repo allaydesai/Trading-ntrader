@@ -51,15 +51,19 @@ def with_price_type(bar_type_spec: str, price_type: str) -> str:
     return f"{step}-{aggregation}-{price_type}"
 
 
+def price_type_of(bar_type_spec: str) -> str | None:
+    """``MID`` for ``1-HOUR-MID``; ``None`` when the spec names no known price type."""
+    step, sep, price_type = bar_type_spec.strip().upper().rpartition("-")
+    return price_type if sep and "-" in step and price_type in PRICE_TYPES else None
+
+
 def without_price_type(bar_type_spec: str) -> str:
     """``1-HOUR-MID`` (or ``1-HOUR-LAST``, ``1-hour``) -> ``1-HOUR``.
 
     Only a known price type is dropped, so a malformed spec stays visibly malformed.
     """
-    step, sep, price_type = bar_type_spec.strip().upper().rpartition("-")
-    return (
-        step if sep and price_type in PRICE_TYPES and "-" in step else bar_type_spec.strip().upper()
-    )
+    spec = bar_type_spec.strip().upper()
+    return spec.rpartition("-")[0] if price_type_of(spec) else spec
 
 
 def _catalog_row(catalog_name: str, ticker: str) -> Any:

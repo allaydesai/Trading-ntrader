@@ -83,7 +83,19 @@ def test_an_fx_row_reads_its_mid_bars(catalog, timeframe):
     assert list(frame["close"]) == [1.1, 1.105]
 
 
+@pytest.mark.parametrize("symbol", ["EUR/USD", "eur.usd"])
+def test_an_fx_pair_is_found_by_any_spelling(catalog, symbol):
+    frame = bars.read_bars("firstrate-fx", symbol, "1-DAY", *WINDOW)
+    assert list(frame["close"]) == [1.1, 1.105]
+
+
 @pytest.mark.parametrize("timeframe", ["1-DAY", "1-DAY-LAST"])
 def test_an_equity_row_still_reads_its_last_bars(catalog, timeframe):
     frame = bars.read_bars("firstrate-stocks", "AAPL", timeframe, *WINDOW)
     assert list(frame["close"]) == [190.0, 191.5]
+
+
+def test_an_equity_asked_for_mid_bars_is_refused(catalog):
+    with pytest.raises(bars.ToolFailure) as caught:
+        bars.read_bars("firstrate-stocks", "AAPL", "1-DAY-MID", *WINDOW)
+    assert caught.value.code == "price_type_mismatch"
