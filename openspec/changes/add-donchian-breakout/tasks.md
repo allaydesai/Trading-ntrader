@@ -66,30 +66,52 @@ Strategy work happens in the submodule (`src/core/strategies/custom/`, repo
 
 ## 4. Studies (research server, after 3.4 is merged)
 
-- [ ] 4.1 Verify the research server sees the strategy: `list_strategies`,
+- [x] 4.1 Verify the research server sees the strategy: `list_strategies`,
       `describe_strategy("donchian_breakout")`, and `validate_config` for each lead on its
       catalog and windows (design D9).
-- [ ] 4.2 Create the five studies (`create_study`, design D9 windows, grid, trial budget 30,
+      *(2026-12-01, VPS research server at `31985cb` / strategies `6e33f47`: listed, described
+      with the D8 defaults, all five leads valid on both windows; EURUSD data starts 2010-01-03.)*
+- [x] 4.2 Create the five studies (`create_study`, design D9 windows, grid, trial budget 30,
       hypothesis stating D3 and, for SPY, the seen holdout); verify `list_studies` shows five
       with locked OOS windows.
-- [ ] 4.3 Per study: submit the 21 grid trials and the in-sample buy-and-hold benchmark; verify
+      *(`donchian-aapl`, `-spy`, `-cl`, `-eurusd`, `-btc`; `allow_short` declared as a one-value
+      axis so every sweep carries the D2 setting.)*
+- [x] 4.3 Per study: submit the 21 grid trials and the in-sample buy-and-hold benchmark; verify
       every job finished (`list_jobs`) and the study ledger has 21 trials.
+      *(Submitted as two sweeps per study ({20}x{10}x{2,3,4} and {55,100}x{10,20,50}x{2,3,4}),
+      since the 7 pairs are not one cartesian grid; 110 jobs succeeded, 21 trials each.)*
 - [ ] 4.4 Per study: pick the candidate by the D9 rule, `freeze_candidate`, `run_out_of_sample`
       once, `submit_benchmark` on the OOS window; verify each study has exactly one OOS run.
+      *(Done for AAPL 20/10/3, SPY 20/10/3, CL 55/20/3, BTC 20/10/2: one OOS run each.
+      **EURUSD blocked:** `freeze_candidate` refuses FX runs (`unsupported_timeframe`
+      `1-DAY-MID`; `src/mcp_server/studies/candidates.py` `_new_candidate` strips only `-LAST`).
+      Platform fix needed; its chosen trial 9 (55/20/4) stays unfrozen with no OOS run.)*
 - [ ] 4.5 Per study: cost stress (2x), neighbourhood sweep + `run_sensitivity`,
       `run_monte_carlo`, breadth on the basket for both windows, walk-forward; verify
       `get_scorecard` shows no G0-G3 row `missing` except where design Risks says why.
+      *(Four frozen studies: nothing missing except BTC breadth (2 coins). Decisions: neighbourhood
+      = 3x3 entry x stop at +/-20% with exit fixed (9 trials, budget 30/30; a full 3-axis cube is
+      27); walk-forward over the 18-cell valid block entry {55,100} x exit {10,20,50} x stop
+      {2,3,4}, rolling 6y/2y; EEM and EURGBP dropped from their baskets (not in the catalogs).
+      EURUSD: Monte Carlo and in-sample breadth only.)*
 - [ ] 4.6 Per study: `run_portfolio_backtest` for the basket view; verify a 'portfolio'
       analysis is stored (`get_analysis(kind='portfolio')`).
-- [ ] 4.7 Optional crypto cross-check: one unattributed BTC run of the frozen parameters on
+      *(Stored for AAPL, SPY, CL, BTC. EURUSD blocked: no OOS run, and FX bar reads look for
+      `-LAST` bars (`src/mcp_server/analysis/bars.py`), so `no_benchmark_bars`.)*
+- [x] 4.7 Optional crypto cross-check: one unattributed BTC run of the frozen parameters on
       `kraken-crypto`; record it beside the crypto row.
+      *(Run `0234f594`, 2014-2021: +141.8%, Sharpe 1.24, 31 trades vs firstrate +126.3%, 1.08, 30.)*
 
 ## 5. Cross-market scorecard
 
-- [ ] 5.1 `export_results(study=...)` for each study; verify five study notes in the vault.
-- [ ] 5.2 Write the cross-market scorecard note (`Experiments/`, design D9 columns, D3 stated
+- [x] 5.1 `export_results(study=...)` for each study; verify five study notes in the vault.
+      *(VPS vault `~/.ntrader/donchian/vault/Lab/results/donchian-*.{json,study.json,trades.csv}`;
+      gates from a stand-in `System/Gates.md` there, as the real one is on Allay's Mac.)*
+- [x] 5.2 Write the cross-market scorecard note (`Experiments/`, design D9 columns, D3 stated
       on every row, inconclusive where trades < 30); verify every number in it traces to a
       `get_scorecard` / `get_analysis` result, and hand the study status decisions to Allay.
+      *(`~/.ntrader/donchian/vault/Experiments/donchian-cross-market-scorecard.md`. No market
+      reached 30 OOS trades; CL shows no edge, AAPL leans edge, SPY/BTC weak, EURUSD blocked.)*
 
 ## Workflow follow-up
 
