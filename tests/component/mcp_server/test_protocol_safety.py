@@ -59,6 +59,15 @@ PINNED_TOOLS = frozenset(
         # phase 5a: portfolio from stored runs (no engine run, no gate)
         "get_sleeve_correlation",
         "run_portfolio_backtest",
+        # regime attribution phase 1: the stored regime calendar
+        "build_regime_calendar",
+        "get_regime_labels",
+        # regime attribution phase 2: stored regime profiles of runs
+        "run_regime_attribution",
+        # regime attribution phase 3: the stored detector scorecard
+        "get_regime_scorecard",
+        # regime attribution phase 6: the filter test, detector labels only
+        "run_regime_filter_test",
     }
 )
 #: The only tools whose names may say "session": they read, never manage one.

@@ -74,12 +74,14 @@ spec as ticks per side.
 ## Prices and ticks
 
 The data is FirstRate continuous, ratio-adjusted. Ratio adjustment moves historical prices
-off the exchange tick grid (ES shows `5922.58`), so the instrument's price increment is
-`10^-continuous_price_precision`, not the exchange tick. Fills and stops are **not** rounded
-to the real tick: rounding an adjusted price to a tick defined in unadjusted points would
-bias every older fill by a different amount, and the adjusted series has no "real" tick to
-round to. The real tick is kept on the instrument (`info["tick_size"]`) for live trading
-(M5), where prices are unadjusted.
+off the exchange tick grid (ES shows `5922.58`). The instrument's price increment is the
+root's exchange tick (`tick_size`: ES/NQ 0.25, CL 0.01, GC 0.1, ZN 1/64), padded to the
+series' `continuous_price_precision` (CL `0.010`) because Nautilus requires the increment's
+precision to equal the instrument's, and the bars' precision to match it. The bars keep their
+off-grid prices and still load; strategies snap the order prices they compute to the tick
+(BUY down, SELL up), and Nautilus' one-tick slippage (`prob_slippage`) is one real tick. A
+series too coarse to carry its tick (ES at 1 dp) is refused when the instrument is built.
+The tick is also in `info["tick_size"]` for live trading (M5), where prices are unadjusted.
 
 ## Sizing (in-repo strategies and external ones)
 

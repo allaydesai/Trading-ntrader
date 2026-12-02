@@ -56,6 +56,9 @@ NTrader is a comprehensive backtesting platform designed for traders, quants, an
   no IBKR fetch, no fake instruments: missing data fails fast with the fix
 - Research studies: a locked out-of-sample window, a counted trial budget, frozen candidates
   tested out-of-sample once, regime splits and a scorecard against the vault's gates
+- Regime attribution: a stored regime calendar and detector panel, a per-run regime profile
+  with fixed verdicts, multi-run combination and a filter test against random removal
+  ([guide](docs/agent/regime-attribution.md))
 - Paper loop: the exact `live create` / `live start` commands for a tested candidate, and a
   read-only weekly check of the session against the band its out-of-sample run sets
 - Every run records its git commit, dirty state and config hash
@@ -690,6 +693,70 @@ study (`get_analysis(kind="portfolio")`) and exported with it. A run that is not
 candidate's out-of-sample run is warned about, not refused; before a freeze a study may only
 bring its own in-sample runs. Phase 5b — an engine-backed multi-strategy backtest with shared
 capital and exposure limits, scan-driven universes, a portfolio gate — is not built.
+
+**Tools (regime attribution phase 1, the regime calendar):** `build_regime_calendar`,
+`get_regime_labels`. `build_regime_calendar` (default `SPY` in `firstrate-etf`) stores a
+versioned, append-only calendar in Postgres: ground-truth labels (hindsight wave legs at
+3 / 6 / 12 × ATR20, centred ranging and volatility) and detector labels (`sma200`, past data
+only, 272-session warm-up). A rebuild verifies the stored bar hashes, appends new sessions and
+fills ground-truth values once final; a changed definition is a new version.
+`get_regime_labels` reads labels by date, optionally as of an earlier build; ground-truth
+output is stamped "hindsight, not tradeable". See `docs/agent/regime-attribution.md`.
+
+**Tool (regime attribution phase 3, the detector panel):** detector version 2 is the default
+panel: `sma200`, `sma50`, `channel100` (close vs the 100-session range midpoint), `swing5`
+(higher highs and higher lows, swings confirmed 5 sessions later; mixed structure keeps the
+previous state) and `volatility` (20-session realised volatility vs its trailing 252-session
+median), with one shared 272-session warm-up. Version 1 (`sma200` alone) stays stored and
+reproducible. Whenever a version changes, `build_regime_calendar` grades each trend detector's
+lag-1 label against each ground-truth scale (agreement, median lag at turns, missed flips,
+flips per year; volatility on agreement only) and stores it; `get_regime_scorecard` reads it.
+On a version 2 calendar, `run_regime_attribution`'s detector families are each trend detector
+× `volatility` (4 buckets each).
+
+**Tool (regime attribution phase 2, the regime profile):** `run_regime_attribution` profiles
+1-10 stored mark-to-market runs against one stored calendar version (`label_set="detector"`,
+lag 1 by default, or `"ground_truth"`, which takes no lag). Per label family it reports the
+daily view (days, P&L and shares, annualised return and volatility, Sharpe, worst day, a 90%
+stationary-bootstrap interval on each bucket's mean daily return and on each regime-conditional
+difference, exposure, the reference's return and drift), the stop-rule outcome
+(`strong_dependence` / `no_dependence` / `insufficient_evidence`), a trade view, the
+with/counter-trend split and, for several runs, correlation overall and per bucket. Every
+family's P&L sums to the run's. The report is stored append-only (`regime_reports`) with the
+calendar version, build and `labels_hash`, so `calendar_version` + `as_of_build` rerun it
+exactly; `export_results(slug, regime_report=<id>)` writes `<slug>.regime.json` and
+`<slug>.regime.md`. `drift_scaling="position"` weights the drift by the position actually
+carried in (quantity × previous close / previous equity) instead of +1 / −1 / 0 by side.
+`report_version=2` adds each ground-truth run's stop-rule verdict over the single families
+and marks the scale × volatility cross exploratory (design.md Q16); the default is unchanged.
+`report_version=3` (phase 4) adds the fixed verdicts of the source spec's "Reading the
+results" (`reliable_loss_bucket`, `no_regime_harm`, `fragile_concentration`,
+`differences_are_noise`, `direction_gate_candidate`, `drift_not_edge`), each raw and
+Holm-corrected across the run's families (family-wise alpha 0.10), trade-view expectancy
+intervals, a trade-count reconciliation against `total_trades`, exploratory leads that never
+count, and for detector reports the panel (one row per trend definition; a verdict under ≥ 3
+of the 4 holds across definitions). A ground-truth version 3 call with
+`detector_report=<id>` (a stored detector version 3 report of the same runs and settings)
+adds the ground truth vs detector conclusion (`regime_irrelevant`, `regime_detectable`,
+`detected_too_late`) from the stored scorecard. `report_version=4` (phase 5) is version 3
+per run plus, for two or more runs, a `multi_run` block: an equal-risk combination (constant
+weights ∝ 1 / volatility over the full shared window, which is hindsight; `null` with
+`reason: "zero_volatility"` naming a run that never moved) profiled per family like a run,
+and `uncovered_regime` where two runs lose reliably in the same bucket. The combination's
+`reliable_loss` in `loss_buckets` is raw, uncorrected (no Holm correction).
+
+**Tool (regime attribution phase 6, the filter test):** `run_regime_filter_test(run_id,
+family, bucket, mode="half")` asks whether gating one **detector** bucket (a label bucket such
+as `sma200/volatility` `down/high`, or `counter_trend` / `with_trend` for a trend family)
+beats removing random days. It refuses `label_set="ground_truth"`. The run's labelled days are
+split in half by date; the bucket must be confirmed in the first half (interval entirely below
+zero), else it is filed and refused `bucket_not_confirmed`. The second half's bucket days are
+scaled ×0.5 (`half`) or ×0 (`off`), and the filtered Sharpe and max drawdown must both beat
+the 95th percentile of 1,000 seeded random removals of the same day count (runs of the first
+half's median spell length). A pass is `candidate` until another instrument or period passes
+(`rule`). Stored as `kind = filter_test` with its limits (no commission, intraday path or entry
+interaction; a pass still needs an engine run with the gate built in);
+`export_results(regime_report=<id>)` files it.
 
 A quick, unattributed check: `validate_config` → `submit_backtest` for the strategy and
 for `buy_and_hold` on the same window → `get_job` until both finish → `compare_runs` →

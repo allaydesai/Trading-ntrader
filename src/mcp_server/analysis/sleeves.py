@@ -14,9 +14,12 @@ from typing import Any
 from uuid import UUID
 
 import pandas as pd
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from src.core.regimes.attribution import TradeRecord
 from src.db.models.research import ResearchStudy
+from src.db.models.trade import Trade
 from src.db.repositories.equity_curve_repository import SyncEquityCurveRepository
 from src.db.repositories.research_repository import SyncResearchRepository
 from src.mcp_server.analysis.bars import daily_closes
@@ -94,6 +97,23 @@ def load_sleeves(
             )
         sleeves.append(Sleeve(run_id=run_id, run=run, equity=equity))
     return sleeves
+
+
+def load_trades(session: Session, sleeve: Sleeve) -> list[TradeRecord]:
+    """The run's stored trades as the regime profile and filter test read them, in entry
+    order (``order_side`` is the entry side; ``quantity`` unsigned)."""
+    stmt = (
+        select(
+            Trade.entry_timestamp, Trade.exit_timestamp, Trade.order_side, Trade.profit_loss,
+            Trade.quantity,
+        )
+        .where(Trade.backtest_run_id == sleeve.run.id)
+        .order_by(Trade.entry_timestamp, Trade.id)
+    )  # fmt: skip
+    return [
+        TradeRecord(entry, exit_, side, float(pnl or 0), abs(float(qty or 0)))
+        for entry, exit_, side, pnl, qty in session.execute(stmt).all()
+    ]
 
 
 def attribute(session: Session, sleeves: list[Sleeve]) -> list[str]:
