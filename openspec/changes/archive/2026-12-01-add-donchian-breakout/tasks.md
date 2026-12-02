@@ -97,9 +97,11 @@ Strategy work happens in the submodule (`src/core/strategies/custom/`, repo
       GBPUSD/USDJPY; no neighbourhood sweep (no new trials), so G2 reads the 21-trial grid
       neighbours; Monte Carlo is the pre-freeze run on the same source run. Breadth is `missing`
       for EURUSD and BTC (2 instruments).)*
-  - [ ] 4.5a EURUSD +/-20% neighbourhood sweep (9 trials, budget 21/30): **not run**. Allay ruled
+  - [x] 4.5a EURUSD +/-20% neighbourhood sweep (9 trials, budget 21/30): **not run**. Allay ruled
         no new trials for EURUSD after its delayed freeze, so its G2 neighbourhood check reads the
-        coarse 21-trial grid neighbours instead. Left open for his decision.
+        coarse 21-trial grid neighbours instead.
+        *(Won't do (2026-12-02, Allay): EURUSD shows no edge OOS (-2.5%, Sharpe -0.26, PF 0.61,
+        WFE -0.68); recommended rejected. Sweep not run; trial budget stays 21/30.)*
 - [x] 4.6 Per study: `run_portfolio_backtest` for the basket view; verify a 'portfolio'
       analysis is stored (`get_analysis(kind='portfolio')`).
       *(Stored for all five; EURUSD's after PR #100 fixed FX bar reads. Pooled OOS trades: AAPL 85,
@@ -127,4 +129,5 @@ Strategy work happens in the submodule (`src/core/strategies/custom/`, repo
       `openspec/specs/donchian-breakout-strategy/` matches the code.
       *(Strategies PR #11 and NTrader PR #98 merged; scorecard filed. Archived by hand in the
       research PR (no OpenSpec CLI on the VPS), as add-regime-attribution was in #97, with 4.5a
-      open by ruling, as regime archived with 1.14/1b.4 open.)*
+      open by ruling, as regime archived with 1.14/1b.4 open. 4.5a since closed as won't-do,
+      2026-12-02.)*
