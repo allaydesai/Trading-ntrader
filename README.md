@@ -23,6 +23,11 @@ NTrader is a comprehensive backtesting platform designed for traders, quants, an
 - **Built-in examples:**
   - SMA Crossover (classic moving average crossover)
   - SMA Momentum (golden/death cross detection)
+- **Private strategies** (submodule `src/core/strategies/custom/`): RSI mean reversion,
+  Connors RSI, Apolo RSI, Bollinger reversal, Riptide pullback, and the `donchian_breakout`
+  daily channel breakout with a close-checked ATR stop, which trades stocks, ETFs, futures,
+  FX and crypto (`configs/donchian_*.yaml`; rules and smoke runs:
+  `docs/agent/donchian-breakout.md`)
 - **Custom strategy support** via `src/core/strategies/custom/` directory
 - Auto-discovery of strategies using `@register_strategy` decorator
 
@@ -277,7 +282,9 @@ uv run python -m src.cli.main backtest run --symbol BTC --catalog kraken-crypto 
 `NQ`, `CL`, `GC` or `ZN`). Commission is the spec's per-contract rate per side, margin is the
 spec's dollars per contract and an order over free margin is denied, and `sma_crossover` and
 `buy_and_hold` size in whole contracts by notional (`qty x price x multiplier`), so $100k of
-ES (about $350k a contract) places no order. To trade a fixed size, pass `--contracts N`
+ES (about $350k a contract) places no order. `donchian_breakout` sizes whole contracts by
+USD risk, long and short (`configs/donchian_futures.yaml`). To trade a fixed size, pass
+`--contracts N`
 (futures only; `sma_crossover`, or `contracts:` in a config file's `config:` section):
 
 ```bash
@@ -299,7 +306,7 @@ account is USD: P&L is converted at the exit rate, IB's 0.2 bp commission (USD 2
 order) and a modelled half-spread per side are charged in USD, margin is 3% of notional, and
 `sma_crossover`/`buy_and_hold`, `riptide` and `bollinger_reversal` size in base units by USD
 notional or USD risk (`configs/riptide_fx.yaml`, `configs/bollinger_fx.yaml`; other strategies
-are not ported). `--units N` trades exactly N base units per entry (100,000 = 1 lot; FX only,
+are not ported), as does `donchian_breakout`, long and short (`configs/donchian_fx.yaml`). `--units N` trades exactly N base units per entry (100,000 = 1 lot; FX only,
 strategies with a `units` setting), `--spread-pips X` overrides the pair's modelled spread
 (part of the run's config hash):
 
@@ -320,7 +327,8 @@ and volatility annualise on 365 days. Positions are fractional coin units: `sma_
 `buy_and_hold` floor their USD budget to the coin's 1e-8 increment (USD 10,000 of BTC at 78,000
 is 0.12820512 BTC) and place no order under Kraken's minimum; `riptide` and
 `bollinger_reversal` size the same way by USD notional or USD risk, long-only
-(`configs/riptide_crypto.yaml`, `configs/bollinger_crypto.yaml`, both on 1-day bars; other
+(`configs/riptide_crypto.yaml`, `configs/bollinger_crypto.yaml`, both on 1-day bars), as does
+`donchian_breakout` (`configs/donchian_crypto.yaml`; its short breakouts are skipped; other
 strategies are not ported). `--units X` trades exactly X coins
 per entry: a decimal on the increment and at or above the coin's minimum (BTC 0.00006); for
 example `--units 0.25`. Anything else exits 2. `backtest show`, `report`, `history`,

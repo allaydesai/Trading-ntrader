@@ -114,6 +114,7 @@ Read the topic doc for your area of work:
 | Spot FX pairs, instruments, USD conversion | `docs/agent/fx-backtesting.md` |
 | FX end-to-end QA (2026-11-23): results, hand checks, open questions | `docs/agent/fx-qa-2026-11-23.md` |
 | Spot crypto (Kraken): coin specs, instruments, account model | `docs/agent/crypto-backtesting.md` |
+| `donchian_breakout` rules, configs, per-asset smoke runs | `docs/agent/donchian-breakout.md` |
 | Web UI, HTMX, templates, charts | `docs/agent/web-ui.md` |
 | Database, repositories, persistence | `docs/agent/persistence.md` |
 | Regime calendar and attribution (versions, labels, hindsight rules) | `docs/agent/regime-attribution.md` |
