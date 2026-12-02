@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import yaml
 from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.enums import OrderSide, OrderStatus, OrderType
 from nautilus_trader.model.events import OrderDenied, OrderRejected
@@ -194,7 +195,8 @@ async def test_eurusd_shorts_whole_base_units_with_shorts_on() -> None:
 
     _assert_market_orders_filled_on_the_signal_bar(run)
     closes = _closes(run)
-    half_spread = get_pair_spec("EURUSD").typical_spread_pips * Decimal("0.0001") / 2
+    spec = get_pair_spec("EURUSD")
+    half_spread = spec.typical_spread_pips * spec.pip_size / 2
     for order in run.orders:
         assert abs(Decimal(str(order.avg_px)) - closes[order.ts_init]) <= half_spread
     entries = _entries(run)
@@ -227,9 +229,19 @@ async def test_btc_never_shorts_and_buys_fractional_coins() -> None:
     assert run.shorts_skipped >= 1
 
 
-def test_fixture_ids_match_the_shipped_configs() -> None:
-    """The ids these runs use are the ones configs/donchian_*.yaml name."""
-    assert str(_cl()[0].id) == "CL.NYMEX"
-    assert str(_eurusd()[0].id) == "EUR/USD.IDEALPRO"
-    assert str(_btc()[0].id) == "BTC/USD.KRAKEN"
-    assert _aapl()[0].id == InstrumentId.from_str("AAPL.NASDAQ")
+@pytest.mark.parametrize(
+    "build,config",
+    [
+        (_aapl, "donchian_breakout"),
+        (_cl, "donchian_futures"),
+        (_eurusd, "donchian_fx"),
+        (_btc, "donchian_crypto"),
+    ],
+)
+def test_fixture_ids_match_the_shipped_configs(build, config) -> None:
+    """The instrument and bar type these runs use are the ones configs/donchian_*.yaml name."""
+    instrument, bars = build()
+    path = Path(__file__).resolve().parents[3] / "configs" / f"{config}.yaml"
+    section = yaml.safe_load(path.read_text())["config"]
+    assert instrument.id == InstrumentId.from_str(section["instrument_id"])
+    assert str(bars[0].bar_type) == section["bar_type"]
