@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 
+from src.mcp_server.errors import ToolFailure
 from src.mcp_server.studies import candidates, references
 from src.mcp_server.studies.split import Split
 from src.services.provenance import RunProvenance
@@ -101,3 +102,59 @@ def test_fx_and_last_hashes_do_not_depend_on_the_snapshot_spelling():
 def test_an_fx_run_is_reproduced_with_the_bare_timeframe():
     spec = references._reproducible_spec(_run("EURUSD", "1-DAY-MID"))
     assert spec.timeframe == "1-DAY"
+
+
+def _create(tmp_path, monkeypatch, symbol: str, timeframe: str):
+    """``create_study`` up to its data check; the coverage stub has daily bars for any symbol."""
+    from src.mcp_server import validation
+    from src.mcp_server.settings import McpSettings
+    from src.mcp_server.studies import lifecycle
+    from src.mcp_server.studies.spec import build_study_spec
+
+    span = {"start": "2000-01-03T00:00:00+00:00", "start_is_exact": True,
+            "end": "2026-05-01T00:00:00+00:00", "bars": 6000}  # fmt: skip
+    monkeypatch.setattr(
+        validation,
+        "catalog_availability",
+        lambda s, c: {
+            "symbol": s,
+            "catalog": c,
+            "backtestable": True,
+            "timeframes": {"1-DAY": span},
+        },
+    )
+    reached = {}
+
+    def stop_before_the_database(spec, settings):
+        reached["timeframe"] = spec.timeframe
+        raise RuntimeError("data check passed")
+
+    monkeypatch.setattr(lifecycle, "_pass_criteria", stop_before_the_database)
+    settings = McpSettings(_env_file=None, jobs_dir=tmp_path / "jobs", vault_path=tmp_path)
+    spec = build_study_spec(
+        slug="fx-study", title="t", hypothesis="h", strategy="sma_crossover", symbols=[symbol],
+        timeframe=timeframe, catalog="firstrate-fx",
+        in_sample_start=date(2015, 1, 1), in_sample_end=date(2020, 12, 31),
+        out_of_sample_start=date(2021, 1, 1), out_of_sample_end=date(2023, 12, 31),
+        param_space={"fast_period": {"values": [5, 10]}}, trial_budget=3,
+    )  # fmt: skip
+    return lambda: lifecycle.create_study(settings, spec), reached
+
+
+def test_a_study_asking_for_bars_its_symbol_lacks_is_refused(tmp_path, monkeypatch):
+    create, _ = _create(tmp_path, monkeypatch, "AAPL", "1-DAY-MID")
+    with pytest.raises(ToolFailure) as caught:
+        create()
+    assert caught.value.code == "data_check_failed"
+    assert [e["code"] for e in caught.value.details["errors"]] == ["price_type_mismatch"]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "timeframe"),
+    [("EURUSD", "1-DAY-MID"), ("EURUSD", "1-DAY"), ("AAPL", "1-DAY-LAST"), ("AAPL", "1-DAY")],
+)
+def test_a_matching_or_bare_timeframe_is_stored_bare(tmp_path, monkeypatch, symbol, timeframe):
+    create, reached = _create(tmp_path, monkeypatch, symbol, timeframe)
+    with pytest.raises(RuntimeError, match="data check passed"):
+        create()
+    assert reached["timeframe"] == "1-DAY"
