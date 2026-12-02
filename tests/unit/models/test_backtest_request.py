@@ -341,3 +341,47 @@ class TestBacktestRequestFillModel:
         assert request.bar_type == "1-DAY-MID"
         assert request.start_date.year == 2015 and request.end_date.year == 2025
         assert request.starting_balance == request.strategy_config["portfolio_value"]
+
+
+class TestDonchianBreakoutConfigs:
+    """The shipped ``donchian_breakout`` configs (change ``add-donchian-breakout``, task 3.2)."""
+
+    CONFIGS = {
+        # name: (symbol, instrument_id, bar_type, allow_short, start year)
+        "donchian_breakout": ("AAPL", "AAPL.NASDAQ", "1-DAY-LAST", False, 2010),
+        "donchian_futures": ("CL", "CL.NYMEX", "1-DAY-LAST", True, 2010),
+        "donchian_fx": ("EUR/USD", "EUR/USD.IDEALPRO", "1-DAY-MID", True, 2010),
+        "donchian_crypto": ("BTC/USD", "BTC/USD.KRAKEN", "1-DAY-LAST", False, 2014),
+    }
+
+    @pytest.mark.parametrize("name", sorted(CONFIGS))
+    def test_each_config_runs_its_lead_on_daily_bars_with_the_d9_window(self, name):
+        symbol, instrument_id, bar_type, allow_short, start_year = self.CONFIGS[name]
+        request = BacktestRequest.from_yaml_file(f"configs/{name}.yaml", persist=False)
+        assert (request.symbol, request.instrument_id) == (symbol, instrument_id)
+        assert request.bar_type == bar_type
+        # YAML mode labels the run by class name ("donchianbreakout"), as for every config;
+        # the research server and `--strategy` use the registry name (design D10).
+        assert request.strategy_path.endswith("donchian_breakout:DonchianBreakout")
+        assert (request.start_date.year, request.end_date.year) == (start_year, 2021)
+        assert request.strategy_config["allow_short"] is allow_short  # design D2
+        assert request.starting_balance == request.strategy_config["portfolio_value"]
+
+    @pytest.mark.parametrize("name", sorted(CONFIGS))
+    def test_each_config_fills_at_the_signal_bars_close(self, name):
+        """Design D3: the default fill model; ``gap_aware`` would move fills to the next open."""
+        request = BacktestRequest.from_yaml_file(f"configs/{name}.yaml", persist=False)
+        assert request.fill_model == "default"
+
+    @pytest.mark.parametrize("name", sorted(CONFIGS))
+    def test_each_config_validates_with_the_design_d8_defaults(self, name):
+        models = pytest.importorskip(
+            "src.core.strategies.custom.models", reason="private strategies submodule"
+        )
+        with open(f"configs/{name}.yaml") as f:
+            config = yaml.safe_load(f)["config"]
+        params = models.DonchianBreakoutParameters.model_validate(
+            {k: v for k, v in config.items() if k not in ("instrument_id", "bar_type")}
+        )
+        defaults = models.DonchianBreakoutParameters().model_dump(exclude={"allow_short"})
+        assert params.model_dump(exclude={"allow_short"}) == defaults

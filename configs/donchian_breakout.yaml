@@ -1,0 +1,42 @@
+# configs/donchian_breakout.yaml
+# Donchian channel breakout with a close-checked ATR stop (Turtle system 2 defaults), daily
+# LAST bars. Rules and the per-asset-class smoke runs: docs/agent/donchian-breakout.md.
+#
+#   backtest run configs/donchian_breakout.yaml --catalog firstrate-stocks --no-persist
+#   backtest run configs/donchian_breakout.yaml --catalog firstrate-etf --symbol SPY
+#   (futures, FX and crypto: configs/donchian_futures.yaml, donchian_fx.yaml,
+#   donchian_crypto.yaml)
+#
+# Execution (design D3, Allay's ruling of 2026-11-26): every order is a MARKET order sent from
+# on_bar on the signal bar, so the default fill model fills it at that bar's CLOSE, a proxy
+# for entering a few minutes before the close. Do not set `backtest.fill_model: gap_aware`
+# here: it would move every fill to the next bar's open, which is not the rule this strategy
+# is studied under. The vault's G0 "next bar" wording is waived for this strategy.
+#
+# Stops (design D4): the stop is `stop_atr_mult x ATR` from the entry close, fixed at entry,
+# snapped to the instrument's tick and CHECKED ON EACH CLOSE (no resting stop order). An
+# intrabar breach that recovers by the close is not stopped out; a close far past the stop
+# loses more than `max_risk_pct`.
+#
+# Sizing (design D6): `max_risk_pct` of `portfolio_value` over the stop distance, in whole
+# shares (0 shares = no order), capped at `max_position_pct` of `portfolio_value` in notional.
+strategy_path: "src.core.strategies.custom.donchian_breakout:DonchianBreakout"
+config_path: "src.core.strategies.custom.donchian_breakout:DonchianBreakoutConfig"
+
+config:
+  instrument_id: "AAPL.NASDAQ"
+  bar_type: "AAPL.NASDAQ-1-DAY-LAST-EXTERNAL"
+
+  portfolio_value: 1000000   # Should match backtest.initial_capital (USD); static, not compounding
+  entry_lookback: 55         # Enter on a close beyond the prior 55 bars' high (low)
+  exit_lookback: 20          # Exit on a close beyond the prior 20 bars' opposite extreme (< entry)
+  atr_period: 20             # ATR for the stop, read on the entry bar
+  stop_atr_mult: 2.0         # Stop 2 x ATR from the entry close, fixed at entry
+  max_risk_pct: 1.0          # USD 10,000 lost at the stop level
+  max_position_pct: 100.0    # Notional cap: at most 100% of portfolio_value per position
+  allow_short: false         # Long-only on stocks and ETFs (design D2)
+
+backtest:
+  start_date: "2010-01-01"
+  end_date: "2021-12-31"
+  initial_capital: 1000000

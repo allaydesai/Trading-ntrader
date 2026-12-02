@@ -1,0 +1,37 @@
+# configs/donchian_futures.yaml
+# donchian_breakout on a continuous futures series, daily LAST bars from `firstrate-futures`
+# (CL; ES, NQ, GC, ZN with --symbol). Rules, execution model and smoke runs:
+# configs/donchian_breakout.yaml and docs/agent/donchian-breakout.md.
+#
+#   backtest run configs/donchian_futures.yaml --catalog firstrate-futures --no-persist
+#   backtest run configs/donchian_futures.yaml --catalog firstrate-futures --symbol ES
+#   backtest run configs/donchian_futures.yaml --catalog firstrate-futures --contracts 1
+#
+# Futures differences from equities:
+# - Shorts on (design D2): a close below the prior 55-bar low sells short.
+# - Risk sizing in whole contracts: `max_risk_pct` of `portfolio_value` over
+#   (stop distance x multiplier), floored; under one contract places no order. The notional
+#   cap is price x multiplier. `contracts: N` (or `--contracts N`) trades exactly N.
+# - The stop level sits on the contract's exchange tick (CL 0.01, ES 0.25, ZN 1/64).
+# - Per-contract commission and initial margin from src/services/futures/contract_specs.yaml;
+#   an entry whose margin exceeds the free balance is denied.
+strategy_path: "src.core.strategies.custom.donchian_breakout:DonchianBreakout"
+config_path: "src.core.strategies.custom.donchian_breakout:DonchianBreakoutConfig"
+
+config:
+  instrument_id: "CL.NYMEX"
+  bar_type: "CL.NYMEX-1-DAY-LAST-EXTERNAL"
+
+  portfolio_value: 1000000   # Should match backtest.initial_capital (USD)
+  entry_lookback: 55
+  exit_lookback: 20
+  atr_period: 20
+  stop_atr_mult: 2.0
+  max_risk_pct: 1.0          # USD 10,000 lost at the stop level
+  max_position_pct: 100.0    # Notional cap (price x multiplier x contracts)
+  allow_short: true
+
+backtest:
+  start_date: "2010-01-01"
+  end_date: "2021-12-31"
+  initial_capital: 1000000
