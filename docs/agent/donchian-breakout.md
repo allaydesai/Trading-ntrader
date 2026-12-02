@@ -14,7 +14,8 @@ OpenSpec change `openspec/changes/add-donchian-breakout/` (D1-D10).
   `DonchianChannel`). No order until both the channel and the ATR are full.
 - **Exit:** a long closes on a close below the lowest low of the prior `exit_lookback` bars,
   or at/through its stop; a short mirrors both. A bar that closes a position does not also
-  open one (D7), so a reversal comes at most one bar later.
+  open one (D7). A reversal is not guaranteed on the next bar: that bar's entry channel
+  includes the exit bar, so it must close beyond the exit bar's extreme as well.
 - **Stop (D4):** `stop_atr_mult x ATR(atr_period)` from the entry close, read on the entry
   bar and fixed. It sits on the instrument's tick (a long's stop is a SELL price and snaps
   up, a short's is a BUY price and snaps down) and is **checked against each close**; no stop
@@ -32,7 +33,8 @@ OpenSpec change `openspec/changes/add-donchian-breakout/` (D1-D10).
   `--units` on the CLI) trade exactly that size. `portfolio_value` is static, not
   compounding.
 - **Spot crypto never shorts:** with `allow_short` on, a short breakout is skipped and logged
-  once; it is never sent to be denied `CRYPTO_SPOT_NO_SHORT`.
+  once; it is never sent to be denied `CRYPTO_SPOT_NO_SHORT`. The skip count reported on stop
+  counts flat bars closing under the channel, so one breakdown can count several times.
 - **Lifecycle hooks place no orders:** a run that ends in a position leaves it open.
 
 ## Parameters and defaults (D8)

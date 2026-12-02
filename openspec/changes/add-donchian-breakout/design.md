@@ -94,10 +94,11 @@ override both.
 ### D7. No reversal on an exit bar
 
 A bar that closes a position does not also open one (spec). This keeps one order per bar and
-avoids a same-bar close-and-reverse that the crypto account and the NETTING position model
-would both have to reconcile. Since `exit_lookback < entry_lookback`, an opposite N-day
-breakout always also breaks the M-day exit channel, so the reversal is taken at most one bar
-late, on the next bar's re-check.
+avoids a same-bar close-and-reverse that the crypto account and the HEDGING backtest venue
+(where an opposite entry opens a second position rather than netting) would both have to
+reconcile. The reversal is not guaranteed on the next bar: the next bar's entry channel
+includes the exit bar, so it enters only if it closes beyond that bar's extreme too
+(corrected 2026-12-01; the earlier "at most one bar late" claim did not hold).
 
 ### D8. Defaults
 
