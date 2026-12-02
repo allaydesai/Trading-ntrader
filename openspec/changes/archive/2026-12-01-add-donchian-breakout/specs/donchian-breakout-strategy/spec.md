@@ -84,12 +84,14 @@ that closes a position SHALL NOT also open one.
 - **THEN** only the close is submitted on that bar; a new entry can come on a later bar
 
 ### Requirement: Risk-based sizing with a notional cap
-An entry SHALL be sized so an exit at the stop level loses `max_risk_pct` of
+An entry SHALL be sized so an exit at the stop level loses at most `max_risk_pct` of
 `portfolio_value` (a close beyond the stop exits at that close and loses more), in the
 instrument's own unit (whole shares, whole futures contracts, FX base units, fractional coins
-floored to the size increment), and SHALL NOT exceed `max_position_pct` of `portfolio_value`
-in USD notional. A size of zero SHALL submit no order. `contracts` (futures) or `units` (FX,
-crypto) SHALL trade exactly that size instead.
+floored to the size increment). That risk size SHALL then be reduced, if needed, so the entry
+does not exceed `max_position_pct` of `portfolio_value` in USD notional; when the cap or the
+size increment binds, the loss at the stop is below the risk budget. A size of zero SHALL
+submit no order. `contracts` (futures) or `units` (FX, crypto) SHALL trade exactly that size
+instead, overriding both the risk budget and the notional cap (design D6).
 
 #### Scenario: equity risk size
 - **WHEN** `portfolio_value` is 1,000,000, `max_risk_pct` is 1, the close is 100.00 and the
