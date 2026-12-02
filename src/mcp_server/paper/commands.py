@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from src.mcp_server.errors import ToolFailure
+from src.services.fx.symbols import DEFAULT_PRICE_TYPE, price_type_of, with_price_type
 
 CLI = "uv run python -m src.cli.main live"
 #: ``live create`` refuses longer names; ``trading_sessions.name`` holds no more.
@@ -33,9 +34,19 @@ def param_value(value: Any) -> str | None:
 
 
 def live_bar_type(instrument_id: str, bar_spec: str) -> str:
-    """The live bar type: the instrument, the run's bar spec, from the broker's own bars."""
-    spec = bar_spec if bar_spec.endswith("-LAST") else f"{bar_spec}-LAST"
-    return f"{instrument_id}-{spec}-EXTERNAL"
+    """The live bar type: the instrument, the run's bar spec, from the broker's own bars.
+
+    Paper sessions trade LAST bars only; a MID (FX) or BID/ASK spec is refused, not mangled.
+    """
+    price_type = price_type_of(bar_spec)
+    if price_type not in (None, DEFAULT_PRICE_TYPE):
+        raise ToolFailure(
+            "paper_price_type_unsupported",
+            f"The run used {price_type} bars ({bar_spec}); paper sessions trade LAST bars only.",
+            fix="Paper trading is for equity, ETF and futures candidates; an FX candidate "
+            "cannot be handed to a paper session yet.",
+        )
+    return f"{instrument_id}-{with_price_type(bar_spec, DEFAULT_PRICE_TYPE)}-EXTERNAL"
 
 
 def check_name(name: str, *, taken: set[str]) -> str:

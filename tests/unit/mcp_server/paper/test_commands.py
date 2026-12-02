@@ -96,6 +96,14 @@ def test_the_live_bar_type_is_the_instrument_and_the_runs_bar_spec_from_external
     assert live_bar_type("SPY.ARCA", "5-MINUTE") == "SPY.ARCA-5-MINUTE-LAST-EXTERNAL"
 
 
+@pytest.mark.parametrize("spec", ["1-DAY-MID", "1-hour-bid", "1-DAY-ASK"])
+def test_a_non_last_bar_spec_is_refused_not_mangled(spec):
+    # Paper sessions trade LAST bars only; an FX candidate's MID spec has no live bar type
+    with pytest.raises(ToolFailure) as caught:
+        live_bar_type("EUR/USD.IDEALPRO", spec)
+    assert caught.value.code == "paper_price_type_unsupported"
+
+
 def test_the_name_limit_is_the_session_table_column():
     assert TradingSession.__table__.c.name.type.length == MAX_NAME
 

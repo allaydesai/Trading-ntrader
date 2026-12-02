@@ -7,7 +7,7 @@ from src.mcp_server.catalogs import SUPPORTED_TIMEFRAMES, catalog_availability
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.request import BacktestSpec, ResolvedRequest, resolve
 from src.mcp_server.strategies import default_sources, resolve_strategy
-from src.services.fx.symbols import conversion_ticker, fx_ticker
+from src.services.fx.symbols import conversion_ticker, fx_ticker, without_price_type
 from src.services.sizing_overrides import coin_for_symbol
 
 
@@ -19,7 +19,7 @@ def _window_problems(
     spec: BacktestSpec, coverage: dict[str, Any]
 ) -> tuple[list[ToolFailure], list[str]]:
     """Errors and warnings from comparing the requested window with the data's span."""
-    timeframe = spec.timeframe.strip().upper().removesuffix("-LAST")
+    timeframe = without_price_type(spec.timeframe)
     if timeframe not in SUPPORTED_TIMEFRAMES:
         return [], []  # resolve() already reports the unsupported timeframe
     span = coverage["timeframes"].get(timeframe)
@@ -70,7 +70,7 @@ def _conversion_problems(spec: BacktestSpec, coverage: dict[str, Any]) -> list[T
     """
     ticker, catalog = coverage["symbol"], coverage["catalog"]
     pair = conversion_ticker(ticker)
-    timeframe = spec.timeframe.strip().upper().removesuffix("-LAST")
+    timeframe = without_price_type(spec.timeframe)
     if pair is None or timeframe not in coverage["timeframes"]:
         return []
     first, last = _days(coverage["timeframes"][timeframe])

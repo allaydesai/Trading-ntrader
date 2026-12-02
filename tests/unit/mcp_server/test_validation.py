@@ -212,3 +212,38 @@ def test_a_cross_whose_conversion_pair_is_missing_is_refused(fx_availability):
 def test_a_usd_quoted_pair_needs_no_conversion_check(fx_availability):
     del fx_availability["GBPUSD"]
     assert validation.validate(_fx_spec("EURUSD"), default_catalog="")["errors"] == []
+
+
+def test_a_mid_timeframe_is_checked_against_coverage(fx_availability):
+    spec = _fx_spec("EURUSD").model_copy(
+        update={"timeframe": "1-HOUR-MID", "start": date(2010, 1, 1), "end": date(2011, 1, 1)}
+    )
+    [error] = validation.validate(spec, default_catalog="")["errors"]
+    assert error["code"] == "window_outside_coverage"
+
+
+def test_a_price_type_the_instrument_does_not_have_is_refused(fx_availability):
+    spec = _fx_spec("EURUSD").model_copy(update={"timeframe": "1-HOUR-BID"})
+    [error] = validation.validate(spec, default_catalog="")["errors"]
+    assert error["code"] == "price_type_mismatch"
+    assert "MID" in error["message"] and "BID" in error["message"]
+
+
+def test_an_equity_asked_for_mid_bars_is_refused(availability):
+    [error] = validation.validate(_spec(timeframe="1-DAY-MID"), default_catalog="")["errors"]
+    assert error["code"] == "price_type_mismatch"
+
+
+def test_an_equity_asked_for_last_bars_is_accepted(availability):
+    assert validation.validate(_spec(timeframe="1-DAY-LAST"), default_catalog="")["ok"]
+
+
+def test_an_fx_pair_asked_for_mid_bars_is_accepted(fx_availability):
+    spec = _fx_spec("EURUSD").model_copy(update={"timeframe": "1-HOUR-MID"})
+    assert validation.validate(spec, default_catalog="")["errors"] == []
+
+
+def test_an_fx_pair_asked_for_last_bars_still_reads_mid_as_before(fx_availability):
+    spec = _fx_spec("EURUSD").model_copy(update={"timeframe": "1-HOUR-LAST"})
+    result = validation.validate(spec, default_catalog="")
+    assert result["errors"] == [] and result["resolved"]["bar_type"] == "1-HOUR-MID"

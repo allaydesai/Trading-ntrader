@@ -18,6 +18,7 @@ import anyio
 from src.db.models.research import ResearchStudy
 from src.db.repositories.research_repository import SyncResearchRepository
 from src.db.session_sync import get_sync_session
+from src.mcp_server.catalogs import require_price_type
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.jobs import service
 from src.mcp_server.jobs.runner import JobRunner
@@ -28,6 +29,7 @@ from src.mcp_server.studies.lifecycle import load_study
 from src.mcp_server.studies.spec import outside_space
 from src.mcp_server.studies.split import Split, require_in_sample
 from src.mcp_server.tools import build_spec
+from src.services.fx.symbols import without_price_type
 
 #: Called with the locked study and its repository before a job is reserved.
 LockedCheck = Callable[[SyncResearchRepository, ResearchStudy], None]
@@ -172,7 +174,7 @@ def prepare_in_sample(
                 f"{symbol} is not one of the study's symbols ({', '.join(study.symbols)}).",
                 fix="Use a study symbol; submit_breadth runs untuned symbols.",
             )
-        bare_timeframe = timeframe and timeframe.upper().removesuffix("-LAST")
+        bare_timeframe = timeframe and without_price_type(timeframe)
         _same(bare_timeframe, study.timeframe, "timeframe", study)
         _same(catalog, study.catalog, "catalog", study)
         split = Split.of(study)
@@ -193,6 +195,8 @@ def prepare_in_sample(
         warnings = outside_space(study.param_space, params)
         slug = study.slug
     payload = service.prepare_backtest(spec, default_catalog=spec.catalog or "")
+    if timeframe:  # the study's bare timeframe ran; a given suffix must match its bars
+        require_price_type(timeframe, payload["resolved"]["bar_type"], symbol, spec.catalog or "")
     payload["study"] = {"slug": slug, "role": "in_sample"}
     job = StudyJob(
         study=slug,

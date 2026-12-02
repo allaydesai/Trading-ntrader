@@ -53,6 +53,18 @@ def test_timeframe_spec():
     assert set(SUPPORTED_TIMEFRAMES) == {"1-DAY", "1-HOUR", "30-MINUTE", "5-MINUTE", "1-MINUTE"}
 
 
+@pytest.mark.parametrize("given", ["1-DAY-LAST", "1-DAY-MID", "1-day-bid", "1-DAY-ASK"])
+def test_timeframe_spec_accepts_any_price_type_suffix(given):
+    # The LAST spec; resolve() switches an FX row to MID bars (M5)
+    assert timeframe_spec(given) == "1-DAY-LAST"
+
+
+def test_timeframe_spec_refuses_an_unknown_suffix():
+    with pytest.raises(ToolFailure) as exc:
+        timeframe_spec("1-DAY-FOO")
+    assert exc.value.code == "unsupported_timeframe"
+
+
 def test_unsupported_timeframe():
     with pytest.raises(ToolFailure) as exc:
         timeframe_spec("1-WEEK")

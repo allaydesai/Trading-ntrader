@@ -18,17 +18,21 @@ from src.db.session_sync import get_sync_session
 from src.mcp_server.errors import ToolFailure
 from src.services.firstrate.catalog_manager import CatalogManager
 from src.services.firstrate.metadata_service import MetadataService
+from src.services.fx.symbols import DEFAULT_PRICE_TYPE, price_type_of, without_price_type
 from src.services.metadata.backtestable import non_backtestable_reason
 
 #: Timeframes the MCP accepts: exactly those instrument metadata tracks coverage for.
 SUPPORTED_TIMEFRAMES: dict[str, ExplorerTimeframe] = {
-    tf.bar_type_spec.removesuffix("-LAST"): tf for tf in ExplorerTimeframe
+    without_price_type(tf.bar_type_spec): tf for tf in ExplorerTimeframe
 }
 
 
 def timeframe_spec(timeframe: str) -> str:
-    """``"1-DAY"`` → ``"1-DAY-LAST"``; refuses timeframes without metadata coverage."""
-    key = timeframe.strip().upper().removesuffix("-LAST")
+    """``"1-DAY"`` (or ``"1-DAY-MID"``) → ``"1-DAY-LAST"``; refuses timeframes without coverage.
+
+    Always the LAST spec: ``resolve`` and ``read_bars`` switch an FX row to MID bars (M5).
+    """
+    key = without_price_type(timeframe)
     if key not in SUPPORTED_TIMEFRAMES:
         raise ToolFailure(
             "unsupported_timeframe",
@@ -36,6 +40,23 @@ def timeframe_spec(timeframe: str) -> str:
             fix=f"Use one of: {', '.join(SUPPORTED_TIMEFRAMES)}.",
         )
     return SUPPORTED_TIMEFRAMES[key].bar_type_spec
+
+
+def require_price_type(timeframe: str, bar_type_spec: str, symbol: str, catalog: str) -> None:
+    """Refuse a timeframe naming a price type other than the bars the instrument has.
+
+    ``1-DAY`` lets the server pick (LAST, or MID for an FX row). ``-LAST`` is the historical
+    default spelling and stays accepted for every row (an FX row has always read MID for it);
+    ``1-DAY-MID`` on an equity, or any BID/ASK, would otherwise run silently on other bars.
+    """
+    given, actual = price_type_of(timeframe), price_type_of(bar_type_spec)
+    if given not in (None, DEFAULT_PRICE_TYPE) and given != actual:
+        raise ToolFailure(
+            "price_type_mismatch",
+            f"'{symbol}' has {actual} bars in '{catalog}', not {given}.",
+            fix=f"Pass the bare timeframe ({without_price_type(timeframe)}); the server picks "
+            "LAST bars, or MID for an FX pair.",
+        )
 
 
 def _iso(value: Any) -> str | None:

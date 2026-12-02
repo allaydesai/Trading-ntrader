@@ -18,6 +18,7 @@ from src.mcp_server.studies.split import Split, check_split
 from src.mcp_server.studies.status import move, touch
 from src.mcp_server.studies.views import study_view, summary_view
 from src.mcp_server.validation import validate
+from src.services.fx.symbols import without_price_type
 
 #: Status changes update_study accepts, and the statuses each may leave from.
 #: ``active`` resumes a parked study at the status it was parked from.
@@ -39,8 +40,12 @@ def load_study(repo: SyncResearchRepository, key: str, *, for_update: bool = Fal
     return study
 
 
-def _check_data(spec: StudySpec, strategy: str, catalog: str) -> list[str]:
-    """Every symbol must have bars for the in-sample window; returns the warnings."""
+def _check_data(spec: StudySpec, strategy: str, catalog: str, timeframe: str) -> list[str]:
+    """Every symbol must have bars for the in-sample window; returns the warnings.
+
+    ``timeframe`` is the one asked for, price type and all, so a ``-MID`` request on a symbol
+    without MID bars is refused here rather than stored bare and run on LAST bars.
+    """
     errors, warnings = [], []
     for symbol in spec.symbols:
         check = validate(
@@ -49,7 +54,7 @@ def _check_data(spec: StudySpec, strategy: str, catalog: str) -> list[str]:
                 symbol=symbol,
                 start=spec.in_sample_start,
                 end=spec.in_sample_end,
-                timeframe=spec.timeframe,
+                timeframe=timeframe,
                 catalog=catalog,
                 starting_balance=spec.starting_balance,
             ),
@@ -130,14 +135,15 @@ def create_study(settings: McpSettings, spec: StudySpec) -> dict[str, Any]:
         raise ToolFailure(
             "no_catalog", "No catalog given and the server has no default.", fix="Pass catalog."
         )
+    requested = spec.timeframe
     spec = spec.model_copy(
         update={
             "symbols": list(dict.fromkeys(s.strip().upper() for s in spec.symbols)),
-            "timeframe": timeframe_spec(spec.timeframe).removesuffix("-LAST"),
+            "timeframe": without_price_type(timeframe_spec(spec.timeframe)),
             "catalog": catalog,
         }
     )
-    warnings = _check_data(spec, strategy, catalog)
+    warnings = _check_data(spec, strategy, catalog, requested)
     criteria, gate_warnings = _pass_criteria(spec, settings)
     with get_sync_session() as session:
         repo = SyncResearchRepository(session)
