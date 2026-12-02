@@ -16,6 +16,8 @@ from src.services.fx.pair_specs import pair_names
 FX_ASSET_CLASS = "FX"
 FX_PRICE_TYPE = "MID"
 DEFAULT_PRICE_TYPE = "LAST"
+#: The Nautilus ``PriceType`` names a catalog bar spec ends in (MARK is never imported).
+PRICE_TYPES = frozenset({"LAST", "MID", "BID", "ASK"})
 
 
 def fx_ticker(symbol: str) -> str | None:
@@ -47,6 +49,17 @@ def with_price_type(bar_type_spec: str, price_type: str) -> str:
     """``1-HOUR-LAST`` (or ``1-HOUR``) with ``MID`` -> ``1-HOUR-MID``."""
     step, aggregation = bar_type_spec.upper().split("-")[:2]
     return f"{step}-{aggregation}-{price_type}"
+
+
+def without_price_type(bar_type_spec: str) -> str:
+    """``1-HOUR-MID`` (or ``1-HOUR-LAST``, ``1-hour``) -> ``1-HOUR``.
+
+    Only a known price type is dropped, so a malformed spec stays visibly malformed.
+    """
+    step, sep, price_type = bar_type_spec.strip().upper().rpartition("-")
+    return (
+        step if sep and price_type in PRICE_TYPES and "-" in step else bar_type_spec.strip().upper()
+    )
 
 
 def _catalog_row(catalog_name: str, ticker: str) -> Any:
