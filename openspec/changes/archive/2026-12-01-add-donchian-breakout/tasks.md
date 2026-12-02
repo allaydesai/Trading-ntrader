@@ -121,7 +121,9 @@ Strategy work happens in the submodule (`src/core/strategies/custom/`, repo
       *(`~/.ntrader/donchian/vault/Experiments/donchian-cross-market-scorecard.md`. No market
       lead reached 30 OOS trades; every basket did, and the note judges on that pooled basis. Gate
       verdicts are provisional (stand-in Gates.md). Recommended, not applied: CL rejected; AAPL,
-      SPY, EURUSD, BTC parked pending a re-score against Allay's real Gates.md.)*
+      SPY, BTC parked pending a re-score against Allay's real Gates.md. EURUSD rejected
+      (2026-12-02, Allay; study status set to rejected): OOS -2.5%, Sharpe -0.26, PF 0.61,
+      WFE -0.68.)*
 
 ## Workflow follow-up
 
