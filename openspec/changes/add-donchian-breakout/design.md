@@ -120,8 +120,9 @@ includes the exit bar, so it enters only if it closes beyond that bar's extreme 
   regimes; crypto starts 2014 to give BTC a full warm-up after its 2013 data start. A 4.3-year
   out-of-sample window, because a 3-year one would give most markets under 30 trades.
 - Shared grid, `allow_short` fixed per study: `entry_lookback` in {20, 55, 100},
-  `exit_lookback` in {10, 20, 50} with exit < entry (6 pairs), `stop_atr_mult` in {2, 3, 4}:
-  18 trials. Trial budget 30 per study, leaving room for the G2 neighbourhood sweep.
+  `exit_lookback` in {10, 20, 50} with exit < entry (7 pairs: 20/10, 55/10, 55/20, 55/50, 100/10, 100/20, 100/50),
+  `stop_atr_mult` in {2, 3, 4}: 21 trials (corrected 2026-12-01 from "6 pairs, 18 trials").
+  Trial budget 30 per study, leaving room for the G2 neighbourhood sweep.
 - Lead choice per study: the best in-sample trial by Sharpe among those with at least 30
   trades and profit factor >= 1.3; if none qualifies, the best Sharpe, noted as not meeting
   G1. Frozen with `freeze_candidate`, run out of sample once.

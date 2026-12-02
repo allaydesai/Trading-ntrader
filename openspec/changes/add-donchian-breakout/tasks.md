@@ -71,8 +71,8 @@ Strategy work happens in the submodule (`src/core/strategies/custom/`, repo
 - [ ] 4.2 Create the five studies (`create_study`, design D9 windows, grid, trial budget 30,
       hypothesis stating D3 and, for SPY, the seen holdout); verify `list_studies` shows five
       with locked OOS windows.
-- [ ] 4.3 Per study: submit the 18 grid trials and the in-sample buy-and-hold benchmark; verify
-      every job finished (`list_jobs`) and the study ledger has 18 trials.
+- [ ] 4.3 Per study: submit the 21 grid trials and the in-sample buy-and-hold benchmark; verify
+      every job finished (`list_jobs`) and the study ledger has 21 trials.
 - [ ] 4.4 Per study: pick the candidate by the D9 rule, `freeze_candidate`, `run_out_of_sample`
       once, `submit_benchmark` on the OOS window; verify each study has exactly one OOS run.
 - [ ] 4.5 Per study: cost stress (2x), neighbourhood sweep + `run_sensitivity`,
