@@ -164,8 +164,8 @@ Made while wiring the strategy into NTrader; none changes platform behaviour.
   is a market order there is no limit/stop price for the engine to check against the tick;
   the stop *level*'s snap (SELL up, BUY down) stays covered by the submodule's
   `TestStopOnTheTick`.
-- **Pin before merge.** Until the strategies PR merges, the NTrader branch pins its head
-  (`d0d6d6d`); the pin must move to the merge commit before the NTrader PR merges (task 3.1/3.2).
+- **Pin.** The NTrader branch pinned the strategies PR's head (`d0d6d6d`) while it was in
+  review, then moved to its merge commit `6e33f47` on strategies main (same tree) before merging.
 - **Branch base.** `origin/main` was merged into the change branch (no rebase, no
   force-push): the submodule's tests expect main's futures builder that uses the exchange tick
   (`8ebf6e4`), absent from the branch's original base.

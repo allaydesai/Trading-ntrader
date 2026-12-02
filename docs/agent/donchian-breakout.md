@@ -67,7 +67,7 @@ label it `donchian_breakout`.
 ## Smoke runs (task 3.3, 2026-12-01)
 
 Defaults, `--no-persist`, daily bars, USD 1,000,000, submodule at `d0d6d6d` (strategies PR #11
-head). Each completed with no denied or rejected order, every order a MARKET order. Each took
+head; same tree as its merge commit `6e33f47`). Each completed with no denied or rejected order, every order a MARKET order. Each took
 under 1 s of engine time (about 3 s wall clock and 375 MB RSS for the whole CLI process).
 
 | Market | Command | Window | Trades | Long / short entries | Sizes seen | Return |

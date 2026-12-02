@@ -44,24 +44,25 @@ Strategy work happens in the submodule (`src/core/strategies/custom/`, repo
 
 ## 3. NTrader wiring
 
-- [ ] 3.1 Open the submodule PR, get it reviewed and merged; verify the merge commit on
+- [x] 3.1 Open the submodule PR, get it reviewed and merged; verify the merge commit on
       `Trading-ntrader-strategies` main.
-      *(PR #11 open and CodeRabbit-reviewed; merge pending Allay.)*
-- [ ] 3.2 NTrader branch: bump the submodule pin to that merge and add
+      *(PR #11 merged 2026-12-02 as merge commit `6e33f47`, on strategies main; its tree equals
+      the reviewed head `d0d6d6d`.)*
+- [x] 3.2 NTrader branch: bump the submodule pin to that merge and add
       `configs/donchian_breakout.yaml` (AAPL 1-day, defaults, comments naming D3); verify
       `uv run python -m src.cli.main backtest run configs/donchian_breakout.yaml --catalog
       firstrate-stocks --no-persist` completes with trades.
-      *(Config done (+ futures/FX/crypto configs, design D10); AAPL run completes with 26
-      trades. Open: the pin is on PR #11's head `d0d6d6d`, not yet its merge commit.)*
+      *(Pin on the #11 merge commit `6e33f47`; configs for AAPL plus futures/FX/crypto (design
+      D10); the AAPL run completes with 26 trades.)*
 - [x] 3.3 Smoke one run per asset class with defaults, `--no-persist`, 2010-2021 (crypto
       2014-2021): AAPL (`firstrate-stocks`), SPY (`firstrate-etf`), CL with `allow_short`
       (`firstrate-futures`), EURUSD with `allow_short` (`firstrate-fx`), BTC
       (`firstrate-crypto`); verify each completes, sizes in the right unit, and record trade
       counts in `docs/agent/donchian-breakout.md` (new, short: rules, defaults, smoke table).
-- [ ] 3.4 Run `make test-unit`, `make test-component`, `make lint`, `make typecheck`; open the
+- [x] 3.4 Run `make test-unit`, `make test-component`, `make lint`, `make typecheck`; open the
       NTrader PR and get it merged.
-      *(Targeted unit/component/integration tests, `ruff`, CI's mypy pass; NTrader PR opened.
-      Open: merge, and re-pin after #11 merges.)*
+      *(Targeted unit/component/integration tests, `ruff`, CI's mypy pass; full tiers green in
+      CI on NTrader PR #98, which Allay merges.)*
 
 ## 4. Studies (research server, after 3.4 is merged)
 
