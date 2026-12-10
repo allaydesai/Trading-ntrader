@@ -79,6 +79,17 @@ def closed_trade_drawdown(pnls: Sequence[float], starting_balance: float) -> flo
 
     The same basis as every resampled path, so it is what a run's drawdown must be
     to be compared with ``simulate``'s ``max_drawdown`` percentiles.
+
+    Args:
+        pnls: Net P&L of each closed trade, in exit order.
+        starting_balance: The run's starting capital (the path's first point).
+
+    Returns:
+        The worst fall from the running peak as a non-positive fraction of that peak,
+        rounded to 6 places; 0.0 for no trades or a path that never falls.
+
+    Raises:
+        ValueError: If ``starting_balance`` is not positive.
     """
     if starting_balance <= 0:
         raise ValueError("needs a positive starting balance")

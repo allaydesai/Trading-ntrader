@@ -18,6 +18,9 @@ class RunFacts:
     run_id: str
     metrics: dict[str, float | None]
     git_dirty: bool | None
+    #: What the risk metrics (drawdown included) were computed on: ``mark_to_market`` or
+    #: ``realised``; None when not known.
+    metrics_basis: str | None = None
 
 
 @dataclass(frozen=True)

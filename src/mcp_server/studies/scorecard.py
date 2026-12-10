@@ -52,7 +52,13 @@ def _facts(session: Session, run_id: UUID | None) -> RunFacts | None:
         for name, spec in METRIC_SPECS.items()
         if spec.unit != "datetime"
     }
-    return RunFacts(run_id=str(run.run_id), metrics=metrics, git_dirty=run.git_dirty)
+    return RunFacts(
+        run_id=str(run.run_id),
+        metrics=metrics,
+        git_dirty=run.git_dirty,
+        # Runs from before the field were measured on realised returns.
+        metrics_basis=(run.config_snapshot or {}).get("metrics_basis") or "realised",
+    )
 
 
 def _benchmark_beside(trials: list[ResearchTrial], run: ResearchTrial | None) -> UUID | None:

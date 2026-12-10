@@ -3,12 +3,13 @@ trades (the resamples' basis), not read from its marked-to-market max drawdown."
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
-from src.db.models.backtest import BacktestRun
+from src.db.models.backtest import BacktestRun, PerformanceMetrics
 from src.db.models.trade import Trade
+from src.mcp_server.studies import scorecard
 from src.mcp_server.studies.evidence_robustness import oos_closed_trade_drawdown
 from tests.integration.mcp_server.conftest import requires_postgres
 
@@ -17,18 +18,25 @@ pytestmark = [pytest.mark.integration, requires_postgres]
 START = datetime(2024, 1, 2, tzinfo=timezone.utc)
 
 
-def _seed(store, pnls: list[float | None]) -> str:
+def _seed(store, pnls: list[float | None], basis: str | None = "mark_to_market") -> str:
     """A 10 000 run whose trades close in order with ``pnls`` (None leaves one open)."""
     run = BacktestRun(
         run_id=uuid4(), strategy_name="Fixture", strategy_type="fixture",
         instrument_symbol="SPY", start_date=START, end_date=START + timedelta(days=60),
         initial_capital=Decimal("10000"), data_source="catalog:fixture",
         execution_status="success", execution_duration_seconds=Decimal("1"),
-        config_snapshot={"metrics_basis": "mark_to_market", "config": {}},
+        config_snapshot={"config": {}} | ({"metrics_basis": basis} if basis else {}),
     )  # fmt: skip
     with store.begin() as session:
         session.add(run)
         session.flush()
+        session.add(
+            PerformanceMetrics(
+                backtest_run_id=run.id, total_return=Decimal("0"),
+                final_balance=Decimal("10000"), total_trades=0,
+                winning_trades=0, losing_trades=0, max_drawdown=Decimal("-0.1"),
+            )
+        )  # fmt: skip
         for i, pnl in enumerate(pnls):
             entry = START + timedelta(days=2 * i)
             session.add(
@@ -60,3 +68,15 @@ def test_no_closed_trade_and_no_run_give_no_drawdown(isolated_results):
         assert oos_closed_trade_drawdown(session, None) is None
         # A run row that is gone leaves the check missing; it must not fail the whole scorecard.
         assert oos_closed_trade_drawdown(session, str(uuid4())) is None
+
+
+@pytest.mark.parametrize(
+    ("basis", "expected"),
+    [("mark_to_market", "mark_to_market"), ("realised", "realised"), (None, "realised")],
+)
+def test_run_facts_name_the_basis_of_their_drawdown(isolated_results, basis, expected):
+    """Runs from before the field are realised; the scorecard labels the OOS drawdown so."""
+    run_id = _seed(isolated_results, [100], basis=basis)
+    with isolated_results() as session:
+        facts = scorecard._facts(session, UUID(run_id))
+    assert facts is not None and facts.metrics_basis == expected

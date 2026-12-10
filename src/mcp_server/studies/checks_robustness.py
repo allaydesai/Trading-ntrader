@@ -192,7 +192,8 @@ def oos_drawdown_within_mc(ev: Evidence, threshold: Any) -> Row:
 
     Both sides are on the Monte Carlo's closed-trade basis (issue #101): the run's
     marked-to-market max drawdown sees open-trade excursions no resampled path can,
-    so it is reported beside the verdict but never judged against the band.
+    so it is reported beside the verdict (with the basis it was stored on) but never
+    judged against the band; the row notes it when it is past the band.
     """
     facts = ev.monte_carlo
     if facts is None:
@@ -206,7 +207,7 @@ def oos_drawdown_within_mc(ev: Evidence, threshold: Any) -> Row:
         "oos_closed_trade_drawdown": closed,
         "mc_drawdown_p5": facts.drawdown_p5,
         "oos_max_drawdown": mtm,
-        "oos_max_drawdown_basis": "marked_to_market",
+        "oos_max_drawdown_basis": ev.out_of_sample.metrics_basis,
         "method": facts.method,
         "drawdowns_are_negative": True,
     }
@@ -221,7 +222,8 @@ def oos_drawdown_within_mc(ev: Evidence, threshold: Any) -> Row:
         return _analysis_row(MISSING, value, threshold, ids, note)
     inside = closed >= facts.drawdown_p5
     note = "" if inside else "the holdout's closed trades fell further than 95 % of the resamples"
-    if inside and mtm is not None and mtm < facts.drawdown_p5:
+    marked = ev.out_of_sample.metrics_basis == "mark_to_market"
+    if inside and marked and mtm is not None and mtm < facts.drawdown_p5:
         note = (
             f"the marked-to-market drawdown ({mtm:.2%}) is beyond the band: an open-trade "
             "excursion or a loss still open at the end, not judged on the closed-trade basis"

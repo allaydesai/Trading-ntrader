@@ -172,8 +172,17 @@ def walk_forward_facts(
 
 
 def oos_closed_trade_drawdown(session: Session, run_id: Any) -> float | None:
-    """The out-of-sample run's drawdown on the Monte Carlo's closed-trade basis (issue #101):
-    its closed trades walked exit to exit from its starting capital; None without any."""
+    """The out-of-sample run's drawdown on the Monte Carlo's closed-trade basis (issue #101).
+
+    Args:
+        session: An open database session.
+        run_id: The out-of-sample run's id, or None when there is none.
+
+    Returns:
+        Its closed trades walked in exit order from its starting capital (see
+        ``closed_trade_drawdown``), or None when there is no run id, the run row is
+        gone, it has no closed trade or its starting capital is not positive.
+    """
     if run_id is None:
         return None
     try:

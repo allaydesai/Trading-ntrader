@@ -173,7 +173,7 @@ def test_oos_drawdown_is_judged_on_the_closed_trade_basis_of_the_monte_carlo():
     assert value["drawdown_basis"] == "closed_trade"
     assert value["oos_closed_trade_drawdown"] == -0.1
     assert value["oos_max_drawdown"] == -0.45  # the marked-to-market figure, for reference
-    assert value["oos_max_drawdown_basis"] == "marked_to_market"
+    assert value["oos_max_drawdown_basis"] is None  # a RunFacts that names no basis
     assert value["mc_drawdown_p5"] == -0.3
 
 
@@ -189,18 +189,24 @@ def test_oos_drawdown_is_missing_without_a_closed_trade_drawdown():
     assert row["value"]["drawdown_basis"] == "closed_trade"
 
 
+def _oos(basis, max_drawdown):
+    run = _run("oos", max_drawdown=max_drawdown)
+    return RunFacts(run.run_id, run.metrics, run.git_dirty, metrics_basis=basis)
+
+
 def test_an_mtm_drawdown_beyond_the_band_is_flagged_even_when_the_closed_trades_pass():
     """Review of #101: a loss still open (or an excursion) past the band is not judged on the
     closed-trade basis, but the row must say so rather than pass silently."""
-    row = _check(
-        "G2",
-        "oos_drawdown_within_mc",
-        True,
-        monte_carlo=_mc(-0.01),
-        out_of_sample=_run("oos", max_drawdown=-0.45),
-    )
-    assert row["status"] == "pass"
+    oos = _oos("mark_to_market", -0.45)
+    row = _check("G2", "oos_drawdown_within_mc", True, monte_carlo=_mc(-0.01), out_of_sample=oos)
+    assert row["status"] == "pass" and row["value"]["oos_max_drawdown_basis"] == "mark_to_market"
     assert "marked-to-market" in row["note"] and "not judged" in row["note"]
+    realised = _oos("realised", -0.45)
+    row = _check(
+        "G2", "oos_drawdown_within_mc", True, monte_carlo=_mc(-0.01), out_of_sample=realised
+    )
+    assert row["status"] == "pass" and row["value"]["oos_max_drawdown_basis"] == "realised"
+    assert not row.get("note")  # a realised figure is no open-trade excursion
     quiet = _check(
         "G2",
         "oos_drawdown_within_mc",
