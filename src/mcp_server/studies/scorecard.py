@@ -100,7 +100,14 @@ def gather(
     in_sample = _facts(session, candidate.source_run_id)
     robustness = (
         evidence_robustness.gather(
-            session, repo, study, trials, candidate, in_sample=in_sample, facts=_facts
+            session,
+            repo,
+            study,
+            trials,
+            candidate,
+            in_sample=in_sample,
+            facts=_facts,
+            out_of_sample_run_id=oos.run_id if oos else None,
         )
         if repo is not None and study is not None
         else {}

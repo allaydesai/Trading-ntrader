@@ -138,7 +138,9 @@ async def test_every_robustness_row_is_judged_on_real_runs(ctx, monkeypatch):
     assert g2["cost_stress_multiplier"]["value"]["multiplier"] == 2.0
     assert list(g2["breadth"]["value"]["profit_factor"]) == ["MSFT"]
     assert g2["deflated_sharpe_prob"]["value"]["trials"] >= 10
-    assert g2["oos_drawdown_within_mc"]["value"]["mc_drawdown_p5"] <= 0
+    mc_row = g2["oos_drawdown_within_mc"]["value"]
+    assert mc_row["mc_drawdown_p5"] <= 0 and mc_row["drawdown_basis"] == "closed_trade"
+    assert mc_row["oos_closed_trade_drawdown"] is None or mc_row["oos_closed_trade_drawdown"] <= 0
     used = card["evidence"]["analyses"]
     assert used["sweep"] and used["cost_stress"] and used["breadth"] and used["walk_forward"]
     assert used["monte_carlo"] == mc["analysis_id"]

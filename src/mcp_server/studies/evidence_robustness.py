@@ -16,13 +16,16 @@ from sqlalchemy.orm import Session
 from src.core.robustness import grid, sensitivity
 from src.core.robustness.bootstrap import TRADING_DAYS
 from src.core.robustness.deflated_sharpe import deflated_sharpe
+from src.core.robustness.monte_carlo import closed_trade_drawdown
 from src.db.models.research import ResearchAnalysis, ResearchCandidate, ResearchStudy, ResearchTrial
 from src.db.repositories.equity_curve_repository import SyncEquityCurveRepository
 from src.db.repositories.research_repository import SyncResearchRepository
 from src.mcp_server.analysis.regimes import daily_returns
+from src.mcp_server.analysis.run_reads import load_run
 from src.mcp_server.analysis.series import equity_series
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.jsonable import to_jsonable
+from src.mcp_server.paper.reads import closed_trades
 from src.mcp_server.request import resolve
 from src.mcp_server.studies import ledger
 from src.mcp_server.studies.candidates import _candidate_spec
@@ -167,10 +170,26 @@ def walk_forward_facts(
     return None
 
 
+def oos_closed_trade_drawdown(session: Session, run_id: Any) -> float | None:
+    """The out-of-sample run's drawdown on the Monte Carlo's closed-trade basis (issue #101):
+    its closed trades walked exit to exit from its starting capital; None without any."""
+    if run_id is None:
+        return None
+    run = load_run(session, str(run_id))
+    closed = closed_trades(session, run_pk=run.id)
+    if not closed:
+        return None
+    return closed_trade_drawdown([t.pnl for t in closed], float(run.initial_capital))
+
+
 def monte_carlo_facts(
-    repo: SyncResearchRepository, study: ResearchStudy, candidate
+    repo: SyncResearchRepository,
+    study: ResearchStudy,
+    candidate,
+    oos_closed_trade_drawdown: float | None = None,
 ) -> MonteCarloFacts | None:
-    """The newest Monte Carlo of the candidate's source run (bootstrap first)."""
+    """The newest Monte Carlo of the candidate's source run (bootstrap first), carrying the
+    out-of-sample drawdown on its basis."""
     for analysis in reversed(_completed(repo.analyses(study, kind="monte_carlo"))):
         if str(analysis.request.get("run_id")) != str(candidate.source_run_id):
             continue
@@ -186,6 +205,7 @@ def monte_carlo_facts(
             drawdown_p5=(sim.get("max_drawdown") or {}).get("p5"),
             breach_probability=sim.get("breach_probability"),
             breach=sim.get("breach"),
+            oos_closed_trade_drawdown=oos_closed_trade_drawdown,
         )
     return None
 
@@ -237,13 +257,15 @@ def gather(
     *,
     in_sample: RunFacts | None,
     facts: Facts,
+    out_of_sample_run_id: Any = None,
 ) -> dict[str, Any]:
     """Every phase-4 evidence field of ``Evidence``, from the study's analyses."""
+    oos_drawdown = oos_closed_trade_drawdown(session, out_of_sample_run_id)
     return {
         "neighbourhood": neighbourhood_facts(session, repo, study, candidate, facts),
         "cost_stress": stress_facts(session, repo, study, candidate, facts),
         "breadth": breadth_facts(session, repo, study, candidate, facts),
         "walk_forward": walk_forward_facts(repo, study, candidate),
-        "monte_carlo": monte_carlo_facts(repo, study, candidate),
+        "monte_carlo": monte_carlo_facts(repo, study, candidate, oos_drawdown),
         "deflated_sharpe": deflated_sharpe_facts(session, trials, candidate, in_sample),
     }

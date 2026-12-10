@@ -99,6 +99,9 @@ class MonteCarloFacts:
     drawdown_p5: float | None
     breach_probability: float | None
     breach: float | None
+    #: The out-of-sample run's drawdown on the Monte Carlo's own closed-trade basis (equity
+    #: walked exit to exit, open-trade excursions unseen), or None without an OOS run's trades.
+    oos_closed_trade_drawdown: float | None = None
 
 
 @dataclass(frozen=True)

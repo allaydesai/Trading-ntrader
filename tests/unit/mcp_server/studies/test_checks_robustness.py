@@ -125,15 +125,24 @@ def test_deflated_sharpe_probability_against_the_bar():
     assert row["status"] == "fail" and "200 trials" in row["note"]
 
 
-def test_oos_drawdown_within_the_monte_carlo_band():
-    mc = MonteCarloFacts(
-        "m1", "is", "bootstrap", drawdown_p5=-0.3, breach_probability=0.1, breach=0.2
+def _mc(oos_closed_trade_drawdown=None):
+    return MonteCarloFacts(
+        "m1",
+        "is",
+        "bootstrap",
+        drawdown_p5=-0.3,
+        breach_probability=0.1,
+        breach=0.2,
+        oos_closed_trade_drawdown=oos_closed_trade_drawdown,
     )
+
+
+def test_oos_drawdown_within_the_monte_carlo_band():
     inside = _check(
         "G2",
         "oos_drawdown_within_mc",
         True,
-        monte_carlo=mc,
+        monte_carlo=_mc(-0.2),
         out_of_sample=_run("oos", max_drawdown=-0.2),
     )
     assert inside["status"] == "pass" and inside["value"]["drawdowns_are_negative"] is True
@@ -141,9 +150,40 @@ def test_oos_drawdown_within_the_monte_carlo_band():
         "G2",
         "oos_drawdown_within_mc",
         True,
-        monte_carlo=mc,
+        monte_carlo=_mc(-0.4),
         out_of_sample=_run("oos", max_drawdown=-0.4),
     )
     assert outside["status"] == "fail" and "95 %" in outside["note"]
-    no_oos = _check("G2", "oos_drawdown_within_mc", True, monte_carlo=mc)
+    no_oos = _check("G2", "oos_drawdown_within_mc", True, monte_carlo=_mc())
     assert no_oos["status"] == "missing" and "run_out_of_sample" in no_oos["note"]
+
+
+def test_oos_drawdown_is_judged_on_the_closed_trade_basis_of_the_monte_carlo():
+    """Issue #101: an open-trade excursion deepens the marked-to-market drawdown past every
+    closed-trade path; it used to be flagged outside, but the closed trades never fell that far."""
+    row = _check(
+        "G2",
+        "oos_drawdown_within_mc",
+        True,
+        monte_carlo=_mc(-0.1),
+        out_of_sample=_run("oos", max_drawdown=-0.45),
+    )
+    assert row["status"] == "pass", row
+    value = row["value"]
+    assert value["drawdown_basis"] == "closed_trade"
+    assert value["oos_closed_trade_drawdown"] == -0.1
+    assert value["oos_max_drawdown"] == -0.45  # the marked-to-market figure, for reference
+    assert value["oos_max_drawdown_basis"] == "marked_to_market"
+    assert value["mc_drawdown_p5"] == -0.3
+
+
+def test_oos_drawdown_is_missing_without_a_closed_trade_drawdown():
+    row = _check(
+        "G2",
+        "oos_drawdown_within_mc",
+        True,
+        monte_carlo=_mc(None),
+        out_of_sample=_run("oos", max_drawdown=-0.1),
+    )
+    assert row["status"] == "missing" and "closed trade" in row["note"]
+    assert row["value"]["drawdown_basis"] == "closed_trade"
