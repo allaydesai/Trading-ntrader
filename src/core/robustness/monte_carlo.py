@@ -7,8 +7,14 @@ has a time base: a reshuffle keeps the run's span exactly, a bootstrap keeps it
 on average, and CAGR and time under water are measured in days, not trades.
 Drawdowns are negative fractions of the running peak, so the worst is the 5th
 percentile. Serial correlation between trades is ignored (trade-level only).
+
+Every drawdown here is on the closed-trade basis (``DRAWDOWN_BASIS``): equity is
+sampled only at exits, so an open trade's excursion is never seen. A drawdown
+compared against these paths must be on the same basis (``closed_trade_drawdown``),
+not the run's marked-to-market max drawdown.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,6 +24,7 @@ METHODS = ("bootstrap", "reshuffle")
 PERCENTILES = (5, 50, 95)
 CHUNK = 1000
 DAYS_PER_YEAR = 365.25
+DRAWDOWN_BASIS = "closed_trade"
 
 
 @dataclass(frozen=True)
@@ -60,6 +67,23 @@ def _days_under_water(under: np.ndarray, gaps: np.ndarray) -> np.ndarray:
     return longest
 
 
+def _max_drawdowns(path: np.ndarray) -> np.ndarray:
+    """The max drawdown of every row of an equity ``path`` (non-positive fractions of the peak)."""
+    peaks = np.maximum.accumulate(path, axis=1)
+    return np.minimum(np.min((path - peaks) / peaks, axis=1), 0.0)
+
+
+def closed_trade_drawdown(pnls: Sequence[float], starting_balance: float) -> float:
+    """The max drawdown of ``start + Σ pnl`` walked exit to exit, in the order given.
+
+    The same basis as every resampled path, so it is what a run's drawdown must be
+    to be compared with ``simulate``'s ``max_drawdown`` percentiles.
+    """
+    equity = float(starting_balance) + np.cumsum(np.asarray(pnls, dtype=float))
+    path = np.concatenate(([float(starting_balance)], equity))[None, :]
+    return round(float(_max_drawdowns(path)[0]), 6)
+
+
 def _indexes(rng: np.random.Generator, method: str, rows: int, n: int) -> np.ndarray:
     if method == "bootstrap":
         return rng.integers(0, n, size=(rows, n))
@@ -71,7 +95,6 @@ def _statistics(pnls: np.ndarray, gaps: np.ndarray, start: float) -> dict[str, n
     equity = start + np.cumsum(pnls, axis=1)
     path = np.concatenate((np.full((pnls.shape[0], 1), float(start)), equity), axis=1)
     peaks = np.maximum.accumulate(path, axis=1)
-    drawdown = np.min((path - peaks) / peaks, axis=1)
     final = path[:, -1]
     span = gaps.sum(axis=1)
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -80,7 +103,7 @@ def _statistics(pnls: np.ndarray, gaps: np.ndarray, start: float) -> dict[str, n
     return {
         "final_return": final / start - 1,
         "cagr": cagr,
-        "max_drawdown": np.minimum(drawdown, 0.0),
+        "max_drawdown": _max_drawdowns(path),
         "longest_losing_streak": longest_runs(pnls <= 0).astype(float),
         "time_under_water_days": _days_under_water(equity < peaks[:, 1:], gaps),
     }
@@ -124,6 +147,7 @@ def simulate(
         "seed": seed,
         "trades": len(trades),
         "span_days": round(float(gap.sum()), 4),
+        "drawdown_basis": DRAWDOWN_BASIS,
         **{name: _percentiles(values) for name, values in stats.items()},
     }
     if breach is not None:
