@@ -7,6 +7,7 @@ exactly its run) count.
 """
 
 import math
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -16,7 +17,7 @@ from sqlalchemy.orm import Session
 from src.core.robustness import grid, sensitivity
 from src.core.robustness.bootstrap import TRADING_DAYS
 from src.core.robustness.deflated_sharpe import deflated_sharpe
-from src.core.robustness.monte_carlo import closed_trade_drawdown
+from src.core.robustness.monte_carlo import DRAWDOWN_BASIS, closed_trade_drawdown
 from src.db.models.research import ResearchAnalysis, ResearchCandidate, ResearchStudy, ResearchTrial
 from src.db.repositories.equity_curve_repository import SyncEquityCurveRepository
 from src.db.repositories.research_repository import SyncResearchRepository
@@ -175,9 +176,12 @@ def oos_closed_trade_drawdown(session: Session, run_id: Any) -> float | None:
     its closed trades walked exit to exit from its starting capital; None without any."""
     if run_id is None:
         return None
-    run = load_run(session, str(run_id))
+    try:
+        run = load_run(session, str(run_id))
+    except ToolFailure:  # the run row is gone: the check is missing, the scorecard still reads
+        return None
     closed = closed_trades(session, run_pk=run.id)
-    if not closed:
+    if not closed or not run.initial_capital or run.initial_capital <= 0:
         return None
     return closed_trade_drawdown([t.pnl for t in closed], float(run.initial_capital))
 
@@ -186,10 +190,10 @@ def monte_carlo_facts(
     repo: SyncResearchRepository,
     study: ResearchStudy,
     candidate,
-    oos_closed_trade_drawdown: float | None = None,
+    oos_drawdown: Callable[[], float | None] | None = None,
 ) -> MonteCarloFacts | None:
     """The newest Monte Carlo of the candidate's source run (bootstrap first), carrying the
-    out-of-sample drawdown on its basis."""
+    out-of-sample drawdown on its basis (read by ``oos_drawdown`` only once one is found)."""
     for analysis in reversed(_completed(repo.analyses(study, kind="monte_carlo"))):
         if str(analysis.request.get("run_id")) != str(candidate.source_run_id):
             continue
@@ -205,7 +209,8 @@ def monte_carlo_facts(
             drawdown_p5=(sim.get("max_drawdown") or {}).get("p5"),
             breach_probability=sim.get("breach_probability"),
             breach=sim.get("breach"),
-            oos_closed_trade_drawdown=oos_closed_trade_drawdown,
+            oos_closed_trade_drawdown=oos_drawdown() if oos_drawdown else None,
+            drawdown_basis=sim.get("drawdown_basis") or DRAWDOWN_BASIS,
         )
     return None
 
@@ -260,7 +265,10 @@ def gather(
     out_of_sample_run_id: Any = None,
 ) -> dict[str, Any]:
     """Every phase-4 evidence field of ``Evidence``, from the study's analyses."""
-    oos_drawdown = oos_closed_trade_drawdown(session, out_of_sample_run_id)
+
+    def oos_drawdown() -> float | None:
+        return oos_closed_trade_drawdown(session, out_of_sample_run_id)
+
     return {
         "neighbourhood": neighbourhood_facts(session, repo, study, candidate, facts),
         "cost_stress": stress_facts(session, repo, study, candidate, facts),

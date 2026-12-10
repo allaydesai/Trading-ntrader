@@ -46,7 +46,15 @@ def test_monte_carlo_facts_carry_the_oos_drawdown_on_the_closed_trade_basis():
         result={"simulations": {"bootstrap": {"max_drawdown": {"p5": -0.053}}}},
     )
     candidate = SimpleNamespace(source_run_id="r1")
-    facts = monte_carlo_facts(_Repo([analysis]), None, candidate, -0.04)
+    facts = monte_carlo_facts(_Repo([analysis]), None, candidate, lambda: -0.04)
     assert facts is not None and facts.drawdown_p5 == -0.053
     assert facts.oos_closed_trade_drawdown == -0.04
+    assert facts.drawdown_basis == "closed_trade"  # unlabelled analyses predate the field
     assert monte_carlo_facts(_Repo([analysis]), None, candidate).oos_closed_trade_drawdown is None
+
+
+def test_the_oos_drawdown_is_not_read_without_a_monte_carlo():
+    def read():
+        raise AssertionError("read the OOS trades with no Monte Carlo to judge them against")
+
+    assert monte_carlo_facts(_Repo([]), None, SimpleNamespace(source_run_id="r1"), read) is None

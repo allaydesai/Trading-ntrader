@@ -58,3 +58,5 @@ def test_no_closed_trade_and_no_run_give_no_drawdown(isolated_results):
     with isolated_results() as session:
         assert oos_closed_trade_drawdown(session, run_id) is None
         assert oos_closed_trade_drawdown(session, None) is None
+        # A run row that is gone leaves the check missing; it must not fail the whole scorecard.
+        assert oos_closed_trade_drawdown(session, str(uuid4())) is None

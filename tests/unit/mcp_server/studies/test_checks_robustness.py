@@ -187,3 +187,34 @@ def test_oos_drawdown_is_missing_without_a_closed_trade_drawdown():
     )
     assert row["status"] == "missing" and "closed trade" in row["note"]
     assert row["value"]["drawdown_basis"] == "closed_trade"
+
+
+def test_an_mtm_drawdown_beyond_the_band_is_flagged_even_when_the_closed_trades_pass():
+    """Review of #101: a loss still open (or an excursion) past the band is not judged on the
+    closed-trade basis, but the row must say so rather than pass silently."""
+    row = _check(
+        "G2",
+        "oos_drawdown_within_mc",
+        True,
+        monte_carlo=_mc(-0.01),
+        out_of_sample=_run("oos", max_drawdown=-0.45),
+    )
+    assert row["status"] == "pass"
+    assert "marked-to-market" in row["note"] and "not judged" in row["note"]
+    quiet = _check(
+        "G2",
+        "oos_drawdown_within_mc",
+        True,
+        monte_carlo=_mc(-0.01),
+        out_of_sample=_run("oos", max_drawdown=-0.2),
+    )
+    assert not quiet.get("note")
+
+
+def test_a_monte_carlo_on_another_basis_is_not_judged():
+    mc = MonteCarloFacts(
+        "m1", "is", "bootstrap", -0.3, 0.1, 0.2,
+        oos_closed_trade_drawdown=-0.1, drawdown_basis="daily_mtm",
+    )  # fmt: skip
+    row = _check("G2", "oos_drawdown_within_mc", True, monte_carlo=mc, out_of_sample=_run("oos"))
+    assert row["status"] == "missing" and "daily_mtm" in row["note"]

@@ -67,9 +67,10 @@ def _days_under_water(under: np.ndarray, gaps: np.ndarray) -> np.ndarray:
     return longest
 
 
-def _max_drawdowns(path: np.ndarray) -> np.ndarray:
+def _max_drawdowns(path: np.ndarray, peaks: np.ndarray | None = None) -> np.ndarray:
     """The max drawdown of every row of an equity ``path`` (non-positive fractions of the peak)."""
-    peaks = np.maximum.accumulate(path, axis=1)
+    if peaks is None:
+        peaks = np.maximum.accumulate(path, axis=1)
     return np.minimum(np.min((path - peaks) / peaks, axis=1), 0.0)
 
 
@@ -79,6 +80,8 @@ def closed_trade_drawdown(pnls: Sequence[float], starting_balance: float) -> flo
     The same basis as every resampled path, so it is what a run's drawdown must be
     to be compared with ``simulate``'s ``max_drawdown`` percentiles.
     """
+    if starting_balance <= 0:
+        raise ValueError("needs a positive starting balance")
     equity = float(starting_balance) + np.cumsum(np.asarray(pnls, dtype=float))
     path = np.concatenate(([float(starting_balance)], equity))[None, :]
     return round(float(_max_drawdowns(path)[0]), 6)
@@ -103,7 +106,7 @@ def _statistics(pnls: np.ndarray, gaps: np.ndarray, start: float) -> dict[str, n
     return {
         "final_return": final / start - 1,
         "cagr": cagr,
-        "max_drawdown": _max_drawdowns(path),
+        "max_drawdown": _max_drawdowns(path, peaks),
         "longest_losing_streak": longest_runs(pnls <= 0).astype(float),
         "time_under_water_days": _days_under_water(equity < peaks[:, 1:], gaps),
     }
