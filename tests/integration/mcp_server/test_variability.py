@@ -64,6 +64,7 @@ async def test_monte_carlo_on_the_newest_in_sample_run(ctx):
         assert sim["trades"] == result["trades"] and sim["iterations"] == 1000
         assert sim["max_drawdown"]["p5"] <= sim["max_drawdown"]["p95"] <= 0
         assert 0 <= sim["breach_probability"] <= 1 and sim["breach"] == 0.1
+        assert sim["drawdown_basis"] == "closed_trade"
         assert set(sim["cagr"]) == {"p5", "p50", "p95"}
     reshuffle = result["simulations"]["reshuffle"]["final_return"]
     assert reshuffle["p5"] == reshuffle["p95"]  # every trade kept: one final return

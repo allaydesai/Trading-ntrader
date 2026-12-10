@@ -52,7 +52,13 @@ def _facts(session: Session, run_id: UUID | None) -> RunFacts | None:
         for name, spec in METRIC_SPECS.items()
         if spec.unit != "datetime"
     }
-    return RunFacts(run_id=str(run.run_id), metrics=metrics, git_dirty=run.git_dirty)
+    return RunFacts(
+        run_id=str(run.run_id),
+        metrics=metrics,
+        git_dirty=run.git_dirty,
+        # Runs from before the field were measured on realised returns.
+        metrics_basis=(run.config_snapshot or {}).get("metrics_basis") or "realised",
+    )
 
 
 def _benchmark_beside(trials: list[ResearchTrial], run: ResearchTrial | None) -> UUID | None:
@@ -100,7 +106,14 @@ def gather(
     in_sample = _facts(session, candidate.source_run_id)
     robustness = (
         evidence_robustness.gather(
-            session, repo, study, trials, candidate, in_sample=in_sample, facts=_facts
+            session,
+            repo,
+            study,
+            trials,
+            candidate,
+            in_sample=in_sample,
+            facts=_facts,
+            out_of_sample_run_id=oos.run_id if oos else None,
         )
         if repo is not None and study is not None
         else {}
