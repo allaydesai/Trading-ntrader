@@ -104,5 +104,7 @@ unformatted (stage it in full or set the WIP aside).
 
 - `docs/agent/architecture.md`: source tree, data flow, index of the rest
 - `docs/agent/guard-lists.md`: hand-maintained guard lists and membership-pinned constants
+- `AGENTS.md` → [Code Review Rules](AGENTS.md#code-review-rules): what PR review treats as
+  blocking, the high-risk invariants, and what to ignore (read by codex-pr-review)
 - `docs/agent/nautilus.md`, `data-pipeline.md`, `web-ui.md`, `persistence.md`, `testing.md`,
   `conventions.md`: per-area detail
