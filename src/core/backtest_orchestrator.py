@@ -25,6 +25,7 @@ from nautilus_trader.trading.strategy import Strategy
 
 from src.config import get_settings
 from src.core.backtest_venue import cost_snapshot, setup_backtest_venues
+from src.core.baselines.adapter import baseline_for_run, status_only
 from src.core.fee_models import IBKRCommissionModel
 from src.core.fill_model import make_fill_model
 from src.core.fill_models import bind_fill_model
@@ -33,6 +34,7 @@ from src.core.results_extractor import ResultsExtractor, metrics_basis
 from src.core.strategy_factory import StrategyFactory, StrategyLoader
 from src.core.strategy_registry import StrategyRegistry
 from src.db.repositories.backtest_repository import BacktestRepository
+from src.db.repositories.baseline_repository import BaselineRepository
 from src.db.session import get_session
 from src.models.backtest_request import BacktestRequest
 from src.models.backtest_result import BacktestResult
@@ -66,6 +68,20 @@ def _utc(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+def _baseline_settings(request: BacktestRequest) -> dict[str, Any]:
+    """The baseline's settings, for the record only (they are not part of the config hash)."""
+    if not request.baseline_iterations:
+        return {}
+    holdout = request.holdout_start.isoformat() if request.holdout_start else None
+    return {
+        "baseline": {
+            "iterations": request.baseline_iterations,
+            "seed": request.baseline_seed,
+            "holdout_start": holdout,
+        }
+    }
+
+
 def _run_record_fields(request: BacktestRequest) -> dict[str, Any]:
     """Run-row fields shared by the success and failure persistence paths."""
     return {
@@ -87,8 +103,68 @@ def _run_record_fields(request: BacktestRequest) -> dict[str, Any]:
                 {"cost_multiplier": request.cost_multiplier} if request.cost_multiplier != 1 else {}
             ),
             **({"fill_model": request.fill_model} if request.fill_model != "default" else {}),
+            **_baseline_settings(request),
         },
     }
+
+
+def _attach_baseline(
+    result: BacktestResult,
+    engine: Any,
+    request: BacktestRequest,
+    bars: list[Bar],
+    instrument: Instrument,
+) -> None:
+    """Set ``result.baseline``: the run's random-entry baseline (None when it is off).
+
+    A baseline failure never fails the run: it is logged and recorded as an ``error``
+    status, and the run, its metrics and trades are persisted and shown as usual.
+    """
+    try:
+        result.baseline = baseline_for_run(engine, request, bars, instrument)
+    except Exception as e:
+        logger.warning("random_entry_baseline_failed", error=str(e), exc_info=True)
+        result.baseline = status_only(request, "error", f"{type(e).__name__}: {e}")
+
+
+async def _save_trades(session: Any, service: Any, engine: Any, backtest_run_id: int) -> None:
+    """Capture trades from the positions report, best-effort.
+
+    The run and its metrics are the primary record, but the failure must be contained: if a
+    flush inside bulk_create_trades fails, the session is left in a failed state, so
+    swallowing the error here and committing afterwards would raise again and lose the run
+    and metrics too. The savepoint keeps the trade write's failure local.
+    """
+    try:
+        positions_df = engine.trader.generate_positions_report()
+        if positions_df is not None and not positions_df.empty:
+            async with session.begin_nested():
+                await service.save_trades_from_positions(
+                    backtest_run_id=backtest_run_id,
+                    positions_report_df=positions_df,
+                    usd_pnls=usd_realised_pnls(engine),
+                )
+    except Exception as e:
+        logger.warning(
+            f"Failed to capture trades (run and metrics still persisted): {e}",
+            exc_info=True,
+        )
+
+
+async def _save_baseline(
+    session: Any, backtest_run_id: int, baseline: dict[str, Any] | None
+) -> None:
+    """Store the run's baseline in its own savepoint: a failure loses the baseline only."""
+    if baseline is None:
+        return
+    try:
+        async with session.begin_nested():
+            await BaselineRepository(session).save(backtest_run_id, baseline)
+    except Exception as e:
+        logger.warning(
+            f"Failed to save the random-entry baseline (run and trades still persisted): {e}",
+            exc_info=True,
+        )
 
 
 class BacktestOrchestrator:
@@ -181,6 +257,7 @@ class BacktestOrchestrator:
             # Extract results
             self._extractor = self._make_extractor({instrument.id: bars})
             result = self._extract_results(self._starting_balance)
+            _attach_baseline(result, self.engine, request, bars, instrument)
 
             # Persist if requested
             if request.persist and run_id:
@@ -563,27 +640,9 @@ class BacktestOrchestrator:
                 )
                 await store_equity_curve(session, backtest_run.id, equity_curve)
 
-                # Capture trades from positions report. Trade capture is best-effort
-                # — the run and its metrics are the primary record — but the failure
-                # must be contained: if a flush inside bulk_create_trades fails, the
-                # session is left in a failed state, so swallowing the error here and
-                # committing below would raise again and lose the run and metrics
-                # too. The savepoint keeps the trade write's failure local.
                 if self.engine:
-                    try:
-                        positions_df = self.engine.trader.generate_positions_report()
-                        if positions_df is not None and not positions_df.empty:
-                            async with session.begin_nested():
-                                await service.save_trades_from_positions(
-                                    backtest_run_id=backtest_run.id,
-                                    positions_report_df=positions_df,
-                                    usd_pnls=usd_realised_pnls(self.engine),
-                                )
-                    except Exception as e:
-                        logger.warning(
-                            f"Failed to capture trades (run and metrics still persisted): {e}",
-                            exc_info=True,
-                        )
+                    await _save_trades(session, service, self.engine, backtest_run.id)
+                await _save_baseline(session, backtest_run.id, result.baseline)
 
                 await session.commit()
 

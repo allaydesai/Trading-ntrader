@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.table import Table
 
 from src.cli.commands._backtest_helpers import (
+    build_context_rows,
     display_backtest_results,
     execute_backtest,
     execute_multi_backtest,
@@ -18,6 +19,8 @@ from src.cli.commands._backtest_helpers import (
     load_many_backtest_data,
     resolve_backtest_request,
 )
+from src.cli.commands._baseline_display import render_baseline
+from src.cli.commands._baseline_options import BaselineOptions, baseline_options, with_baseline
 from src.cli.commands._fx_options import PositiveDecimal
 from src.cli.commands.compare import compare_backtests
 from src.cli.commands.reproduce import reproduce_backtest
@@ -198,6 +201,7 @@ def backtest():
     default=True,
     help="Save backtest results to database (default: persist)",
 )
+@baseline_options
 def run_backtest(
     config_file: str | None,
     symbol: str | None,
@@ -217,6 +221,7 @@ def run_backtest(
     timeframe: str | None,
     catalog_name: str | None,
     persist: bool,
+    baseline: BaselineOptions,
 ):
     """Run backtest with real market data.
 
@@ -268,6 +273,7 @@ def run_backtest(
             fee_tier=fee_tier,
             spread_bps=spread_bps,
         )
+        request = with_baseline(request, baseline)  # a holdout outside the window: exit 2
 
         # Display mode indicator
         if config_file:
@@ -402,40 +408,7 @@ def run_backtest(
             # Calculate total execution time
             total_execution_time = time.time() - execution_start_time
 
-            # Build context rows for display
-            if config_file:
-                context_rows = {
-                    "Configuration File": config_file,
-                    "Catalog": request.catalog_name or "(default)",
-                    "Symbol": request.symbol,
-                    "Period": (
-                        f"{request.start_date.strftime('%Y-%m-%d')} to "
-                        f"{request.end_date.strftime('%Y-%m-%d')}"
-                    ),
-                    "Data Source": data_source_used,
-                }
-                table_title = "Strategy Configuration Backtest Results"
-            else:
-                # CLI mode - show strategy details
-                if request.strategy_type in ["sma", "sma_crossover"]:
-                    fast = request.strategy_config.get("fast_period", 10)
-                    slow = request.strategy_config.get("slow_period", 20)
-                    strategy_description = f"SMA({fast}/{slow})"
-                else:
-                    strategy_description = request.strategy_type.replace("_", " ").title()
-
-                context_rows = {
-                    "Strategy": strategy_description,
-                    "Catalog": request.catalog_name or "(default)",
-                    "Symbol": request.symbol,
-                    "Period": (
-                        f"{request.start_date.strftime('%Y-%m-%d')} to "
-                        f"{request.end_date.strftime('%Y-%m-%d')}"
-                    ),
-                    "Data Source": data_source_used,
-                }
-                strategy_name = request.strategy_type.replace("_", " ").title()
-                table_title = f"{request.symbol} {strategy_name} Strategy Results"
+            context_rows, table_title = build_context_rows(request, config_file, data_source_used)
 
             # Display results using helper
             display_backtest_results(
@@ -447,6 +420,7 @@ def run_backtest(
                 table_title=table_title,
                 execution_time=total_execution_time,
             )
+            render_baseline(getattr(result, "baseline", None), console)
 
             return True
 

@@ -20,6 +20,7 @@ _OMITTED_WHEN_UNSET = (
     "crypto_pairs",
     "periods_per_year",
     "crypto_peaks",
+    "baseline",
 )
 
 
@@ -148,6 +149,11 @@ class StrategyConfigSnapshot(BaseModel):
         description="Crypto: the exact peak notional and exposure replayed from the run's fills "
         "('basis': 'exact'); omitted when they could not be replayed (upper bound)",
     )
+
+    # Random-entry baseline settings (iterations, seed, holdout_start), for the record only:
+    # never part of the config hash. Omitted while None (baseline off, or a row written before
+    # the baseline existed), so those rows stay byte-identical.
+    baseline: dict[str, Any] | None = Field(default=None, description="Baseline settings")
 
     metrics_basis: str | None = Field(
         default=None,

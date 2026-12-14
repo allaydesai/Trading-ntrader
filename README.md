@@ -47,6 +47,9 @@ NTrader is a comprehensive backtesting platform designed for traders, quants, an
 - Trade statistics: Win rate, profit factor, expectancy
 - Maximum drawdown tracking
 - Multi-format reports (text, CSV, JSON)
+- Random-entry baseline on every equity run: does the entry signal beat seeded random long
+  entries with the same trade count, holding periods, sizing and costs? (see
+  `docs/agent/random-entry-baseline.md`)
 
 ### Web Dashboard
 - Overview with key metrics
@@ -392,6 +395,8 @@ fills never pay it. Details: `docs/agent/nautilus.md` (Fill and Fee Models).
 | `backtest run --symbol EURUSD --catalog firstrate-fx [--units N] [--spread-pips X] ...` | Spot FX on `MID` bars: N base units per entry; override the modelled spread |
 | `backtest run --symbol BTC --catalog firstrate-crypto [--fee-tier N] [--units X] [--spread-bps X] ...` | Spot crypto on `LAST` bars: unlevered, long-only USD account; Kraken Pro fees at tier N (default 2); fractional coin sizes, X coins per entry; spread override |
 | `backtest run <config.yaml>` | Run backtest with YAML config |
+| `backtest run ... [--baseline-iterations N] [--baseline-seed S] [--holdout-start DATE]` | Random-entry baseline (on by default, 1000 iterations): strategy vs random longs per variant, p-values and verdicts; `--holdout-start` splits it in-sample / out-of-sample |
+| `backtest run ... --no-baseline` | Skip the random-entry baseline |
 | `backtest run-multi --symbols <A,B> --catalog <name> --start <date> --end <date>` | Run ONE backtest across several ETFs from a named catalog (not persisted yet) |
 | `backtest list` | List available strategies and data |
 | `backtest show <run-id>` | View complete backtest details |

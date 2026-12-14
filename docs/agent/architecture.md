@@ -18,6 +18,8 @@ src/
 │   └── commands/          # backtest, compare, data, history, report, reproduce, run, show, strategy;
 │                          # live (+ live_start/status/reconcile/seal — `ntrader live …`)
 ├── core/                  # → see docs/agent/nautilus.md for engine details
+│   ├── baselines/         # pure numpy random-entry baseline (every run vs seeded random longs);
+│   │                      #   adapter.py is the one Nautilus-aware module (engine run → inputs)
 │   ├── robustness/        # pure numpy/scipy: grids, Monte Carlo, bootstrap CIs, deflated Sharpe,
 │   │                      #   sensitivity, sliced walk-forward (research MCP phase 4);
 │   │                      #   portfolio.py: constant-mix of stored curves (phase 5a)
@@ -118,5 +120,6 @@ Read the topic doc for your area of work:
 | Web UI, HTMX, templates, charts | `docs/agent/web-ui.md` |
 | Database, repositories, persistence | `docs/agent/persistence.md` |
 | Regime calendar and attribution (versions, labels, hindsight rules) | `docs/agent/regime-attribution.md` |
+| Random-entry baseline: what it mirrors, variants, reading the verdict | `docs/agent/random-entry-baseline.md` |
 | Tests, fixtures, TDD | `docs/agent/testing.md` |
 | Git, style, dependencies | `docs/agent/conventions.md` |

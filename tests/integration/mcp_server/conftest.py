@@ -20,7 +20,7 @@ from sqlalchemy.orm import sessionmaker
 import src.mcp_server
 from src.config import CatalogSettings, get_settings
 from src.db.base import Base
-from src.db.models.backtest import BacktestRun, PerformanceMetrics, RunEquityCurve
+from src.db.models.backtest import BacktestRun, PerformanceMetrics, RunBaseline, RunEquityCurve
 from src.db.models.research import (
     ResearchAnalysis,
     ResearchCandidate,
@@ -102,6 +102,7 @@ def isolated_results(request, monkeypatch):
             TradingSession.__table__,
             Trade.__table__,
             RunEquityCurve.__table__,
+            RunBaseline.__table__,
             ResearchStudy.__table__,
             ResearchCandidate.__table__,
             # Before trials: their analysis_pk foreign key resolves here.
