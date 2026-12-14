@@ -84,3 +84,22 @@ def test_iterations_below_one_or_no_trades_are_refused():
         simulate([], starting_balance=1000, iterations=10, method="bootstrap", seed=0)
     with pytest.raises(ValueError):
         simulate(TRADES, starting_balance=1000, iterations=10, method="shuffle", seed=0)
+
+
+def test_closed_trade_drawdown_walks_the_same_exit_to_exit_path_as_the_resamples():
+    from src.core.robustness.monte_carlo import closed_trade_drawdown
+
+    # 1000 -> 1100 -> 1060 -> 1120 -> 1040 -> 1160: the worst fall is 1120 -> 1040.
+    assert closed_trade_drawdown([t.pnl for t in TRADES], 1000) == pytest.approx(
+        -80 / 1120, abs=1e-6
+    )
+    assert closed_trade_drawdown([50, 25], 1000) == 0.0
+    assert closed_trade_drawdown([], 1000) == 0.0
+    # A single-order reshuffle reproduces it exactly: the two sides share one basis.
+    one = simulate(TRADES[:1], starting_balance=1000, iterations=1000, method="reshuffle", seed=0)
+    assert one["max_drawdown"]["p50"] == closed_trade_drawdown([100], 1000)
+
+
+def test_simulate_states_its_drawdown_basis():
+    result = simulate(TRADES, starting_balance=1000, iterations=1000, method="bootstrap", seed=0)
+    assert result["drawdown_basis"] == "closed_trade"

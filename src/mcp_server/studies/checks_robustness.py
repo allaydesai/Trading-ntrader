@@ -7,6 +7,7 @@ analysis or run exists; a run that exists but misses the gate's bar fails.
 
 from typing import Any
 
+from src.core.robustness.monte_carlo import DRAWDOWN_BASIS
 from src.mcp_server.studies.checks_base import (
     FAIL,
     MISSING,
@@ -187,24 +188,46 @@ def deflated_sharpe_prob(ev: Evidence, threshold: Any) -> Row:
 
 
 def oos_drawdown_within_mc(ev: Evidence, threshold: Any) -> Row:
-    """The out-of-sample drawdown is no worse than the in-sample Monte Carlo's worst 5 %."""
+    """The out-of-sample drawdown is no worse than the in-sample Monte Carlo's worst 5 %.
+
+    Both sides are on the Monte Carlo's closed-trade basis (issue #101): the run's
+    marked-to-market max drawdown sees open-trade excursions no resampled path can,
+    so it is reported beside the verdict (with the basis it was stored on) but never
+    judged against the band; the row notes it when it is past the band.
+    """
     facts = ev.monte_carlo
     if facts is None:
         return _missing(threshold, "No Monte Carlo of the candidate's source run: run_monte_carlo.")
     if ev.out_of_sample is None:
         return _missing(threshold, "No out-of-sample run yet (run_out_of_sample).")
     ids = [f"analysis:{facts.analysis}", facts.run_id, ev.out_of_sample.run_id]
-    oos = _metric(ev.out_of_sample, "max_drawdown")
+    closed, mtm = facts.oos_closed_trade_drawdown, _metric(ev.out_of_sample, "max_drawdown")
     value = {
-        "oos_max_drawdown": oos,
+        "drawdown_basis": facts.drawdown_basis,
+        "oos_closed_trade_drawdown": closed,
         "mc_drawdown_p5": facts.drawdown_p5,
+        "oos_max_drawdown": mtm,
+        "oos_max_drawdown_basis": ev.out_of_sample.metrics_basis,
         "method": facts.method,
         "drawdowns_are_negative": True,
     }
-    if oos is None or facts.drawdown_p5 is None:
+    if facts.drawdown_basis != DRAWDOWN_BASIS:
+        basis = facts.drawdown_basis
+        note = f"The Monte Carlo's drawdowns are on the {basis} basis, not closed-trade."
+        return _analysis_row(MISSING, value, threshold, ids, note)
+    if facts.drawdown_p5 is None:
         return _analysis_row(MISSING, value, threshold, ids, "A drawdown is not available.")
-    inside = oos >= facts.drawdown_p5
-    note = "" if inside else "the holdout fell further than 95 % of the in-sample resamples"
+    if closed is None:
+        note = "The out-of-sample run has no closed trade to walk a closed-trade drawdown from."
+        return _analysis_row(MISSING, value, threshold, ids, note)
+    inside = closed >= facts.drawdown_p5
+    note = "" if inside else "the holdout's closed trades fell further than 95 % of the resamples"
+    marked = ev.out_of_sample.metrics_basis == "mark_to_market"
+    if inside and marked and mtm is not None and mtm < facts.drawdown_p5:
+        note = (
+            f"the marked-to-market drawdown ({mtm:.2%}) is beyond the band: an open-trade "
+            "excursion or a loss still open at the end, not judged on the closed-trade basis"
+        )
     return _analysis_row(PASS if inside else FAIL, value, threshold, ids, note)
 
 
