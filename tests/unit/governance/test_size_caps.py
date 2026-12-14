@@ -103,7 +103,8 @@ SIZE_BASELINE: dict[str, int] = {
     # Crypto M3, 173 -> 174: `--fee-tier` is passed on to resolve_backtest_request.
     # Crypto M5, 174 -> 175: `--spread-bps` is passed on to resolve_backtest_request.
     # Crypto M7, 175 -> 176: a Kraken range older than the spot window is a usage error (exit 2).
-    "src/cli/commands/backtest.py::run_backtest": 176,
+    # Random-entry baseline, 176 -> 150: context rows moved to `build_context_rows`; flags folded.
+    "src/cli/commands/backtest.py::run_backtest": 150,
     "src/cli/commands/backtest.py::run_multi_backtest": 93,
     "src/cli/commands/catalog.py::restamp_venues": 63,
     "src/cli/commands/compare.py::_compare_backtests_sync": 60,
@@ -128,7 +129,8 @@ SIZE_BASELINE: dict[str, int] = {
     # MCP phase 4, 277 -> 278: `_make_fee_model` scales every commission term for cost stress.
     # Slippage drag, 277 -> 272: `_make_fee_model` delegates to `IBKRCommissionModel.from_settings`.
     # Riptide, 272 -> 274: `bind_fill_model` registers a gap-aware model (single and multi).
-    "src/core/backtest_orchestrator.py::BacktestOrchestrator": 273,
+    # Random-entry baseline, 273 -> 263: trade capture moved out (`_save_trades`), baseline saved.
+    "src/core/backtest_orchestrator.py::BacktestOrchestrator": 263,
     "src/core/backtest_runner.py::MinimalBacktestRunner": 891,
     "src/core/backtest_runner.py::MinimalBacktestRunner._extract_results": 111,
     "src/core/backtest_runner.py::MinimalBacktestRunner._persist_backtest_results": 95,
@@ -198,7 +200,8 @@ SIZE_BASELINE: dict[str, int] = {
     # Riptide, 178 -> 180: `fill_model` (gap-aware opt-in) is a field read from YAML.
     # Crypto M3, 179 -> 180: `crypto_fee_tier` (--fee-tier) is part of the request.
     # Crypto M5, 180 -> 181: `crypto_spread_bps` (--spread-bps) is part of the request.
-    "src/models/backtest_request.py::BacktestRequest": 181,
+    # Random-entry baseline, 181 -> 184: `baseline_iterations`/`_seed`, `holdout_start` fields.
+    "src/models/backtest_request.py::BacktestRequest": 184,
     "src/models/price_validation_report.py::evaluate_ticker_deviation": 64,
     # MCP phase 1, 274 -> 276: both save paths take run provenance (S2.3).
     "src/services/backtest_persistence.py::BacktestPersistenceService": 260,

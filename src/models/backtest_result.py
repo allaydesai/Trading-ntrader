@@ -137,6 +137,10 @@ class BacktestResult:
         self.total_fees = total_fees
         self.total_commissions = total_commissions
 
+        # Random-entry baseline (src/core/baselines/): set by the orchestrator after the run,
+        # never part of to_dict() or the performance metrics.
+        self.baseline: dict[str, Any] | None = None
+
     @property
     def win_rate(self) -> float:
         """Calculate win rate percentage."""

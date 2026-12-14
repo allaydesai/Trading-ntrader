@@ -15,7 +15,9 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from src.cli.commands._baseline_display import render_baseline
 from src.db.repositories.backtest_repository_sync import SyncBacktestRepository
+from src.db.repositories.baseline_repository import SyncBaselineRepository
 from src.db.session_sync import get_sync_session
 from src.services.crypto.display import print_crypto, snapshot_params
 from src.services.futures.display import print_futures
@@ -73,6 +75,7 @@ def show_backtest_details(run_id: str):
 
             # Display the backtest details
             _display_backtest(backtest)
+            render_baseline(SyncBaselineRepository(session).find_parts(run_id_uuid), console)
 
     except Exception as e:
         console.print(f"\n[red]Error:[/red] {str(e)}", style="bold red")

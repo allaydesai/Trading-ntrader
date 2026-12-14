@@ -193,3 +193,28 @@ class TestFxSpreadPips:
         wide = compute_config_hash(_request(fx_spread_pips=Decimal("1.5")))
         assert wide != TestFillModel.CONFIG_HASH
         assert wide != compute_config_hash(_request(fx_spread_pips=Decimal("2")))
+
+
+class TestBaselineSettingsAreNotPartOfTheRun:
+    """Random-entry baseline settings size the comparison, not the run (design D10)."""
+
+    def test_defaults(self):
+        request = _request()
+        assert request.baseline_iterations == 1000
+        assert request.baseline_seed == 0
+        assert request.holdout_start is None
+
+    def test_baseline_settings_change_neither_hash(self):
+        plain = _request()
+        sized = _request(
+            baseline_iterations=200,
+            baseline_seed=7,
+            holdout_start=datetime(2010, 1, 1, tzinfo=timezone.utc).date(),
+        )
+        off = _request(baseline_iterations=0)
+        assert compute_config_hash(plain) == compute_config_hash(sized) == compute_config_hash(off)
+        assert compute_candidate_hash(plain) == compute_candidate_hash(sized)
+
+    def test_negative_iterations_are_refused(self):
+        with pytest.raises(ValueError):
+            _request(baseline_iterations=-1)

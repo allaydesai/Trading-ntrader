@@ -5,7 +5,7 @@ This module defines the database schema for persisting backtest results,
 including execution metadata, configuration snapshots, and performance metrics.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID, uuid4
@@ -17,12 +17,14 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     ForeignKey,
     Index,
     Integer,
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
@@ -210,6 +212,57 @@ class RunEquityCurve(Base):
     points: Mapped[list[dict[str, float]]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class RunBaseline(Base):
+    """
+    The random-entry baseline of one backtest run, one row per part of its window.
+
+    Results, not inputs, so they stay out of ``config_snapshot`` (which reproduce and
+    studies read as the run's input record); ``research_analyses`` needs a study and CLI
+    runs have none. See ``src/core/baselines/`` and openspec change
+    ``add-random-entry-baseline`` (design D11).
+
+    Attributes:
+        id: Internal database primary key
+        backtest_run_id: The run the baseline belongs to
+        part: ``full``, or ``in_sample`` / ``out_of_sample`` when the run had a holdout
+        status: ``ok``, ``no_trades``, ``not_supported`` or ``error``
+        iterations: Monte Carlo iterations per variant
+        seed: The baseline's seed
+        holdout_start: The holdout split date, when there was one
+        result: The part's comparison (variants, metrics, p-values, verdicts, buy-and-hold,
+            reconciliation, shortfall, fill convention), or its reason when not ``ok``
+        created_at: When it was stored
+    """
+
+    __tablename__ = "run_baselines"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    backtest_run_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("backtest_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    part: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    iterations: Mapped[int] = mapped_column(Integer, nullable=False)
+    seed: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    holdout_start: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    result: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("backtest_run_id", "part", name="uq_run_baselines_run_part"),
+        CheckConstraint(
+            "part IN ('full', 'in_sample', 'out_of_sample')", name="ck_run_baselines_part"
+        ),
+        CheckConstraint(
+            "status IN ('ok', 'no_trades', 'not_supported', 'error')",
+            name="ck_run_baselines_status",
+        ),
+        CheckConstraint("iterations >= 1", name="ck_run_baselines_iterations"),
     )
 
 

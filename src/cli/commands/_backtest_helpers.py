@@ -773,6 +773,33 @@ async def execute_multi_backtest(
         orchestrator.dispose()
 
 
+def build_context_rows(
+    request: BacktestRequest, config_file: str | None, data_source_used: str
+) -> tuple[dict[str, str], str]:
+    """The results table's context rows and title, for config mode or CLI mode."""
+    period = f"{request.start_date.strftime('%Y-%m-%d')} to {request.end_date.strftime('%Y-%m-%d')}"
+    shared = {
+        "Catalog": request.catalog_name or "(default)",
+        "Symbol": request.symbol,
+        "Period": period,
+        "Data Source": data_source_used,
+    }
+    if config_file:
+        return {"Configuration File": config_file, **shared}, (
+            "Strategy Configuration Backtest Results"
+        )
+    if request.strategy_type in ["sma", "sma_crossover"]:
+        fast = request.strategy_config.get("fast_period", 10)
+        slow = request.strategy_config.get("slow_period", 20)
+        description = f"SMA({fast}/{slow})"
+    else:
+        description = request.strategy_type.replace("_", " ").title()
+    strategy_name = request.strategy_type.replace("_", " ").title()
+    return {"Strategy": description, **shared}, (
+        f"{request.symbol} {strategy_name} Strategy Results"
+    )
+
+
 def display_backtest_results(
     *,
     result: BacktestResult,

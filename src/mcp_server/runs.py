@@ -9,6 +9,7 @@ from sqlalchemy import select
 from src.core.benchmarks import BENCHMARKS
 from src.db.models.backtest import BacktestRun
 from src.db.repositories.backtest_repository_sync import SyncBacktestRepository
+from src.db.repositories.baseline_repository import SyncBaselineRepository
 from src.db.session_sync import get_sync_session
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.jsonable import to_jsonable
@@ -118,13 +119,14 @@ def _run_warnings(run: Any, futures: Any) -> list[str]:
     return warnings
 
 
-def run_view(run: Any) -> dict[str, Any]:
+def run_view(run: Any, baseline: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """One run: identity, window, provenance, parameters and metrics with units.
 
     A futures run adds ``futures`` (return on margin, contract terms; M4) and a warning; an FX
     run adds ``fx`` (pips, lots, notional, leverage, costs split; M5) and a warning; a crypto
     run adds ``crypto`` (venue, fee tier, maker/taker and spread, coin quantities, drops) and
-    a warning (crypto M5).
+    a warning (crypto M5). ``baseline`` is the run's stored random-entry baseline parts
+    (``run_baselines``), or None when it has none.
     """
     snapshot = run.config_snapshot or {}
     futures = summarise_run(snapshot, getattr(run, "trades", None) or [])
@@ -165,6 +167,7 @@ def run_view(run: Any) -> dict[str, Any]:
             **({"fx": fx_returns.report_fields(fx)} if fx else {}),
             **({"crypto": crypto_returns.report_fields(crypto)} if crypto else {}),
             "warnings": warnings,
+            "baseline": baseline,
         }
     )
 
@@ -196,6 +199,7 @@ def compare_view(runs: list[Any], *, requested: list[str]) -> dict[str, Any]:
     rows = []
     for run, run_params in zip(ordered, params):
         view = run_view(run)
+        view.pop("baseline")  # get_run only: compare rows stay as they were
         view["params"] = to_jsonable({k: run_params.get(k) for k in differing})
         view["metrics"] = {k: v["value"] for k, v in view["metrics"].items()}
         rows.append(view)
@@ -234,7 +238,7 @@ def get_run(run_id: str) -> dict[str, Any]:
                 f"No run {run_id}.",
                 fix="Use a run_id from get_job, or `backtest history`.",
             )
-        return run_view(run)
+        return run_view(run, SyncBaselineRepository(session).find_parts(run.run_id))
 
 
 def compare_runs(run_ids: list[str], *, maximum: int) -> dict[str, Any]:

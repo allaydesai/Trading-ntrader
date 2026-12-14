@@ -5,7 +5,7 @@ This module provides a single model representing all inputs needed to execute
 a backtest, regardless of whether parameters come from CLI arguments or YAML config.
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -106,6 +106,11 @@ class BacktestRequest(BaseModel):
     crypto_fee_tier: int | None = Field(default=None, ge=1, description="Crypto fee tier")
     # Crypto only (``--spread-bps``, M5): replaces the coin's modelled spread; identity if set.
     crypto_spread_bps: Decimal | None = Field(default=None, ge=0, description="Crypto spread")
+    # Random-entry baseline (``src/core/baselines/``): iterations (0 = off), its seed and an
+    # optional holdout split. They size the comparison, not the run: never in the config hash.
+    baseline_iterations: int = Field(default=1000, ge=0, description="Baseline iterations")
+    baseline_seed: int = Field(default=0, ge=0, description="Baseline seed (numpy SeedSequence)")
+    holdout_start: date | None = None
 
     # Execution options
     persist: bool = Field(default=True, description="Persist results to database")

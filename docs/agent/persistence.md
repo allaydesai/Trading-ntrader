@@ -23,7 +23,7 @@ PostgreSQL 16+ with TimescaleDB. Four Alembic migrations in `alembic/versions/`:
 | `7d28f3a` | `market_data` |
 | `34f3c8e` | `trades` (individual trade tracking) |
 
-Run migrations: `alembic upgrade head`
+Run migrations: `alembic upgrade head`. Current single head: `5b2e8d1c7a94` (`run_baselines`).
 
 ## ORM Models
 
@@ -75,6 +75,22 @@ SQL; `tests/unit/db/test_regime_migration.py` pins it equal to the models', whos
 sync repository only (`SyncRegimeRepository`, `SyncRegimeReportRepository`). Their only reader is
 the research MCP server, which is sync; the web UI does not read them. A new DB feature
 elsewhere still updates both repositories.
+
+## Random-Entry Baseline
+
+`openspec/changes/add-random-entry-baseline/`, `docs/agent/random-entry-baseline.md`. Model
+`RunBaseline` in `src/db/models/backtest.py`; repositories `BaselineRepository` (async, the
+orchestrator's writer) and `SyncBaselineRepository` (the CLI `show` and MCP `get_run` readers)
+in `src/db/repositories/baseline_repository.py`.
+
+| Table | Migration | Rule |
+|---|---|---|
+| `run_baselines` | `5b2e8d1c7a94` | one row per (`backtest_run_id`, `part`), `part` in `full` / `in_sample` / `out_of_sample`; `status` in `ok` / `no_trades` / `not_supported` / `error`; `result` JSONB is the part's whole comparison plus the run-wide settings; deleted with its run (`ON DELETE CASCADE`) |
+
+Results, not inputs, so they stay out of `config_snapshot` (which keeps only the baseline's
+settings under `baseline`, for the record; they are never in the config hash). The orchestrator
+writes the rows in their own savepoint, so a failed write loses the baseline only. Runs from
+before the table have no rows and read as no baseline.
 
 ## Repository Pattern
 
