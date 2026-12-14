@@ -96,3 +96,21 @@ def test_a_holdout_outside_the_window_is_refused(seen, holdout):
     assert out.exit_code == 2
     assert "holdout" in out.output.lower()
     assert "request" not in seen
+
+
+def test_a_negative_seed_is_refused(seen):
+    out = _invoke("--baseline-seed", "-1")
+    assert out.exit_code == 2
+    assert "request" not in seen
+
+
+def test_the_request_refuses_a_negative_seed():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        BacktestRequest(
+            strategy_type="x", strategy_path="x:Y", symbol="SPY", instrument_id="SPY.ARCA",
+            start_date=datetime(2010, 1, 1, tzinfo=timezone.utc),
+            end_date=datetime(2011, 1, 1, tzinfo=timezone.utc),
+            bar_type="1-DAY-LAST", baseline_seed=-1,
+        )  # fmt: skip

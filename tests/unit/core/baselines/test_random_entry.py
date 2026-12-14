@@ -147,3 +147,18 @@ def test_window_reports_its_bars_and_dates():
     part = _run(bars, make_trades(bars, 3))["parts"][0]
     assert part["window"]["bars"] == 50
     assert part["window"]["start_ns"] == T0 and part["window"]["end_ns"] == T0 + 49 * DAY
+
+
+def test_a_next_open_exit_on_the_last_bar_is_priced_at_its_close():
+    bars = make_bars(50)
+    last = len(bars) - 1
+    trades = [
+        StrategyTrade(10, 15, 100, float(bars.close[10]), 0.0, realized_pnl=0.0),
+        StrategyTrade(40, last, 100, float(bars.close[40]), 0.0, realized_pnl=0.0),
+    ]
+    conv = Conventions(entry="close", exit="next_open")
+    part = _run(bars, trades, conventions=conv)["parts"][0]
+    assert part["status"] == "ok"
+    expected = 100 * (bars.open[16] - bars.close[10]) + 100 * (bars.close[last] - bars.close[40])
+    costs = part["reconciliation"]["resim_net_pnl"] - expected
+    assert -2.0 * 2 * len(trades) <= costs < 0

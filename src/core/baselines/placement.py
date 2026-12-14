@@ -30,6 +30,29 @@ class Placement:
     shortfall: np.ndarray
 
 
+#: Random keys drawn at once: an intraday window is ~100k+ bars wide, so 1000 iterations in
+#: one array would take gigabytes. Rows are drawn in order, so chunking changes no result.
+_MAX_KEYS = 20_000_000
+
+
+def _chunks(iterations: int, width: int) -> list[tuple[int, int]]:
+    step = max(1, _MAX_KEYS // max(width, 1))
+    return [(lo, step) for lo in range(0, iterations, step)]
+
+
+def _choose(slots: np.ndarray, width: int, n: int, rng: np.random.Generator) -> np.ndarray:
+    """Per row, ``n`` distinct slots below its ``slots`` bound, in random (key) order."""
+    keys = rng.random((len(slots), width))
+    keys[np.arange(width)[None, :] >= slots[:, None]] = np.inf
+    chosen = (
+        np.argpartition(keys, n - 1, axis=1)[:, :n]
+        if width > n
+        else np.tile(np.arange(width), (len(slots), 1))
+    )
+    order = np.argsort(np.take_along_axis(keys, chosen, axis=1), axis=1)
+    return np.take_along_axis(chosen, order, axis=1)
+
+
 def random_long(lengths: np.ndarray, *, usable: int, rng: np.random.Generator) -> Placement:
     """Uniform non-overlapping placement of ``(iterations, n)`` trades of ``lengths`` bars."""
     lengths = np.asarray(lengths, dtype=np.int64)
@@ -41,15 +64,9 @@ def random_long(lengths: np.ndarray, *, usable: int, rng: np.random.Generator) -
     used = np.where(fits > 0, occupied[np.arange(iterations), np.maximum(fits - 1, 0)], 0)
     slots = usable - used + fits  # G + k per iteration
     width = max(int(slots.max()), n)
-    keys = rng.random((iterations, width))
-    keys[np.arange(width)[None, :] >= slots[:, None]] = np.inf
-    chosen = (
-        np.argpartition(keys, n - 1, axis=1)[:, :n]
-        if width > n
-        else np.tile(np.arange(width), (iterations, 1))
+    chosen = np.concatenate(
+        [_choose(slots[lo : lo + step], width, n, rng) for lo, step in _chunks(iterations, width)]
     )
-    order = np.argsort(np.take_along_axis(keys, chosen, axis=1), axis=1)
-    chosen = np.take_along_axis(chosen, order, axis=1)
     placed = np.arange(n)[None, :] < fits[:, None]
     slot = np.sort(np.where(placed, chosen, np.iinfo(np.int64).max), axis=1)
     gaps = slot - np.arange(n)[None, :]

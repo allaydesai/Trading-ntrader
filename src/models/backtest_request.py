@@ -109,7 +109,7 @@ class BacktestRequest(BaseModel):
     # Random-entry baseline (``src/core/baselines/``): iterations (0 = off), its seed and an
     # optional holdout split. They size the comparison, not the run: never in the config hash.
     baseline_iterations: int = Field(default=1000, ge=0, description="Baseline iterations")
-    baseline_seed: int = 0
+    baseline_seed: int = Field(default=0, ge=0, description="Baseline seed (numpy SeedSequence)")
     holdout_start: date | None = None
 
     # Execution options

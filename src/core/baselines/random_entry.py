@@ -91,7 +91,11 @@ def _fill_bars(signal: np.ndarray, conv: str) -> np.ndarray:
 
 def _raw_prices(bars: BarSeries, fill_bar: np.ndarray, conv: str) -> np.ndarray:
     safe = np.clip(fill_bar, 0, len(bars) - 1)
-    return bars.open[safe] if conv == NEXT_OPEN else bars.close[safe]
+    if conv != NEXT_OPEN:
+        return bars.close[safe]
+    # A strategy fill matched at the last bar's close (an end-of-run flatten on a next-open
+    # side) has no next bar: it filled at that close.
+    return np.where(fill_bar >= len(bars), bars.close[-1], bars.open[safe])
 
 
 def _book(
@@ -116,9 +120,10 @@ def _book(
         if sized_by_notional
         else qty_or_notional.astype(float)
     )
+    last = len(bars) - 1  # only a strategy fill on the last bar can point past it
     return TradeBook(
-        entry_bar=np.where(placed, entry_bar, -1),
-        exit_bar=np.where(placed, exit_bar, -1),
+        entry_bar=np.where(placed, np.minimum(entry_bar, last), -1),
+        exit_bar=np.where(placed, np.minimum(exit_bar, last), -1),
         qty=np.where(placed, qty, 0.0),
         entry_px=entry_px,
         exit_px=exit_px,

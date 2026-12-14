@@ -106,3 +106,14 @@ def test_trend_variant_keeps_each_trade_with_its_own_length():
     placement = random_long_trend(lengths, eligible, usable=300, rng=rng)
     assert placement.starts.shape == lengths.shape
     _check_no_overlap(placement.starts, lengths, 300)
+
+
+def test_random_long_draws_in_chunks_with_the_same_result(monkeypatch):
+    import src.core.baselines.placement as placement
+
+    lengths = np.random.default_rng(10).integers(0, 6, size=(50, 8))
+    whole = random_long(lengths, usable=200, rng=np.random.default_rng(11))
+    monkeypatch.setattr(placement, "_MAX_KEYS", 400)  # 2 rows per chunk
+    chunked = random_long(lengths, usable=200, rng=np.random.default_rng(11))
+    assert np.array_equal(whole.starts, chunked.starts)
+    assert np.array_equal(whole.shortfall, chunked.shortfall)

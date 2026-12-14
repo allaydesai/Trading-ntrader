@@ -48,7 +48,12 @@ _OPTIONS = (
         default=False,
         help="Skip the random-entry baseline (nothing computed, shown or stored).",
     ),
-    click.option("--baseline-seed", type=int, default=0, help="Baseline seed (default: 0)."),
+    click.option(
+        "--baseline-seed",
+        type=click.IntRange(min=0),
+        default=0,
+        help="Baseline seed, 0 or more (default: 0).",
+    ),
     click.option(
         "--holdout-start",
         type=click.DateTime(formats=["%Y-%m-%d"]),
