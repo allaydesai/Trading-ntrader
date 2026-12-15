@@ -122,4 +122,5 @@ Read the topic doc for your area of work:
 | Regime calendar and attribution (versions, labels, hindsight rules) | `docs/agent/regime-attribution.md` |
 | Random-entry baseline: what it mirrors, variants, reading the verdict | `docs/agent/random-entry-baseline.md` |
 | Tests, fixtures, TDD | `docs/agent/testing.md` |
+| Reviewing a PR or diff: blocking vs nitpick, high-risk invariants, what to ignore | `docs/agent/code-review.md` |
 | Git, style, dependencies | `docs/agent/conventions.md` |
