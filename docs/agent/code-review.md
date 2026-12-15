@@ -14,8 +14,11 @@ server. `src/core/live_*.py` drives a real paper account, so correctness beats s
 
 **High-risk areas and the invariants a change must not break**
 - *Paper-only gate* (`src/core/live_gate.py`, `live_account_gate.py`): a connection is allowed
-  only if trading mode, port and account prefix (`PAPER_ACCOUNT_PREFIXES`) all say paper, and the
-  account the gateway reports is checked again. Anything that loosens a check, defaults to live, or
+  only if the trading mode is paper, the port is a known paper port, and the configured
+  `TWS_ACCOUNT`, when one is set, starts with a `PAPER_ACCOUNT_PREFIXES` prefix. An empty
+  `TWS_ACCOUNT` is the default and is permitted (`test_paper_configuration_is_permitted`). After
+  connecting, the accounts the gateway reports must be a non-empty set of paper accounts; an empty
+  set or a verification error is a refusal. Anything that loosens a check, defaults to live, or
   fails open on an unknown port or account is **critical**.
 - *Order path* (`src/core/live_order_path.py`, `live_*`): no retry, backoff or resubmission;
   `submit_order` never sits in a loop or `except` (`test_order_path_has_no_retry.py`). Watch for
@@ -42,6 +45,12 @@ server. `src/core/live_*.py` drives a real paper account, so correctness beats s
   `fx_rates.py`): `Decimal`, not float. Look for contract multipliers,
   FX quote-to-USD conversion, rounding direction (`ROUND_FLOOR` for whole contracts) and
   size precision versus `size_increment`.
+- *Venue registers* (`venue_overrides.csv`, `venue_exclusions.csv`, read by
+  `src/services/metadata/venue_overrides.py`, `venue_exclusions.py` and `backtestable.py`):
+  they decide each instrument's venue and which instruments can be backtested, so a wrong row
+  changes backtest results. Review every changed row. An exclusion needs both a written reason and
+  evidence (header `ticker,reason,evidence`); an override must name the right venue for its
+  ticker.
 - *Results and persistence* (`src/core/results_extractor.py`, `mark_to_market.py`,
   `src/services/backtest_persistence.py`): metrics must never store NaN or Infinity. An open
   position persists with a null exit. DB features update the async and sync repositories
@@ -69,7 +78,7 @@ enforces. Note a size-cap overage only when it lacks a baseline entry with a rea
 **Ignore** (generated, vendored, history or data): `uv.lock`, `package-lock.json`,
 `coverage.json`, `static/css/app.css` (Tailwind output), `static/vendor/**`, `ntrader.ipynb`,
 `data/**` (sample CSVs and a test Parquet catalog), `tests/fixtures/**` data files,
-`venue_exclusions.csv`, `venue_overrides.csv`, `test_data_import.csv`, `_bmad-output/**`,
+`test_data_import.csv`, `_bmad-output/**`,
 `docs/archive/**`, `openspec/changes/archive/**`, `tests_archive/**`, `diagrams/`,
 `docs/diagrams/`, and `src/core/strategies/custom/**` (submodule, reviewed in its own repo).
 Size limits: any edit to `data/AAPL_1min.csv` (about 94 MB) exceeds the 5 MB diff limit, and a
