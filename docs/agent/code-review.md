@@ -13,13 +13,24 @@ IBKR/Kraken/CSV → Parquet catalog → `BacktestEngine` → PostgreSQL → web 
 server. `src/core/live_*.py` drives a real paper account, so correctness beats speed.
 
 **High-risk areas and the invariants a change must not break**
-- *Paper-only gate* (`src/core/live_gate.py`, `live_account_gate.py`): a connection is allowed
-  only if the trading mode is paper, the port is a known paper port, and the configured
-  `TWS_ACCOUNT`, when one is set, starts with a `PAPER_ACCOUNT_PREFIXES` prefix. An empty
-  `TWS_ACCOUNT` is the default and is permitted (`test_paper_configuration_is_permitted`). After
-  connecting, the accounts the gateway reports must be a non-empty set of paper accounts; an empty
-  set or a verification error is a refusal. Anything that loosens a check, defaults to live, or
-  fails open on an unknown port or account is **critical**.
+- *Paper-only CLI and the connection gate* (`src/cli/commands/live*.py`, `src/core/live_gate.py`,
+  `live_account_gate.py`): what keeps the project paper-only is the CLI. No `live*` command has a
+  `--real-money` option and none may be added (`live.py`, `live_reconcile.py` and `live_seal.py`
+  say so); adding one, or any other path that sets `GateFlags.real_money`, is **critical**. The
+  gate itself has two branches:
+  - *Paper* (the default): the trading mode is paper, the port is a known paper port, and the
+    configured `TWS_ACCOUNT`, when one is set, starts with a `PAPER_ACCOUNT_PREFIXES` prefix. An
+    empty `TWS_ACCOUNT` is the default and is permitted (`test_paper_configuration_is_permitted`).
+  - *Real-money crossing* (tested in `test_live_gate.py`, unreachable from the CLI): permitted
+    only when `GateFlags.real_money` is `True` **and** `NTRADER_REAL_MONEY_ACCOUNT` is set **and**
+    it equals `TWS_ACCOUNT` exactly. Either declaration alone, or a mismatch, is a refusal. A
+    refactor of this branch is fine if those rules hold.
+
+  After connecting, the gateway's reported accounts are checked again (`evaluate_account_gate`):
+  an empty set or a verification error is a refusal, and in paper mode **every** reported account
+  must have a paper prefix, so a gateway that also manages a real-money account is refused.
+  Anything that loosens a check, defaults to live, or fails open on an unknown port or account is
+  **critical**.
 - *Order path* (`src/core/live_order_path.py`, `live_*`): no retry, backoff or resubmission;
   `submit_order` never sits in a loop or `except` (`test_order_path_has_no_retry.py`). Watch for
   duplicate orders on reconnect or restart, quantity sign and side, partial fills, stranded orders.
@@ -55,8 +66,10 @@ server. `src/core/live_*.py` drives a real paper account, so correctness beats s
   `src/services/backtest_persistence.py`): metrics must never store NaN or Infinity. An open
   position persists with a null exit. DB features update the async and sync repositories
   (`src/db/repositories/*` and `*_sync.py`) unless `docs/agent/persistence.md` lists an exception.
-- *Migrations* (`alembic/versions/`): exactly one head; no data loss. Regime tables are
-  append-only by trigger, and the migration's trigger SQL must equal the models'.
+- *Migrations* (`alembic/versions/`): exactly one head, pinned by revision in
+  `tests/unit/core/test_results_extractor.py` (`get_heads()`), so a new migration updates that pin;
+  no data loss. Regime tables are append-only by trigger, and the migration's trigger SQL must
+  equal the models' (`tests/unit/db/test_regime_migration.py`).
 - *Time and look-ahead*: timestamps are stored in UTC; sessions, FX weeks and futures specs use
   `America/New_York`. Flag naive datetimes, bar open vs close mix-ups, and any decision that uses
   a bar or value before it is known. Ground-truth regime labels (`src/core/regimes/ground_truth.py`)
@@ -77,14 +90,27 @@ enforces. Note a size-cap overage only when it lacks a baseline entry with a rea
 
 **Ignore** (generated, vendored, history or data): `uv.lock`, `package-lock.json`,
 `coverage.json`, `static/css/app.css` (Tailwind output), `static/vendor/**`, `ntrader.ipynb`,
-`data/**` (sample CSVs and a test Parquet catalog), `tests/fixtures/**` data files,
-`test_data_import.csv`, `_bmad-output/**`,
+`data/**` (sample CSVs and a small sample Parquet catalog), `tests/fixtures/**` input data,
+`test_data_import.csv`, `_bmad-output/**` except `_bmad-output/project-context.md`,
 `docs/archive/**`, `openspec/changes/archive/**`, `tests_archive/**`, `diagrams/`,
 `docs/diagrams/`, and `src/core/strategies/custom/**` (submodule, reviewed in its own repo).
+
+**Do not ignore** these, although they sit in the paths above:
+- `_bmad-output/project-context.md`: it is still the coding-rules digest (`CLAUDE.md`).
+- The golden files in `tests/fixtures/*_dashboard_golden/`: they are what the dashboard tests
+  assert. A golden change must match an intended output change in the same PR; a golden edited
+  with no matching code change, or to make a failing test pass, is blocking.
+
 Size limits: any edit to `data/AAPL_1min.csv` (about 94 MB) exceeds the 5 MB diff limit, and a
-bulk move of `_bmad-output/` or `docs/archive/` (about 140 files each) can exceed 300 files.
+bulk move of `_bmad-output/` or `docs/archive/` (about 150 files each) can exceed 300 files.
 
 **Tests.** Every behaviour change needs a test that fails without it (TDD,
 `docs/governance/development-principles.md`), in the right tier: unit = pure logic, no Nautilus;
 component = test doubles; integration = real engine under `--forked`; e2e = full workflow. Flag
-tests that cannot fail, and exact-set pins checked against a hand-written list, not the code.
+tests that cannot fail. A constant that lists what code *emits* or *dispatches* (the
+`EMITTED_*_EVENTS` family) must be pinned against the code, not only against a hand-written list,
+because a hand-written pin never catches a name that was never added (`docs/agent/guard-lists.md`).
+Guard-policy sets are different: `FORBIDDEN_ORDER_METHODS`, `LIFECYCLE_HOOKS` and
+`ORDER_CREATING_METHODS` are pinned as exact literal sets on purpose, because their other users
+only intersect with them. Changing one of those sets together with its literal pin is correct;
+dropping or loosening the pin is blocking.
