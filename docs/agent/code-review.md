@@ -102,8 +102,9 @@ enforces. Note a size-cap overage only when it lacks a baseline entry with a rea
   with no matching code change, or to make a failing test pass, is blocking.
 
 Size limits: the 5 MB limit applies to the diff, not the file. `data/AAPL_1min.csv` is about
-94 MB of plain line-oriented text, so a one-row correction is a small, reviewable diff; only
-adding it, replacing it wholesale, or an edit whose diff really is over 5 MB exceeds the limit. A
+94 MB of plain line-oriented text, so a one-row correction is a small diff that stays under the
+limit; adding, deleting or replacing it wholesale, or an edit whose diff really is over 5 MB,
+exceeds it. A
 bulk move of `_bmad-output/` or `docs/archive/` (about 150 files each) can exceed 300 files.
 
 **Tests.** Every behaviour change needs a test that fails without it (TDD,
