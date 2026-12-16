@@ -8,6 +8,7 @@ The live/paper path (`src/core/live_*`) is real-time control code: correctness b
 
 - **Superpowers is the base layer.** Its test-driven-development, systematic-debugging,
   requesting-code-review and verification-before-completion skills apply to every change.
+  Reviewing a PR or diff: apply `docs/agent/code-review.md` (also used by codex-pr-review).
 - **OpenSpec for bigger changes only:** a change that touches **3+ files or crosses an interface**
   (a port/protocol, DB schema or migration, CLI flag or exit code, MCP tool contract, HTTP route,
   or a record name another module pins). Start with `/openspec-propose`, implement from its
@@ -104,5 +105,7 @@ unformatted (stage it in full or set the WIP aside).
 
 - `docs/agent/architecture.md`: source tree, data flow, index of the rest
 - `docs/agent/guard-lists.md`: hand-maintained guard lists and membership-pinned constants
+- `docs/agent/code-review.md`: what review treats as blocking, the high-risk invariants, and what
+  to ignore
 - `docs/agent/nautilus.md`, `data-pipeline.md`, `web-ui.md`, `persistence.md`, `testing.md`,
   `conventions.md`: per-area detail
