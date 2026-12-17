@@ -41,7 +41,7 @@ from src.core.fill_models import GapAwareFillModel, check_bar_alignment, gap_awa
 from src.core.futures_costs import futures_snapshot, venue_cost_models
 from src.core.fx_costs import fx_snapshot
 from src.core.fx_rates import BarsAndInstrument, add_fx_data, is_fx, needs_conversion
-from src.core.margin_gate import MarginGate, install_margin_gate
+from src.core.margin_gate import MarginGate, NextOpenRule, install_margin_gate
 from src.core.position_sizing import is_crypto
 
 
@@ -128,8 +128,13 @@ def setup_backtest_venues(
     everything = [instrument for group in venues.values() for instrument in group]
     if data is None and any(needs_conversion(i) for i in everything):
         raise ValueError("FX pairs settling outside USD need data= so a rate feeder is registered")
-    deferred = isinstance(fill_model, GapAwareFillModel)  # next-open orders fill a bar later
-    gate = install_margin_gate(engine, everything, next_open_deferred=deferred)
+    # On a gap-aware run next-open orders fill a bar later, at an open the gate cannot price.
+    rule = (
+        NextOpenRule(release=fill_model.release)
+        if isinstance(fill_model, GapAwareFillModel)
+        else None
+    )
+    gate = install_margin_gate(engine, everything, next_open=rule)
     if data is not None:
         if isinstance(fill_model, GapAwareFillModel) and rate_sources:
             # bind_fill_model saw only the traded bars; a rate source's bar at a timestamp the

@@ -26,6 +26,7 @@ from src.core.margin_gate import (
     FuturesRequirement,
     FxRequirement,
     MarginGate,
+    NextOpenRule,
     margin_requirements,
 )
 from src.services.crypto.coin_specs import get_coin_spec
@@ -437,8 +438,22 @@ class TestNextOpenEntries:
         """A gate on a gap-aware venue, where next-open orders really fill a bar later."""
         terms = {i.id: CryptoSpotRequirement() for i in (BTC, ETH)}
         return MarginGate(
-            _Risk(), _Cache(free, **cache), msgbus=None, terms=terms, next_open_deferred=True
+            _Risk(), _Cache(free, **cache), msgbus=None, terms=terms, next_open=NextOpenRule()
         )
+
+    def test_a_market_buy_sent_during_its_venues_opening_release_is_refused(self):
+        # A fill callback in the release window trades at the new open, which the gate cannot
+        # see (it would price the buy at the previous close): refuse it there.
+        release = SimpleNamespace(releasing=lambda venue: str(venue) == "KRAKEN")
+        terms = {i.id: CryptoSpotRequirement() for i in (BTC, ETH)}
+        rule = NextOpenRule(deferred=False, release=release)
+        gate = MarginGate(_Risk(), _Cache("10000"), msgbus=None, terms=terms, next_open=rule)
+        reason = gate.denial_reason([_order("0.01")], None)
+        assert reason is not None and "opening release" in reason
+        idle = SimpleNamespace(releasing=lambda venue: False)
+        rule = NextOpenRule(deferred=False, release=idle)
+        gate = MarginGate(_Risk(), _Cache("10000"), msgbus=None, terms=terms, next_open=rule)
+        assert gate.denial_reason([_order("0.01")], None) is None
 
     def test_on_the_default_fill_model_a_next_open_entry_is_margined_as_usual(self):
         # Without next-bar execution the order fills now, at a price the gate can check.
@@ -468,6 +483,6 @@ class TestNextOpenEntries:
         )
         terms = {BTC.id: per_contract}
         gate = MarginGate(
-            _Risk(), _Cache("10000"), msgbus=None, terms=terms, next_open_deferred=True
+            _Risk(), _Cache("10000"), msgbus=None, terms=terms, next_open=NextOpenRule()
         )
         assert gate.denial_reason([self._next_open(_order("1"))], None) is None
