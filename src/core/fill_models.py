@@ -8,7 +8,7 @@ when matching against L1 daily-bar data (verified against nautilus_trader 1.220)
    overstating stop protection and understating tail losses. This model fills
    such stops at the bar's open; stops reached intrabar still fill at the
    trigger (the standard modeling assumption).
-2. **Market-on-open exits** — ``TimeInForce.AT_THE_OPEN`` market orders are not
+2. **Next-open market orders** — ``TimeInForce.AT_THE_OPEN`` market orders are not
    supported by the simulated exchange, and a market order submitted from
    ``on_bar(T)`` is matched in the same bar, at T's close. A fill model can only
    reprice that fill, not move it to a later bar (an empty book rejects the order).
@@ -16,16 +16,22 @@ when matching against L1 daily-bar data (verified against nautilus_trader 1.220)
    So a gap-aware venue also gets **next-bar execution** (``gap_aware_venue_options``):
    a 1 ns ``LatencyModel`` keeps every command sent while bar T is handled in flight,
    and ``NextBarExecutionModule`` releases them at the start of bar T+1, before the
-   matching engine sees T+1's prices. A market order tagged ``MOO_EXIT_TAG`` then
-   fills at the open of the bar it executes on (T+1), and the fill, the position
-   close and the realised P&L all carry T+1's timestamp.
+   matching engine sees T+1's prices. A market order tagged ``NEXT_OPEN_TAG`` (an entry
+   or an exit; ``MOO_EXIT_TAG`` is an alias) then fills at the open of the bar it
+   executes on (T+1), and the fill, the position change and any realised P&L all carry
+   T+1's timestamp. The strategy-side helpers are in ``src/core/next_open.py``.
 
    Limit, stop and cancel commands behave as before: when they are released the book
    still holds T's close, and nothing has traded since. An *untagged* market order on
-   a gap-aware venue fills at T's close but is stamped on T+1. An MOO exit signalled
-   on the final bar has no next bar and does not fill. Nautilus processes every venue
-   after each data point, so every instrument in a gap-aware run must have bars at the
-   same timestamps (``bind_fill_model`` checks).
+   a gap-aware venue fills at T's close but is stamped on T+1. A next-open order
+   signalled on the final bar has no next bar and does not fill. A next-open order
+   cancelled before release does not fill either (``NextBarExecutionModule``). Nautilus
+   processes every venue after each data point, so every instrument in a gap-aware run
+   must have bars at the same timestamps (``bind_fill_model`` checks).
+
+Every price the model fills at is snapped to the instrument's ``price_increment``
+(``snap_to_tick``): the engine only rounds to ``price_precision``, which leaves an
+off-tick open (a 0.25-tick future, a 0.05-tick price band) off the tick.
 
 ``bind_fill_model`` registers what the model needs before the run (the orchestrator
 calls it): the engine clock (to know which bar is being matched) and the bar series
@@ -37,6 +43,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections import defaultdict
+from decimal import ROUND_HALF_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from typing import Any, Sequence
 
 from nautilus_trader.backtest.config import SimulationModuleConfig
@@ -52,11 +59,34 @@ from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.model.orders import Order
 
-# Strategies tag exit market orders with this to request market-on-open fills.
+# Strategies tag market orders (entries or exits) with this to fill at the next bar's open.
+NEXT_OPEN_TAG = "NEXT_OPEN"
+# The original exit-only name; an accepted alias of NEXT_OPEN_TAG.
 MOO_EXIT_TAG = "MOO_EXIT"
+NEXT_OPEN_TAGS = frozenset({NEXT_OPEN_TAG, MOO_EXIT_TAG})
 
 # Effectively infinite book depth so the simulated level always fills in full.
 _UNLIMITED_SIZE = 1_000_000_000
+
+
+def is_next_open(order: Order) -> bool:
+    """True for a market order tagged to fill at the next bar's open."""
+    return order.order_type == OrderType.MARKET and bool(
+        NEXT_OPEN_TAGS.intersection(order.tags or ())
+    )
+
+
+def snap_to_tick(
+    value: float | Decimal, increment: Price, rounding: str = ROUND_HALF_EVEN
+) -> Price:
+    """``value`` rounded to a whole number of ``increment`` ticks, at the increment's precision.
+
+    ``rounding`` is a ``decimal`` rounding mode (nearest tick by default). A float goes through
+    its shortest ``repr``, so binary noise (``0.1 + 0.2``) does not move an on-tick price.
+    """
+    tick = increment.as_decimal()
+    ticks = (Decimal(str(value)) / tick).quantize(Decimal(1), rounding=rounding)
+    return Price.from_str(str((ticks * tick).quantize(tick)))
 
 
 class GapAwareFillModel(FillModel):
@@ -130,7 +160,7 @@ class GapAwareFillModel(FillModel):
                 return None
             return self._stop_fill_price(order.side, order.trigger_price.as_double(), bar_open)
 
-        if order.order_type == OrderType.MARKET and order.tags and MOO_EXIT_TAG in order.tags:
+        if is_next_open(order):
             # Next-bar execution releases the order as bar T+1 starts, so the clock reads
             # T+1: fill at its open. No bar at the clock: the default fill.
             return self._open_at(ts_list, opens, now)
@@ -154,11 +184,15 @@ class GapAwareFillModel(FillModel):
 
     @staticmethod
     def _single_level_book(instrument: Instrument, side: OrderSide, price: float) -> OrderBook:
-        """One opposing level of effectively infinite size at ``price``."""
+        """One opposing level of effectively infinite size at ``price``, on the tick.
+
+        An exact half tick rounds against the order: a buy up, a sell down.
+        """
+        rounding = ROUND_HALF_UP if side == OrderSide.BUY else ROUND_HALF_DOWN
         book = OrderBook(instrument_id=instrument.id, book_type=BookType.L2_MBP)
         level = BookOrder(
             side=OrderSide.BUY if side == OrderSide.SELL else OrderSide.SELL,
-            price=Price(price, instrument.price_precision),
+            price=snap_to_tick(price, instrument.price_increment, rounding),
             size=Quantity(_UNLIMITED_SIZE, instrument.size_precision),
             order_id=1,
         )
