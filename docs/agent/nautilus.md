@@ -138,9 +138,10 @@ fills on bar T+1 at its open, with T+1's timestamp. A fill model alone cannot do
 reprices a fill that happens on T; an empty book rejects the order), so `backtest_venue.py`
 adds a 1 ns `LatencyModel` and `NextBarExecutionModule`, which releases in-flight commands at
 the start of each bar, before its prices are matched. The orchestrator calls
-`bind_fill_model(fill_model, engine, bars)`. Every price the gap-aware model fills at is
-snapped to the instrument's `price_increment` (`snap_to_tick`; nearest tick, a half tick
-against the order), not just its precision. Caveats: an untagged market order on such a
+`bind_fill_model(fill_model, engine, bars)`. A `NEXT_OPEN` fill is snapped to the
+instrument's `price_increment` (`snap_against`; nearest tick, a half tick against the order),
+not just its precision; `MOO_EXIT`-only orders and gapped stops keep the previous
+precision-only price so existing strategies are unchanged. Caveats: an untagged market order on such a
 venue fills at T's close but is stamped T+1 (at T+1's open if a next-open order for the same
 instrument is released with it); a next-open order on the final bar does not fill.
 

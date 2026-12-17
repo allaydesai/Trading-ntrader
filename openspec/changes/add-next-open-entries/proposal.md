@@ -26,9 +26,10 @@ exit path never had:
   - `NEXT_OPEN_TAG = "NEXT_OPEN"`: a market order carrying it (entry or exit) fills at the
     open of the bar after the signal on a gap-aware venue. `MOO_EXIT_TAG` stays an accepted
     alias with unchanged behaviour (`NEXT_OPEN_TAGS` holds both).
-  - Every price the gap-aware model fills at is snapped to the instrument's
-    `price_increment` (`snap_to_tick`): nearest tick, an exact half tick against the order
-    (a buy rounds up, a sell down). Prices already on the tick are unchanged.
+  - A `NEXT_OPEN` fill is snapped to the instrument's `price_increment` (`snap_against`):
+    nearest tick, an exact half tick against the order (a buy rounds up, a sell down).
+    `MOO_EXIT`-only orders and gapped stops keep their previous precision-only price, so
+    existing strategies (whose test bars may open off the tick) fill exactly as before.
   - A cancel sent before release is honoured on the submit path: when a next-open order's
     submit arrives while its cancel is pending, `GapAwareFillModel` cancels it at its
     matching engine (`OrderCanceled`) and gives it an empty book, so it cannot fill whichever
@@ -68,8 +69,8 @@ A strategy that does neither is unaffected.
 - **Order tag contract** between strategies and the backtest venue: `NEXT_OPEN` (new),
   `MOO_EXIT` (unchanged). Pinned by `tests/component/core/test_fill_models.py`.
 - **Margin gate reason** `FX_`/`CRYPTO_MARGIN_NEXT_OPEN_UNCHECKED` (new denial).
-- **Fill prices on gap-aware venues** are snapped to `price_increment`. Bars whose opens are
-  on the tick (every importer in this repo builds them so) fill exactly as before.
+- **Fill prices** of `NEXT_OPEN` orders are snapped to `price_increment`; `MOO_EXIT`-only and
+  stop fills are unchanged.
 
 No YAML key, CLI flag, HTTP route, MCP tool contract, DB column or migration changes. The
 default fill model is untouched, so every run without `fill_model: gap_aware` is

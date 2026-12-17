@@ -28,10 +28,15 @@ close; the fill SHALL carry N+1's timestamp. This SHALL hold for entries and exi
 - **THEN** it fills at the open of the first daily bar after that week, not at the week's
   close
 
-### Requirement: Gap-aware fills sit on the instrument's tick
-Every price the gap-aware fill model fills at SHALL be snapped to the instrument's
-`price_increment`, at the increment's precision: to the nearest tick, an exact half tick
-rounding against the order (a buy up, a sell down), negative prices included.
+### Requirement: Next-open fills sit on the instrument's tick
+A `NEXT_OPEN` fill SHALL be snapped to the instrument's `price_increment`, at the increment's
+precision: to the nearest tick, an exact half tick rounding against the order (a buy up, a
+sell down), negative prices included. An order tagged only `MOO_EXIT`, and a gapped stop,
+SHALL keep their previous precision-only fill price.
+
+#### Scenario: existing MOO_EXIT consumer
+- **WHEN** an order tagged only `MOO_EXIT` is released on a bar opening at 101.03 on a 0.05 tick
+- **THEN** it fills at 101.03, as before
 
 #### Scenario: open between ticks
 - **WHEN** a `NEXT_OPEN` buy for an instrument with a 0.05 tick is released on a bar that
