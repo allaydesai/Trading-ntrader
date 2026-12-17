@@ -29,9 +29,11 @@ when matching against L1 daily-bar data (verified against nautilus_trader 1.220)
    processes every venue after each data point, so every instrument in a gap-aware run
    must have bars at the same timestamps (``bind_fill_model`` checks).
 
-Every price the model fills at is snapped to the instrument's ``price_increment``
-(``snap_to_tick``): the engine only rounds to ``price_precision``, which leaves an
-off-tick open (a 0.25-tick future, a 0.05-tick price band) off the tick.
+A ``NEXT_OPEN``-tagged fill is snapped to the instrument's ``price_increment``
+(``snap_against``): the engine only rounds to ``price_precision``, which leaves an off-tick
+open (a 0.25-tick future, a 0.05-tick price band) off the tick. An order tagged only with the
+older ``MOO_EXIT`` alias, and a gapped stop, keep their previous precision-only price, so
+existing strategies fill exactly as before.
 
 ``bind_fill_model`` registers what the model needs before the run (the orchestrator
 calls it): the engine clock (to know which bar is being matched) and the bar series
@@ -168,7 +170,8 @@ class GapAwareFillModel(FillModel):
         fill_price = self._fill_price_for(order)
         if fill_price is None:
             return None
-        return self._single_level_book(instrument, order.side, fill_price)
+        snap = NEXT_OPEN_TAG in (order.tags or ())  # MOO_EXIT-only and stops: as before
+        return self._single_level_book(instrument, order.side, fill_price, snap=snap)
 
     def _knows(self, order: Order) -> bool:
         """Bound to the engine clock and to bars for the order's instrument."""
@@ -220,15 +223,23 @@ class GapAwareFillModel(FillModel):
         return None
 
     @staticmethod
-    def _single_level_book(instrument: Instrument, side: OrderSide, price: float) -> OrderBook:
-        """One opposing level of effectively infinite size at ``price``, on the tick.
+    def _single_level_book(
+        instrument: Instrument, side: OrderSide, price: float, snap: bool = False
+    ) -> OrderBook:
+        """One opposing level of effectively infinite size at ``price``.
 
-        An exact half tick rounds against the order: a buy up, a sell down.
+        With ``snap`` the level sits on the instrument's tick, an exact half tick against the
+        order (a buy up, a sell down); without, at ``price_precision`` as Nautilus builds it.
         """
+        level_price = (
+            snap_against(price, instrument.price_increment, side)
+            if snap
+            else Price(price, instrument.price_precision)
+        )
         book = OrderBook(instrument_id=instrument.id, book_type=BookType.L2_MBP)
         level = BookOrder(
             side=OrderSide.BUY if side == OrderSide.SELL else OrderSide.SELL,
-            price=snap_against(price, instrument.price_increment, side),
+            price=level_price,
             size=Quantity(_UNLIMITED_SIZE, instrument.size_precision),
             order_id=1,
         )

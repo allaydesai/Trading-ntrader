@@ -272,7 +272,7 @@ class TestSimulatedBookOnTheTick:
     """
 
     def _level(self, side: OrderSide, price: float, increment: str = "0.05") -> Price:
-        book = GapAwareFillModel._single_level_book(_equity(increment), side, price)
+        book = GapAwareFillModel._single_level_book(_equity(increment), side, price, snap=True)
         level_side = OrderSide.SELL if side == OrderSide.BUY else OrderSide.BUY
         return book.best_ask_price() if level_side == OrderSide.SELL else book.best_bid_price()
 
@@ -286,6 +286,37 @@ class TestSimulatedBookOnTheTick:
 
     def test_an_on_tick_open_is_unchanged(self):
         assert self._level(OrderSide.BUY, 110.0, "0.01") == Price.from_str("110.00")
+
+
+@pytest.mark.component
+class TestOnlyNextOpenFillsAreSnapped:
+    """Snapping belongs to the new ``NEXT_OPEN`` opt-in; existing consumers keep their fills.
+
+    An order tagged only with the older ``MOO_EXIT`` alias, and a gapped stop, still fill at
+    the bar's open at ``price_precision`` (as before), so existing strategies and their
+    off-tick test bars see identical fills.
+    """
+
+    @staticmethod
+    def _price(tags: list[str]) -> Price:
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(200))
+        model.register_bars([_bar(100, 101.5), _bar(200, 101.03)])
+        order = SimpleNamespace(
+            **vars(_market(tags)), is_closed=False, side=OrderSide.BUY, status=None
+        )
+        book = model.get_orderbook_for_fill_simulation(_equity("0.05"), order, None, None)
+        assert book is not None
+        return book.best_ask_price()
+
+    def test_a_next_open_fill_is_snapped(self):
+        assert self._price([NEXT_OPEN_TAG]) == Price.from_str("101.05")
+
+    def test_a_moo_exit_only_fill_keeps_its_previous_price(self):
+        assert self._price([MOO_EXIT_TAG]) == Price.from_str("101.03")
+
+    def test_both_tags_snap(self):
+        assert self._price([MOO_EXIT_TAG, NEXT_OPEN_TAG]) == Price.from_str("101.05")
 
 
 @pytest.mark.component
