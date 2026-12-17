@@ -46,13 +46,16 @@ live-verification task is needed.
       annotation, `Decimal` values read back as the exact strings written, an unannotated
       trade satisfies `trade_metadata IS NULL` in SQL, a cancelled entry's annotation is
       ignored, and a strategy without the port persists NULL. Then add the migration on head
-      `5b2e8d1c7a94`, the `collect_annotations` call before the trade-capture block on both
-      paths, and the `annotations` argument. Keep `BacktestOrchestrator` ≤ 263. Move the head
+      `5b2e8d1c7a94`, the `collect_annotations` call immediately after `engine.run()` on both
+      paths (outside `_persist_results` / `_persist_backtest_results` and their catch-alls),
+      and the `annotations` argument; move `execute`'s post-run extraction steps into a
+      module-level helper in the same commit so `BacktestOrchestrator` stays ≤ 263. Move the head
       pin in `tests/unit/core/test_results_extractor.py` to the new revision. Verify
       `alembic upgrade head` and `alembic downgrade -1`.
-- [ ] 3.3 [integration, `--forked`] Write the failing test: an invalid annotation, and an
-      opening order id given by two strategies, each make the run fail on both paths (CLI
-      non-zero exit / failed MCP job) with the key path or order id in the error, never a
+- [ ] 3.3 [integration, `--forked`] Write the failing test: a strategy whose `snapshot()` is
+      malformed (bypassing `record()`), and an opening order id given by two strategies, each
+      make the run fail on both paths (`execute` raises after recording a failed run; CLI
+      non-zero exit; failed MCP job) with the key path or order id in the error, never a
       successful run with missing trades. Then implement the failure handling.
 
 ## 4. Reads
