@@ -38,7 +38,15 @@
 - [x] 5.8 Snap only `NEXT_OPEN` fills: a private strategy's `MOO_EXIT` engine tests (off-tick
       test bars) changed fills; `MOO_EXIT`-only and stop fills keep their previous price.
 
-## 6. Docs and verification
+## 6. Review round 2 (Codex, gpt-6.2-sol high)
+- [x] 6.0a Queued commands before the opening quote: a cancelled resting limit is not matched
+      (forked).
+- [x] 6.0b A next-open order sent from a fill callback is rejected, not filled at the open it
+      saw (forked).
+- [x] 6.0c Gap-aware venues `reject_stop_orders=False`: a stop already through the open
+      fills (forked, deterministic slippage).
+
+## 7. Docs and verification
 - [x] 6.1 `docs/agent/nautilus.md`, `docs/agent/architecture.md`, README.
 - [x] 6.2 Existing fill-model, venue and Riptide tests pass unchanged; ruff, mypy; targeted
       tests run serially; pre-commit hook without `--no-verify`.

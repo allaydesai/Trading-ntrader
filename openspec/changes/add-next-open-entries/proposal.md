@@ -52,6 +52,9 @@ exit path never had:
   bars) gets an empty book and is rejected, never filled at the previous close.
 - Prices are snapped at the increment's own precision (a padded `0.010` tick keeps 3 dp);
   the fill's half tick rounds against the order for negative prices too.
+- Gap-aware venues set `reject_stop_orders=False`: a stop already through the market on
+  arrival fills (at the open when gapped) rather than being rejected, which left the
+  position unprotected. Applies to every gap-aware run (an opt-in config).
 - `src/core/margin_gate.py`: next-open entries are refused where margin moves with price
   (spot FX, spot crypto: `MARGIN_NEXT_OPEN_UNCHECKED`), because the fill price is unknown at
   submit. Futures and equities are unaffected.

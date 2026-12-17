@@ -42,7 +42,9 @@ Edge cases:
 - **Gaps:** the fill is the next bar's open wherever it gapped to (before the venue's
   configured slippage), so stops and targets should be computed from the fill
   (``bracket_from_fill``), not from the signal close. A stop submitted from
-  ``on_order_filled`` rests before the fill bar's high, low and close are matched.
+  ``on_order_filled`` rests before the fill bar's high, low and close are matched (one at or
+  through the open fills at once). A next-open order sent from ``on_order_filled`` is
+  rejected: it was sent after seeing the open it would fill at.
 - **Cancelled signal:** ``cancel_order`` on the signal bar (or anywhere before the next bar
   is processed) cancels the entry before it can fill: the order ends ``CANCELED``. A
   "not found" ``OrderCancelRejected`` and one Nautilus "no fills from book" error follow.

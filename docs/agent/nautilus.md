@@ -142,8 +142,10 @@ the start of each bar, before its prices are matched. The orchestrator calls
 instrument's `price_increment` (`snap_against`; nearest tick, a half tick against the order),
 not just its precision; `MOO_EXIT`-only orders and gapped stops keep the previous
 precision-only price so existing strategies are unchanged. Caveats: an untagged market order on such a
-venue fills at T's close but is stamped T+1 (at T+1's open if a next-open order for the same
-instrument is released with it); a next-open order on the final bar does not fill.
+venue fills at T's close but is stamped T+1; a next-open order on the final bar does not fill.
+A gap-aware venue sets `reject_stop_orders=False`: a stop already through the market when it
+arrives fills (at the bar's open when gapped, through the fill model) instead of being
+rejected and leaving the position unprotected.
 
 **Next-bar-open entries (opt-in, no look-ahead).** A strategy that decides on bar N's close
 and must enter at N+1's open uses `src/core/next_open.py`: `next_open_market_order(...)` for
@@ -156,10 +158,13 @@ config. Edge cases (tests in `tests/integration/core/test_next_open_entries.py`)
 - **Gaps:** the fill is N+1's open wherever it gapped; place stops from the fill, not the
   signal close. The open is the reference price: `make_fill_model`'s one tick of slippage
   (probability 0.01) still applies on top, as to every market fill.
-- **Stops from the fill protect bar N+1:** `NextOpenRelease` (in `fill_models.py`) sets the
-  instrument's book to N+1's open before releasing, and releases with zero latency, so a
-  stop the strategy submits in `on_order_filled` rests before N+1's high, low and close are
-  matched. Orders for that instrument released at the same time also see the open.
+- **Stops from the fill protect bar N+1:** `NextOpenRelease` (in `fill_models.py`) releases
+  with zero latency: queued commands first (in the order sent, so a cancel lands before the
+  open can match its order), then a quote at N+1's open, then what the strategy sent in
+  reply. A stop submitted in `on_order_filled` therefore rests before N+1's high, low and
+  close are matched; one already at or through the open fills at once.
+- **Replies are not next-open orders:** a next-open order sent from `on_order_filled` (after
+  seeing N+1's open) is rejected rather than filled at that open; send it from `on_bar`.
 - **No next bar:** an entry on the last bar stays `SUBMITTED`, never fills, opens nothing.
 - **A timer between bars:** Nautilus drains every venue's queue after each timer callback. A
   next-open order released that way has no bar at the clock: it is **rejected** (never filled

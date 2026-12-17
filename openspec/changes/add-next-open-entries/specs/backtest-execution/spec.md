@@ -59,6 +59,19 @@ released SHALL be cancelled at the venue on release, and SHALL NOT fill.
 A stop submitted in reply to a `NEXT_OPEN` fill SHALL rest at the venue before the fill bar's
 high, low and close are matched.
 
+#### Scenario: a cancelled resting order is not matched at the open
+- **WHEN** a strategy cancels a resting buy limit at 99 on bar N and sends a `NEXT_OPEN`
+  entry, and N+1 opens at 95
+- **THEN** the limit is `CANCELED` and only the entry fills
+
+#### Scenario: a stop already through the open
+- **WHEN** slippage fills a long one tick above the open and its one-tick stop sits at the open
+- **THEN** the stop fills on N+1 instead of being rejected
+
+#### Scenario: a next-open order sent from a fill callback
+- **WHEN** a strategy sends a `NEXT_OPEN` order from `on_order_filled` at N+1's open
+- **THEN** it is rejected, not filled at that open
+
 #### Scenario: the fill bar trades through the stop
 - **WHEN** a long fills at 110.00 on N+1, its stop is 107.97 and N+1's low is 107.00
 - **THEN** the stop fills on N+1 at 107.97
