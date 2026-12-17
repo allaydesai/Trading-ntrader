@@ -10,6 +10,14 @@ close; the fill SHALL carry N+1's timestamp. This SHALL hold for entries and exi
   at 110.00
 - **THEN** the buy fills at 110.00 with N+1's timestamp
 
+#### Scenario: slippage
+- **WHEN** the run's fill model is `make_fill_model(seed, "gap_aware")`
+- **THEN** the open is the reference price and the configured one-tick slippage may apply
+
+#### Scenario: a timer drains the queue between bars
+- **WHEN** a time alert fires between bar N and bar N+1 after a `NEXT_OPEN` entry was sent
+- **THEN** the entry is rejected, never filled at N's close
+
 #### Scenario: no next bar
 - **WHEN** a `NEXT_OPEN` entry is sent on the last bar of the run
 - **THEN** it does not fill and no position is opened
@@ -22,8 +30,8 @@ close; the fill SHALL carry N+1's timestamp. This SHALL hold for entries and exi
 
 ### Requirement: Gap-aware fills sit on the instrument's tick
 Every price the gap-aware fill model fills at SHALL be snapped to the instrument's
-`price_increment`: to the nearest tick, an exact half tick rounding against the order (a
-buy up, a sell down).
+`price_increment`, at the increment's precision: to the nearest tick, an exact half tick
+rounding against the order (a buy up, a sell down), negative prices included.
 
 #### Scenario: open between ticks
 - **WHEN** a `NEXT_OPEN` buy for an instrument with a 0.05 tick is released on a bar that
@@ -37,6 +45,27 @@ released SHALL be cancelled at the venue on release, and SHALL NOT fill.
 #### Scenario: signal cancelled on its bar
 - **WHEN** a strategy sends a `NEXT_OPEN` entry on bar N and cancels it on bar N
 - **THEN** the order ends `CANCELED`, has no fill, and no position is opened
+
+#### Scenario: another venue's bar drains the queue first
+- **WHEN** the cancelled entry's venue receives its N+1 bar after another venue's
+- **THEN** the order still ends `CANCELED` with no fill
+
+### Requirement: A stop from the fill protects the fill bar
+A stop submitted in reply to a `NEXT_OPEN` fill SHALL rest at the venue before the fill bar's
+high, low and close are matched.
+
+#### Scenario: the fill bar trades through the stop
+- **WHEN** a long fills at 110.00 on N+1, its stop is 107.97 and N+1's low is 107.00
+- **THEN** the stop fills on N+1 at 107.97
+
+### Requirement: Price-sensitive margin refuses next-open entries
+The margin gate SHALL refuse a `NEXT_OPEN` entry on an instrument whose margin moves with
+price (spot FX, spot crypto); futures entries and all next-open exits SHALL be margined as
+before.
+
+#### Scenario: spot crypto
+- **WHEN** a strategy sends a `NEXT_OPEN` BTC buy within its cash
+- **THEN** it is denied with `CRYPTO_MARGIN_NEXT_OPEN_UNCHECKED`
 
 ### Requirement: Stops and targets from the fill price
 `bracket_from_fill` SHALL derive a stop and an optional target from a fill price and

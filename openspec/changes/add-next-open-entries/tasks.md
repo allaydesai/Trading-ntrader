@@ -26,7 +26,17 @@
       aggregated from close-stamped daily bars fill at the next daily open; the default fill
       model fills the same order at N's close and `filled_after_signal` reports it.
 
-## 5. Docs and verification
-- [x] 5.1 `docs/agent/nautilus.md`, `docs/agent/architecture.md`, README.
-- [ ] 5.2 Existing fill-model, venue and Riptide tests pass unchanged; ruff, mypy; targeted
+## 5. Review round 1 (Codex, gpt-6.2-sol high)
+- [x] 5.1 Padded tick precision; sign-aware half ticks (component + forked integration).
+- [x] 5.2 Timer drain between bars rejects instead of filling at the stale close (forked).
+- [x] 5.3 Cancel honoured on the submit path across venues (forked, two venues).
+- [x] 5.4 `NextOpenRelease`: open the book and release with zero latency so a stop from the
+      fill protects the fill bar (forked, dip and close-below).
+- [x] 5.5 Margin gate refuses price-sensitive next-open entries (component).
+- [x] 5.6 Slippage specified; production `make_fill_model` tested (forked).
+- [x] 5.7 Brackets validated against the actual fill (component).
+
+## 6. Docs and verification
+- [x] 6.1 `docs/agent/nautilus.md`, `docs/agent/architecture.md`, README.
+- [ ] 6.2 Existing fill-model, venue and Riptide tests pass unchanged; ruff, mypy; targeted
       tests run serially; pre-commit hook without `--no-verify`.

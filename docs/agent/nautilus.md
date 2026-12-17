@@ -141,7 +141,8 @@ the start of each bar, before its prices are matched. The orchestrator calls
 `bind_fill_model(fill_model, engine, bars)`. Every price the gap-aware model fills at is
 snapped to the instrument's `price_increment` (`snap_to_tick`; nearest tick, a half tick
 against the order), not just its precision. Caveats: an untagged market order on such a
-venue fills at T's close but is stamped T+1; a next-open order on the final bar does not fill.
+venue fills at T's close but is stamped T+1 (at T+1's open if a next-open order for the same
+instrument is released with it); a next-open order on the final bar does not fill.
 
 **Next-bar-open entries (opt-in, no look-ahead).** A strategy that decides on bar N's close
 and must enter at N+1's open uses `src/core/next_open.py`: `next_open_market_order(...)` for
@@ -152,15 +153,29 @@ fill, and `filled_after_signal(order, event)` to catch a run without `fill_model
 config. Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
 
 - **Gaps:** the fill is N+1's open wherever it gapped; place stops from the fill, not the
-  signal close.
+  signal close. The open is the reference price: `make_fill_model`'s one tick of slippage
+  (probability 0.01) still applies on top, as to every market fill.
+- **Stops from the fill protect bar N+1:** `NextOpenRelease` (in `fill_models.py`) sets the
+  instrument's book to N+1's open before releasing, and releases with zero latency, so a
+  stop the strategy submits in `on_order_filled` rests before N+1's high, low and close are
+  matched. Orders for that instrument released at the same time also see the open.
 - **No next bar:** an entry on the last bar stays `SUBMITTED`, never fills, opens nothing.
+- **A timer between bars:** Nautilus drains every venue's queue after each timer callback. A
+  next-open order released that way has no bar at the clock: it is **rejected** (never filled
+  at N's close). Strategies using next-open orders should not run time alerts or
+  internally aggregated bars that fire between their signal bar and the next bar.
 - **Cancelled signal:** `cancel_order` before N+1 is processed (on bar N, or from any handler
-  at N's timestamp) ends the order `CANCELED` with no fill. The submit and the cancel are
-  both in flight and a market order matches on arrival, so `NextBarExecutionModule` cancels
-  the order at its matching engine before releasing the queue, and the fill model gives a
-  closed order an empty book. Side effects: the strategy then also receives an
-  `OrderCancelRejected` ("not found") for the queued cancel, and Nautilus logs one
-  `Cannot fill order: no fills from book` error for the queued submit.
+  at N's timestamp) ends the order `CANCELED` with no fill, whichever venue's bar drains the
+  queue first. The submit and the cancel are both in flight and a market order matches on
+  arrival, so `GapAwareFillModel` cancels the order at its matching engine when the submit
+  arrives and gives it an empty book. Side effects: the strategy then also receives an
+  `OrderCancelRejected` ("not found") for the queued cancel, and Nautilus logs one ERROR,
+  `Cannot fill order: no fills from book when fills were expected (check data)`, for the
+  queued submit. That line is expected here and does not mean the data is bad.
+- **Spot FX and spot crypto:** the margin gate refuses next-open entries
+  (`FX_`/`CRYPTO_MARGIN_NEXT_OPEN_UNCHECKED`): their margin moves with price and the fill
+  price is unknown at submit, so a gapped open could buy more than the cash. Futures (margin
+  per contract) and equities are allowed; next-open exits are allowed everywhere.
 - **Weekly bars from daily bars:** subscribe to `<id>-1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL`;
   an entry on a weekly bar fills at the first daily open after that week. The daily bars
   must be stamped at their close: stamped at the open (as this repo's importers stamp them),

@@ -29,10 +29,10 @@ exit path never had:
   - Every price the gap-aware model fills at is snapped to the instrument's
     `price_increment` (`snap_to_tick`): nearest tick, an exact half tick against the order
     (a buy rounds up, a sell down). Prices already on the tick are unchanged.
-  - `NextBarExecutionModule` honours a cancel sent before release: a next-open order whose
-    cancel is in flight with it is cancelled at its matching engine before the queue is
-    processed (`OrderCanceled`), and `GapAwareFillModel` gives a closed order an empty book,
-    so the queued submit cannot fill it. The queued cancel is then rejected as "not found"
+  - A cancel sent before release is honoured on the submit path: when a next-open order's
+    submit arrives while its cancel is pending, `GapAwareFillModel` cancels it at its
+    matching engine (`OrderCanceled`) and gives it an empty book, so it cannot fill whichever
+    venue's bar drains the queue. The queued cancel is then rejected as "not found"
     (`OrderCancelRejected`) and Nautilus logs one "no fills from book" error; the order stays
     `CANCELED`. Holding the order at the venue instead is not possible: the matching engine
     only books priced orders. Releasing it from a strategy timer instead fires a bar late
@@ -43,6 +43,17 @@ exit path never had:
     stop and target snapped to the tick, each toward the fill price.
   - `filled_after_signal(order, fill)`: false when a next-open order filled on its signal
     bar, i.e. the run is not on a gap-aware venue.
+- `NextOpenRelease` (in `fill_models.py`, one per run, called by every venue's module):
+  before a bar is matched, each instrument with a next-open order in flight gets a quote at
+  the bar's open (matching engine only), and the venue's queue is processed with zero
+  latency, so a stop sent from `on_order_filled` rests before the bar's high, low and close.
+- A next-open order released with no bar at the clock (a timer drained the queue between
+  bars) gets an empty book and is rejected, never filled at the previous close.
+- Prices are snapped at the increment's own precision (a padded `0.010` tick keeps 3 dp);
+  the fill's half tick rounds against the order for negative prices too.
+- `src/core/margin_gate.py`: next-open entries are refused where margin moves with price
+  (spot FX, spot crypto: `MARGIN_NEXT_OPEN_UNCHECKED`), because the fill price is unknown at
+  submit. Futures and equities are unaffected.
 - Docs: `docs/agent/nautilus.md` (Fill and Fee Models), `docs/agent/architecture.md`,
   README "Execution realism".
 
@@ -56,6 +67,7 @@ A strategy that does neither is unaffected.
 
 - **Order tag contract** between strategies and the backtest venue: `NEXT_OPEN` (new),
   `MOO_EXIT` (unchanged). Pinned by `tests/component/core/test_fill_models.py`.
+- **Margin gate reason** `FX_`/`CRYPTO_MARGIN_NEXT_OPEN_UNCHECKED` (new denial).
 - **Fill prices on gap-aware venues** are snapped to `price_increment`. Bars whose opens are
   on the tick (every importer in this repo builds them so) fill exactly as before.
 
