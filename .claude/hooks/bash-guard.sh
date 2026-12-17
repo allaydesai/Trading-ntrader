@@ -36,27 +36,54 @@ fi
 # capture here must stay inside an `if ! OUT=$(...)` condition, where `set -e` is
 # suppressed. Same idiom as .githooks/pre-commit.
 #
-# The gate must check the repo the commit lands in, which is not necessarily
-# $CLAUDE_PROJECT_DIR: a session in the main checkout can commit in a linked
-# worktree. Start from the hook input's cwd (the shell's directory), then follow a
-# `git -C <dir> commit` or a leading `cd <dir> &&|;`, and gate that repo's toplevel.
-DIR_ARG='("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:];&|]+)'
-if echo "$COMMAND" | grep -qE "(^|\s|&&|;)git(\s+-C\s+$DIR_ARG)?\s+commit"; then
+# WHICH REPO: the gate must check the repo the commit lands in, not
+# $CLAUDE_PROJECT_DIR — a session in the main checkout can commit in a linked
+# worktree. Start from the hook input's cwd (the shell's directory), follow every
+# `cd <dir>` before the commit and any `git -C <dir>`, and gate that repo's toplevel.
+# A directory built at run time ("$WT", $(...)) cannot be known here; the cwd is used
+# instead. The gate is NTrader's (mypy src/core ...), so it only runs for a checkout
+# of this repository: a submodule, another repo or a not-yet-created repo is skipped.
+DIR_ARG='("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:];&|()]+)'
+GIT_OPT="-C[[:space:]]+$DIR_ARG|-c[[:space:]]+[^[:space:]]+|--[^[:space:]]+"
+GIT_COMMIT_RE="(^|[[:space:];&|(])git(([[:space:]]+($GIT_OPT))*)[[:space:]]+commit"
+GIT_COMMIT_RE+="([[:space:]]|$)"
+CD_RE="(^|[;&|(])[[:space:]]*cd[[:space:]]+$DIR_ARG[[:space:]]*(&&|;|$)"
+
+# Print <base>/<arg> (or <arg> if absolute), unquoted; fail if <arg> is not literal.
+join_dir() {
+  local arg="${2#[\"\']}"; arg="${arg%[\"\']}"
+  [[ "$arg" == *[\$\`]* ]] && return 1
+  [[ "$arg" == "~" || "$arg" == "~/"* ]] && arg="$HOME${arg#\~}"
+  if [[ "$arg" == /* ]]; then printf '%s' "$arg"; else printf '%s' "$1/$arg"; fi
+}
+
+# Print the directory the first `git ... commit` in $COMMAND runs in.
+commit_dir() {
+  local dir="$1" prefix opts
+  [[ "$COMMAND" =~ $GIT_COMMIT_RE ]] || { printf '%s' "$dir"; return; }
+  opts="${BASH_REMATCH[2]}"
+  prefix="${COMMAND%%"${BASH_REMATCH[0]}"*}"
+  while [[ "$prefix" =~ $CD_RE ]]; do
+    dir=$(join_dir "$dir" "${BASH_REMATCH[2]}") || { printf '%s' "$1"; return; }
+    prefix="${prefix#*"${BASH_REMATCH[0]}"}"
+  done
+  while [[ "$opts" =~ -C[[:space:]]+$DIR_ARG ]]; do
+    dir=$(join_dir "$dir" "${BASH_REMATCH[1]}") || { printf '%s' "$1"; return; }
+    opts="${opts#*"${BASH_REMATCH[0]}"}"
+  done
+  printf '%s' "$dir"
+}
+
+if [[ "$COMMAND" =~ $GIT_COMMIT_RE ]]; then
   BASE_DIR=$(echo "$INPUT" | jq -r '.cwd // empty')
   BASE_DIR="${BASE_DIR:-${CLAUDE_PROJECT_DIR:-$PWD}}"
-  TARGET_DIR="$BASE_DIR"
-  if [[ "$COMMAND" =~ git[[:space:]]+-C[[:space:]]+$DIR_ARG[[:space:]]+commit ]] \
-     || [[ "$COMMAND" =~ ^[[:space:]]*cd[[:space:]]+$DIR_ARG[[:space:]]*(\&\&|\;) ]]; then
-    TARGET_DIR="${BASH_REMATCH[1]}"
-    TARGET_DIR="${TARGET_DIR#[\"\']}"; TARGET_DIR="${TARGET_DIR%[\"\']}"
-    [[ "$TARGET_DIR" == "~" || "$TARGET_DIR" == "~/"* ]] && TARGET_DIR="$HOME${TARGET_DIR#\~}"
-    [[ "$TARGET_DIR" != /* ]] && TARGET_DIR="$BASE_DIR/$TARGET_DIR"
-  fi
-  PROJECT_DIR=$(git -C "$TARGET_DIR" rev-parse --show-toplevel 2>/dev/null) || PROJECT_DIR=""
-  if [[ -z "$PROJECT_DIR" ]]; then
-    echo "PRE-COMMIT: Cannot determine the repo for this commit (from '$TARGET_DIR')." >&2
-    exit 2
-  fi
+  TARGET_DIR=$(commit_dir "$BASE_DIR")
+  PROJECT_DIR=$(git -C "$TARGET_DIR" rev-parse --show-toplevel 2>/dev/null) || exit 0
+  HOOK_REPO=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute \
+    --git-common-dir 2>/dev/null) || HOOK_REPO=""
+  TARGET_REPO=$(git -C "$PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir) \
+    || exit 0
+  [[ -n "$HOOK_REPO" && "$TARGET_REPO" != "$HOOK_REPO" ]] && exit 0
   cd "$PROJECT_DIR"
 
   # Snapshot the staged set BEFORE formatting. Only files already in the index can
