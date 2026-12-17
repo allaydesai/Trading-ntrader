@@ -53,10 +53,11 @@ live-verification task is needed.
       pin in `tests/unit/core/test_results_extractor.py` to the new revision. Verify
       `alembic upgrade head` and `alembic downgrade -1`.
 - [ ] 3.3 [integration, `--forked`] Write the failing test: a strategy whose `snapshot()` is
-      malformed (bypassing `record()`), and an opening order id given by two strategies, each
-      make the run fail on both paths (`execute` raises after recording a failed run; CLI
-      non-zero exit; failed MCP job) with the key path or order id in the error, never a
-      successful run with missing trades. Then implement the failure handling.
+      malformed (bypassing `record()`) makes the run fail on both paths (`execute` raises after
+      recording a failed run; CLI non-zero exit; failed MCP job) with the key path in the
+      error, never a successful run with missing trades. Then implement the failure handling.
+      Both scoped paths register exactly one strategy, so the two-strategy id collision is
+      tested at the `collect_annotations` boundary only (task 1.2).
 
 ## 4. Reads
 
