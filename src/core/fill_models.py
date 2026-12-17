@@ -38,10 +38,12 @@ when matching against L1 daily-bar data (verified against nautilus_trader 1.220)
 - with no bar at the clock (a timer between bars drained the queue), or when it was sent
   after its bar opened, it gets no liquidity and is rejected, never filled at a stale price;
   a cancel requested in such a drain is honoured;
-- a limit order sent on the bar of a ``NEXT_OPEN`` fill for the same instrument (a target
-  placed from the fill) reaches the venue with the next bar; it gets no liquidity on arrival
-  (the book still holds the fill bar's close), rests, and is matched against that bar's own
-  prices. Nautilus logs one "no fills from book" error for that arrival.
+- a **limit** order tagged ``NEXT_OPEN`` (a target placed from the fill) is matched only
+  against prices of a bar it was live for: while its instrument's book still holds an
+  earlier bar (its arrival, whichever venue or timer drained the queue) it gets no liquidity
+  and rests; an IOC/FOK one is cancelled. Nautilus logs one "no fills from book" error each
+  time. Untagged limits keep the venue's behaviour (matched on arrival against the previous
+  close).
 
 An order tagged only ``MOO_EXIT`` follows exactly the earlier path (repriced to the open,
 precision-only), so existing strategies fill exactly as before.
@@ -67,7 +69,7 @@ from nautilus_trader.common.component import Clock, Logger
 from nautilus_trader.core.data import Data
 from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.data import Bar, BookOrder
-from nautilus_trader.model.enums import BookType, OrderSide, OrderStatus, OrderType
+from nautilus_trader.model.enums import BookType, OrderSide, OrderStatus, OrderType, TimeInForce
 from nautilus_trader.model.events import OrderPendingCancel, OrderSubmitted
 from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.model.objects import Price, Quantity
@@ -144,11 +146,8 @@ class GapAwareFillModel(FillModel):
         self._clock: Clock | None = None
         self._bar_ts: dict[str, list[int]] = {}
         self._bar_opens: dict[str, list[Decimal]] = {}
-        self._exchanges: dict[str, Any] = {}  # venue -> SimulatedExchange (for cancels)
-        # (instrument, ts) of each NEXT_OPEN fill; ``arriving`` while queued commands are
-        # released at a bar's start (``NextBarExecutionModule``), before its prices are matched.
-        self._next_open_fills: set[tuple[str, int]] = set()
-        self.arriving = False
+        self._exchanges: dict[str, Any] = {}  # venue -> SimulatedExchange
+        self._started: dict[str, int] = {}  # instrument -> ts of its bar being matched
 
     def register_clock(self, clock: Clock) -> None:
         """Register the engine clock (``engine.kernel.clock``) used for bar lookup."""
@@ -183,28 +182,16 @@ class GapAwareFillModel(FillModel):
         run sees ``OrderCanceled``), and to one released with no bar at the clock or sent
         after its bar opened: the engine rejects it rather than fill it at a stale price.
         """
-        if opts_in(order) and self._knows(order):
-            now = self._clock.timestamp_ns()  # type: ignore[union-attr]  # _knows: bound
-            if order.is_closed:
-                return _empty_book(instrument)
-            no_open = self._fill_price_for(order) is None  # no bar now: not a real open
-            if order.status == OrderStatus.PENDING_CANCEL and (
-                no_open or _before(order, _CANCEL, now)
-            ):
-                self._cancel_at_venue(order)  # requested before this bar opened
-                return _empty_book(instrument)
-            if no_open or not _before(order, _SUBMIT, now):
-                return _empty_book(instrument)  # no bar now, or sent after this bar opened
-            self._next_open_fills.add((str(order.instrument_id), now))
-        elif self.arriving and _reply_limit(order, self._next_open_fills):
-            # A limit sent at a NEXT_OPEN fill's bar (a target placed from the fill) arrives
-            # with the next bar, while the book still holds the fill bar's close: it gets no
-            # liquidity now, rests, and is matched against this bar's own prices.
+        if self._clock is not None and _withheld(self, order, self._clock.timestamp_ns()):
             return _empty_book(instrument)
         fill_price = self._fill_price_for(order)
         if fill_price is None:
             return None
         return self._single_level_book(instrument, order.side, fill_price, snap=opts_in(order))
+
+    def start_bar(self, bar: Bar) -> None:
+        """``bar``'s prices are about to be matched (its queued commands are released)."""
+        self._started[str(bar.bar_type.instrument_id)] = bar.ts_init
 
     def register_exchange(self, exchange: Any) -> None:
         """Register a gap-aware venue's ``SimulatedExchange`` (``NextBarExecutionModule``)."""
@@ -305,13 +292,36 @@ def _before(order: Order, event_type: type[Any], now: int) -> bool:
     return bool(stamps[-1] < now)
 
 
-def _reply_limit(order: Order, next_open_fills: set[tuple[str, int]]) -> bool:
-    """A limit order submitted on the bar its instrument had a ``NEXT_OPEN`` fill."""
-    if order.order_type != OrderType.LIMIT:
-        return False
-    stamps = [e.ts_event for e in order.events if isinstance(e, _SUBMIT)]
-    sent = stamps[-1] if stamps else order.ts_init
-    return (str(order.instrument_id), sent) in next_open_fills
+def _withheld(model: GapAwareFillModel, order: Order, now: int) -> bool:
+    """Whether ``order`` gets no liquidity now (an empty book), cancelling it where due.
+
+    A ``NEXT_OPEN`` market order: already closed; its cancel requested before its bar opened
+    or in a drain with no bar at the clock (cancelled at its venue here); no bar now; or sent
+    after its bar opened. A ``NEXT_OPEN``-tagged limit (a target placed from the fill) while
+    its instrument's current bar has not started (``start_bar``; the book still holds an
+    earlier bar, whichever venue or timer drained the queue): it rests, or is cancelled if
+    IOC/FOK, so it is matched only against prices of a bar it was live for.
+    """
+    if opts_in(order) and model._knows(order):
+        if order.is_closed:
+            return True
+        no_open = model._fill_price_for(order) is None  # no bar now: not a real open
+        if order.status == OrderStatus.PENDING_CANCEL and (no_open or _before(order, _CANCEL, now)):
+            model._cancel_at_venue(order)
+            return True
+        return no_open or not _before(order, _SUBMIT, now)
+    if _tagged_limit(order) and model._started.get(str(order.instrument_id), -1) < now:
+        if order.time_in_force in (TimeInForce.IOC, TimeInForce.FOK):
+            model._cancel_at_venue(order)
+        return True
+    return False
+
+
+def _tagged_limit(order: Order) -> bool:
+    """A limit order tagged ``NEXT_OPEN``: a target placed from a next-open fill."""
+    return order.order_type == OrderType.LIMIT and NEXT_OPEN_TAG in (
+        getattr(order, "tags", None) or ()
+    )
 
 
 def _empty_book(instrument: Instrument) -> OrderBook:
@@ -342,11 +352,9 @@ class NextBarExecutionModule(SimulationModule):
     def pre_process(self, data: Data) -> None:
         """Process every command due by this bar before its prices are matched."""
         self._fill_model.register_exchange(self.exchange)
-        self._fill_model.arriving = True
-        try:
-            self.exchange.process(data.ts_init)
-        finally:
-            self._fill_model.arriving = False
+        self.exchange.process(data.ts_init)
+        if isinstance(data, Bar):  # from here on, this instrument trades at this bar's prices
+            self._fill_model.start_bar(data)
 
     def process(self, ts_now: int) -> None:
         """Nothing to do after commands are processed."""

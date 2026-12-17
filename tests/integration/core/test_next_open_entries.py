@@ -20,7 +20,7 @@ from nautilus_trader.backtest.engine import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.backtest.models import FillModel, MakerTakerFeeModel
 from nautilus_trader.config import LoggingConfig, StrategyConfig
 from nautilus_trader.model.data import Bar, BarType
-from nautilus_trader.model.enums import OrderSide, OrderStatus, OrderType
+from nautilus_trader.model.enums import OrderSide, OrderStatus, OrderType, TimeInForce
 from nautilus_trader.model.events import OrderFilled, OrderRejected
 from nautilus_trader.model.identifiers import InstrumentId, TraderId
 from nautilus_trader.model.instruments import Instrument
@@ -30,7 +30,13 @@ from nautilus_trader.trading.strategy import Strategy
 
 from src.core.backtest_venue import add_backtest_venue
 from src.core.fill_model import make_fill_model
-from src.core.fill_models import MOO_EXIT_TAG, GapAwareFillModel, bind_fill_model, is_next_open
+from src.core.fill_models import (
+    MOO_EXIT_TAG,
+    NEXT_OPEN_TAG,
+    GapAwareFillModel,
+    bind_fill_model,
+    is_next_open,
+)
 from src.core.next_open import (
     Bracket,
     bracket_from_fill,
@@ -58,7 +64,9 @@ class ProbeConfig(StrategyConfig, frozen=True):
     stale_stop: str = ""  # on the signal bar, a sell stop already above the market
     second_cancelled_on_fill: bool = False  # two entries; the first's fill cancels the second
     legacy: bool = False  # tag the entry with the older MOO_EXIT alias only
-    place_target: bool = False  # also place a limit target from the fill
+    place_target: bool = False  # also place a limit target from the fill (tagged NEXT_OPEN)
+    untagged_target: bool = False  # ... without the tag (the venue's existing behaviour)
+    target_tif: str = "GTC"
     cancel_from_timer: bool = False  # cancel the entry from a time alert between bars
 
 
@@ -168,7 +176,12 @@ class NextOpenProbe(Strategy):
         self.submit_order(stop, position_id=event.position_id)
         if self.config.place_target and self.bracket.target is not None:
             self.target = self.order_factory.limit(
-                self.instrument.id, exit_side, order.quantity, self.bracket.target
+                self.instrument.id,
+                exit_side,
+                order.quantity,
+                self.bracket.target,
+                time_in_force=TimeInForce[self.config.target_tif],
+                tags=None if self.config.untagged_target else [NEXT_OPEN_TAG],
             )
             self.submit_order(self.target, position_id=event.position_id)
 
@@ -706,4 +719,75 @@ def test_a_cancel_from_a_timer_between_bars_ends_the_entry_cancelled():
     assert entry.status == OrderStatus.CANCELED
     assert probe.entry_fill is None
     assert engine.cache.positions() == []
+    engine.dispose()
+
+
+TARGET_GAP_AWAY = [(100, 100.5), (101, 101.5), (102, 102.5), (110, 116), (112, 112), (111, 111)]
+
+
+@pytest.mark.integration
+def test_an_untagged_target_keeps_the_venues_existing_behaviour():
+    """Only limits tagged NEXT_OPEN are deferred; an untagged one is matched on arrival as
+    before (against the fill bar's close, 116.00), so unrelated limits are unaffected."""
+    instrument = _instrument()
+    bars = _daily_bars(instrument, TARGET_GAP_AWAY)
+    config = _daily_config(
+        instrument, signal_index=2, place_target=True, untagged_target=True, stop_distance="20"
+    )
+    engine, probe = _run(instrument, bars, config)
+
+    assert probe.target.status == OrderStatus.FILLED
+    assert probe.target.avg_px == 116.0
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_an_ioc_target_that_misses_its_activation_is_cancelled():
+    """An IOC target cannot wait for the next bar's prices: it is cancelled, never filled late."""
+    instrument = _instrument()
+    bars = _daily_bars(instrument, TARGET_GAP_AWAY)
+    config = _daily_config(
+        instrument, signal_index=2, place_target=True, target_tif="IOC", stop_distance="20"
+    )
+    engine, probe = _run(instrument, bars, config)
+
+    assert probe.target.status == OrderStatus.CANCELED
+    assert probe.target.filled_qty == Quantity.from_int(0)
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_target_is_not_filled_stale_when_another_venue_drains_the_queue():
+    """Another venue's N+2 bar comes first and drains every queue: the tagged target on this
+    venue must still wait for this instrument's N+2 prices (gap away: no fill)."""
+    first = _instrument(symbol="MSFT", venue="ARCA")
+    traded = _instrument()
+    first_bars = _daily_bars(first, TARGET_GAP_AWAY)
+    bars = _daily_bars(traded, TARGET_GAP_AWAY)
+    engine = BacktestEngine(
+        BacktestEngineConfig(
+            trader_id=TraderId("NEXTOPEN-004"), logging=LoggingConfig(bypass_logging=True)
+        )
+    )
+    fill_model = GapAwareFillModel()
+    bind_fill_model(fill_model, engine, first_bars + bars)
+    for instrument in (first, traded):
+        add_backtest_venue(
+            engine,
+            instrument.id.venue,
+            [instrument],
+            starting_balance=1_000_000,
+            fill_model=fill_model,
+            equity_fee_model=MakerTakerFeeModel(),
+        )
+        engine.add_instrument(instrument)
+    engine.add_data(first_bars)  # the other venue's bars come first at each timestamp
+    engine.add_data(bars)
+    config = _daily_config(traded, signal_index=2, place_target=True, stop_distance="20")
+    probe = NextOpenProbe(config, traded)
+    engine.add_strategy(probe)
+    engine.run()
+
+    assert probe.target.filled_qty == Quantity.from_int(0)
+    assert probe.target.status == OrderStatus.ACCEPTED
     engine.dispose()
