@@ -57,7 +57,7 @@ from nautilus_trader.core.data import Data
 from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.data import Bar, BookOrder, QuoteTick
 from nautilus_trader.model.enums import BookType, OrderSide, OrderStatus, OrderType
-from nautilus_trader.model.events import OrderSubmitted
+from nautilus_trader.model.events import OrderPendingCancel, OrderSubmitted
 from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.model.orders import Order
@@ -125,7 +125,8 @@ class GapAwareFillModel(FillModel):
         )
         self._clock: Clock | None = None
         self._bar_ts: dict[str, list[int]] = {}
-        self._bar_opens: dict[str, list[float]] = {}
+        self._bar_opens: dict[str, list[Decimal]] = {}
+        self._tick_sizes: dict[tuple[str, int], Decimal] = {}
         self.release = NextOpenRelease(self)
 
     def register_clock(self, clock: Clock) -> None:
@@ -134,13 +135,17 @@ class GapAwareFillModel(FillModel):
 
     def register_bars(self, bars: Sequence[Bar]) -> None:
         """Register the bar series so bar opens can be looked up at fill time."""
-        opens_by_ts: dict[str, dict[int, float]] = defaultdict(dict)
+        opens_by_ts: dict[str, dict[int, Decimal]] = defaultdict(dict)
         for key, ts_list in self._bar_ts.items():
             opens_by_ts[key] = dict(zip(ts_list, self._bar_opens[key]))
         for bar in bars:
             key = str(bar.bar_type.instrument_id)
-            # Keyed by ts_init: the engine sets its clock to each bar's ts_init.
-            opens_by_ts[key][bar.ts_init] = bar.open.as_double()
+            # Keyed by ts_init: the engine sets its clock to each bar's ts_init. Exact
+            # (Decimal): a float can move an exact half tick across the tie.
+            opens_by_ts[key][bar.ts_init] = bar.open.as_decimal()
+            volume = getattr(bar, "volume", None)
+            if volume is not None:  # the liquidity Nautilus gives each of the bar's ticks
+                self._tick_sizes[(key, bar.ts_init)] = volume.as_decimal() / 4
         for key, by_ts in opens_by_ts.items():
             ordered = sorted(by_ts.items())
             self._bar_ts[key] = [ts for ts, _ in ordered]
@@ -163,11 +168,16 @@ class GapAwareFillModel(FillModel):
         if order.is_closed:
             return _empty_book(instrument)
         if is_next_open(order) and self._knows(order):
-            if order.status == OrderStatus.PENDING_CANCEL:
-                self.release.cancel(order)
+            now = self._clock.timestamp_ns()  # type: ignore[union-attr]  # _knows: bound
+            if order.status == OrderStatus.PENDING_CANCEL and _before(order, _CANCEL, now):
+                self.release.cancel(order)  # requested before this bar opened
                 return _empty_book(instrument)
-            if self._fill_price_for(order) is None or not self._sent_before_bar(order):
-                return _empty_book(instrument)
+            if self._fill_price_for(order) is None or not _before(order, _SUBMIT, now):
+                return _empty_book(instrument)  # no bar now, or sent after seeing this open
+        elif self.release.unopened(order.instrument_id):
+            # A reply in another instrument's opening release: this book still holds the
+            # previous close, so it gets no liquidity (a market order is rejected).
+            return _empty_book(instrument)
         fill_price = self._fill_price_for(order)
         if fill_price is None:
             return None
@@ -175,26 +185,22 @@ class GapAwareFillModel(FillModel):
         snap = is_next_open(order) and NEXT_OPEN_TAG in (order.tags or ())
         return self._single_level_book(instrument, order.side, fill_price, snap=snap)
 
-    def _sent_before_bar(self, order: Order) -> bool:
-        """Submitted before the bar it would fill on: not after seeing that bar's open."""
-        if self._clock is None:
-            return True
-        submitted = [e.ts_event for e in order.events if isinstance(e, OrderSubmitted)]
-        sent = submitted[-1] if submitted else order.ts_init
-        return bool(sent < self._clock.timestamp_ns())
+    def tick_size(self, instrument_id: Any, ts: int) -> Decimal | None:
+        """The liquidity of each tick Nautilus derives from the bar at ``ts`` (volume / 4)."""
+        return self._tick_sizes.get((str(instrument_id), ts))
 
     def _knows(self, order: Order) -> bool:
         """Bound to the engine clock and to bars for the order's instrument."""
         return self._clock is not None and bool(self._bar_ts.get(str(order.instrument_id)))
 
-    def open_at(self, instrument_id: Any, ts: int) -> float | None:
+    def open_at(self, instrument_id: Any, ts: int) -> Decimal | None:
         """The open of ``instrument_id``'s bar stamped ``ts``, or None."""
         key = str(instrument_id)
         if key not in self._bar_ts:
             return None
         return self._open_at(self._bar_ts[key], self._bar_opens[key], ts)
 
-    def _fill_price_for(self, order: Order) -> float | None:
+    def _fill_price_for(self, order: Order) -> Decimal | None:
         """Corrected fill price for the order, or None to use default engine logic."""
         if self._clock is None:
             return None
@@ -208,7 +214,7 @@ class GapAwareFillModel(FillModel):
             bar_open = self._open_at(ts_list, opens, now)
             if bar_open is None:
                 return None
-            return self._stop_fill_price(order.side, order.trigger_price.as_double(), bar_open)
+            return self._stop_fill_price(order.side, order.trigger_price.as_decimal(), bar_open)
 
         if is_next_open(order):
             # Next-bar execution releases the order as bar T+1 starts, so the clock reads
@@ -218,14 +224,14 @@ class GapAwareFillModel(FillModel):
         return None
 
     @staticmethod
-    def _stop_fill_price(side: OrderSide, trigger: float, bar_open: float) -> float:
+    def _stop_fill_price(side: OrderSide, trigger: Any, bar_open: Any) -> Any:
         """Trigger price intrabar; the bar's open when price gapped through it."""
         if side == OrderSide.SELL:
             return min(trigger, bar_open)
         return max(trigger, bar_open)
 
     @staticmethod
-    def _open_at(ts_list: Sequence[int], opens: Sequence[float], ts: int) -> float | None:
+    def _open_at(ts_list: Sequence[int], opens: Sequence[Any], ts: int) -> Any:
         """Open of the bar at exactly ``ts``, or None if unknown."""
         i = bisect_left(ts_list, ts)
         if i < len(ts_list) and ts_list[i] == ts:
@@ -234,7 +240,7 @@ class GapAwareFillModel(FillModel):
 
     @staticmethod
     def _single_level_book(
-        instrument: Instrument, side: OrderSide, price: float, snap: bool = False
+        instrument: Instrument, side: OrderSide, price: Any, snap: bool = False
     ) -> OrderBook:
         """One opposing level of effectively infinite size at ``price``.
 
@@ -244,7 +250,7 @@ class GapAwareFillModel(FillModel):
         level_price = (
             snap_against(price, instrument.price_increment, side)
             if snap
-            else Price(price, instrument.price_precision)
+            else Price(float(price), instrument.price_precision)
         )
         book = OrderBook(instrument_id=instrument.id, book_type=BookType.L2_MBP)
         level = BookOrder(
@@ -255,6 +261,22 @@ class GapAwareFillModel(FillModel):
         )
         book.add(level, 0, 0)
         return book
+
+
+_SUBMIT, _CANCEL = OrderSubmitted, OrderPendingCancel
+
+
+def _before(order: Order, event_type: type[Any], now: int) -> bool:
+    """The order's last ``event_type`` event (submit, cancel request) came before ``now``.
+
+    An order sent, or a cancel requested, while this bar's open is being released (after
+    seeing it) is not "before": next-open orders fill, and are cancelled, only at an open
+    the strategy had not seen. With no submit event the order's creation time stands in.
+    """
+    stamps = [e.ts_event for e in order.events if isinstance(e, event_type)]
+    if not stamps:
+        return event_type is _SUBMIT and order.ts_init < now
+    return bool(stamps[-1] < now)
 
 
 def _empty_book(instrument: Instrument) -> OrderBook:
@@ -278,24 +300,42 @@ class NextOpenRelease:
 
     For a venue with a next-open order in flight it lowers the latency to zero and: processes
     the queued commands in the order sent (cancels included; next-open orders fill at the
-    open, priced by the fill model; other orders see the previous close, as before); quotes
-    every instrument of that venue with a bar at this time at its open (matching engine only,
-    unseen by strategies), which matches resting orders there as the bar's open would, so no
-    reply can trade an instrument at its previous close; then processes what strategies
+    open, priced by the fill model; other orders see the previous close, as before; a cancel
+    is honoured only if it was requested before this bar opened); quotes each waiting
+    instrument at its open with the liquidity of the bar's open tick (matching engine only,
+    unseen by strategies), which matches resting orders there as the bar's open would; then
+    processes what strategies
     sent in reply, so a stop placed from the fill rests before the bar's high, low and close
     are matched (one already through the open is rejected, as Nautilus does). A next-open
-    order sent in reply is rejected by the fill model (it was sent after this open). The
-    latency goes back to 1 ns before strategies see the bar.
+    order sent in reply is rejected by the fill model (it was sent after this open), and so is
+    a reply market order on an instrument of the venue that was not opened (its book still
+    holds the previous close). While a venue releases, :meth:`releasing` is true; the margin
+    gate refuses price-sensitive market entries sent then (they would trade at an open it
+    cannot see). The latency goes back to 1 ns before strategies see the bar.
     """
 
     def __init__(self, fill_model: GapAwareFillModel) -> None:
         self._fill_model = fill_model
         self._exchanges: dict[str, Any] = {}
         self._released_ts: int | None = None
+        self._releasing: str | None = None  # venue whose opening release is running
+        self._opened: set[str] | None = None  # its opened instruments, in the reply phase
 
     def register(self, exchange: Any) -> None:
         """Register a gap-aware venue's ``SimulatedExchange``."""
         self._exchanges[str(exchange.id)] = exchange
+
+    def releasing(self, venue: Any) -> bool:
+        """True while ``venue``'s opening release runs (orders sent now see a new open)."""
+        return self._releasing is not None and self._releasing == str(venue)
+
+    def unopened(self, instrument_id: Any) -> bool:
+        """In the reply phase of its venue's release, but this instrument was not opened."""
+        return (
+            self._opened is not None
+            and self.releasing(instrument_id.venue)
+            and str(instrument_id) not in self._opened
+        )
 
     def cancel(self, order: Order) -> None:
         """Cancel ``order`` at its venue's matching engine (its submit is being processed)."""
@@ -313,18 +353,22 @@ class NextOpenRelease:
             if not waiting:
                 continue
             exchange.set_latency_model(_RELEASE_LATENCY)
+            self._releasing = str(exchange.id)
             try:
                 # Commands first, in the order sent (a cancel before the open can match its
                 # order); next-open fills are priced at the open by the fill model.
                 exchange.process(ts)
-                # Every instrument of the venue with a bar now, not only the waiting ones: a
-                # reply may trade any of them, and none may trade at its previous close.
-                for instrument_id in exchange.get_matching_engines():
+                # Open only the waiting instruments, with the liquidity of the bar's open tick;
+                # a reply on any other instrument of the venue gets no liquidity (fill model).
+                for instrument_id in waiting:
                     self._quote_open(exchange, instrument_id, ts)
+                self._opened = {str(i) for i in waiting}
                 # Then what strategies sent in reply, against the opened books.
                 for _ in range(_RELEASE_PASSES - 1):
                     exchange.process(ts)
             finally:
+                self._releasing = None
+                self._opened = None
                 exchange.set_latency_model(_NEXT_BAR_LATENCY)
 
     def _waiting_instruments(self, exchange: Any, ts: int) -> list[Any]:
@@ -343,8 +387,12 @@ class NextOpenRelease:
         open_ = self._fill_model.open_at(instrument_id, ts)
         if instrument is None or open_ is None:
             return
-        price = Price(open_, instrument.price_precision)
-        size = Quantity(_UNLIMITED_SIZE, instrument.size_precision)
+        price = Price(float(open_), instrument.price_precision)
+        tick = self._fill_model.tick_size(instrument_id, ts)
+        lot = instrument.size_increment.as_decimal()
+        size = Quantity(
+            float(max(tick, lot)) if tick is not None else 1.0, instrument.size_precision
+        )
         quote = QuoteTick(instrument.id, price, price, size, size, ts, ts)
         exchange.get_matching_engine(instrument_id).process_quote_tick(quote)
 

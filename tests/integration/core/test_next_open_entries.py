@@ -56,6 +56,7 @@ class ProbeConfig(StrategyConfig, frozen=True):
     chain: bool = False  # on the entry fill, also send another next-open order
     reply_instrument: str = ""  # on the entry fill, also buy this instrument at market
     stale_stop: str = ""  # on the signal bar, a sell stop already above the market
+    second_cancelled_on_fill: bool = False  # two entries; the first's fill cancels the second
 
 
 class NextOpenProbe(Strategy):
@@ -93,6 +94,14 @@ class NextOpenProbe(Strategy):
                 Quantity.from_int(100),
             )
             self.submit_order(order)
+            if self.config.second_cancelled_on_fill:
+                self.second = next_open_market_order(
+                    self.order_factory,
+                    self.instrument.id,
+                    OrderSide[self.config.side],
+                    Quantity.from_int(100),
+                )
+                self.submit_order(self.second)
             if self.config.cancel:  # the signal is withdrawn before the next bar opens
                 self.cancel_order(order)
             if self.config.stale_stop:
@@ -113,6 +122,8 @@ class NextOpenProbe(Strategy):
         if not is_next_open(order) or self.entry_fill is not None:
             return
         self.entry_fill = event
+        if self.config.second_cancelled_on_fill:  # after seeing the open: too late to cancel
+            self.cancel_order(self.second)
         if self.config.chain:  # sent after seeing the open: must not fill at that same open
             self.chained = next_open_market_order(
                 self.order_factory, self.instrument.id, order.side, Quantity.from_int(100)
@@ -560,10 +571,10 @@ def test_a_queued_stop_already_through_the_previous_close_is_rejected_not_filled
 
 @pytest.mark.integration
 def test_a_reply_on_another_instrument_does_not_trade_its_stale_close():
-    """A fill callback on A that buys B (same venue) must see B's open, not B's last close.
+    """A fill callback on A that buys B (same venue) must not trade B's previous close.
 
-    B closes at 102.50 and opens N+1 at 120.00. The reply runs in the release window, after A
-    has filled at its open; it must fill at B's open (120.00), never at 102.50.
+    B closes at 102.50 and opens N+1 at 120.00. The reply runs in A's release window, before
+    B's bar has opened at the venue: it gets no liquidity (rejected), never a fill at 102.50.
     """
     traded = _instrument()
     other = _instrument(symbol="MSFT")
@@ -595,6 +606,25 @@ def test_a_reply_on_another_instrument_does_not_trade_its_stale_close():
     engine.run()
 
     assert probe.entry_fill is not None
-    assert probe.reply.status == OrderStatus.FILLED
-    assert probe.reply.avg_px == 120.0
+    assert probe.reply.status == OrderStatus.REJECTED
+    assert probe.reply.filled_qty == Quantity.from_int(0)
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_cancel_sent_after_seeing_the_open_does_not_withdraw_a_queued_entry():
+    """Two entries queued for N+1; the first's fill callback (at N+1's open) cancels the second.
+
+    A market-on-open order cannot be cancelled after the open: the second fills at the open
+    too, and the late cancel is rejected.
+    """
+    instrument = _instrument()
+    bars = _daily_bars(instrument, GAP_UP)
+    engine, probe = _run(
+        instrument, bars, _daily_config(instrument, signal_index=2, second_cancelled_on_fill=True)
+    )
+
+    assert probe.entry_fill is not None
+    assert probe.second.status == OrderStatus.FILLED
+    assert probe.second.avg_px == 110.0
     engine.dispose()

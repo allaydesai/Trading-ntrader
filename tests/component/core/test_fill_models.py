@@ -103,8 +103,12 @@ def _bar(
         bar_type=bar_type,
         ts_init=ts,
         ts_event=ts if ts_event is None else ts_event,
-        open=SimpleNamespace(as_double=lambda: open_),
+        open=Price.from_str(f"{open_}") if isinstance(open_, str) else _price_like(open_),
     )
+
+
+def _price_like(value: float) -> SimpleNamespace:
+    return SimpleNamespace(as_double=lambda: value, as_decimal=lambda: Decimal(str(value)))
 
 
 def _market(tags: list[str] | None) -> SimpleNamespace:
@@ -319,6 +323,24 @@ class TestOnlyNextOpenFillsAreSnapped:
 
     def test_a_moo_exit_only_fill_keeps_its_previous_price(self):
         assert self._price([MOO_EXIT_TAG]) == Price.from_str("101.03")
+
+    def test_an_exact_half_tick_open_is_not_moved_by_float_conversion(self):
+        # Price("7379.125").as_double() is 7379.124999999999: a buy on a 0.250 tick must
+        # still round the exact half tick up, to 7379.250.
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(200))
+        model.register_bars([_bar(100, "7379.000"), _bar(200, "7379.125")])
+        order = SimpleNamespace(
+            **vars(_market([NEXT_OPEN_TAG])),
+            is_closed=False,
+            side=OrderSide.BUY,
+            status=None,
+            events=[],
+            ts_init=100,
+        )
+        book = model.get_orderbook_for_fill_simulation(_equity("0.250"), order, None, None)
+        assert book is not None
+        assert book.best_ask_price() == Price.from_str("7379.250")
 
     def test_both_tags_snap(self):
         assert self._price([MOO_EXIT_TAG, NEXT_OPEN_TAG]) == Price.from_str("101.05")
