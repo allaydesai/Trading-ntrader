@@ -43,8 +43,18 @@
       (forked).
 - [x] 6.0b A next-open order sent from a fill callback is rejected, not filled at the open it
       saw (forked).
-- [x] 6.0c Gap-aware venues `reject_stop_orders=False`: a stop already through the open
-      fills (forked, deterministic slippage).
+- [x] 6.0c ~~Gap-aware venues `reject_stop_orders=False`~~, reverted in round 3 (venue-wide
+      it filled ordinary stops outside the next bar's range).
+
+## 6b. PR review (Codex bot, CodeRabbit)
+- [x] 6.1b Quote every instrument of the venue before replies: a reply on another instrument
+      does not trade its previous close (forked, two instruments, one venue).
+- [x] 6.2b `reject_stop_orders` back to Nautilus' default: a queued stop already through the
+      previous close is rejected, not filled outside N+1's range; a stop already through the
+      open is rejected (forked).
+- [x] 6.3b The margin gate refuses next-open entries only on gap-aware venues (component).
+- [x] 6.4b Only next-open *market* orders are snapped; a `NEXT_OPEN`-tagged stop is not
+      (component).
 
 ## 7. Docs and verification
 - [x] 6.1 `docs/agent/nautilus.md`, `docs/agent/architecture.md`, README.

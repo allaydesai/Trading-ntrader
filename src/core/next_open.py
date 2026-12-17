@@ -43,16 +43,17 @@ Edge cases:
   configured slippage), so stops and targets should be computed from the fill
   (``bracket_from_fill``), not from the signal close. A stop submitted from
   ``on_order_filled`` rests before the fill bar's high, low and close are matched (one at or
-  through the open fills at once). A next-open order sent from ``on_order_filled`` is
-  rejected: it was sent after seeing the open it would fill at.
+  through the open is rejected, as Nautilus does; keep the distance wider than the
+  slippage). A next-open order sent from ``on_order_filled`` is rejected: it was sent after
+  seeing the open it would fill at.
 - **Cancelled signal:** ``cancel_order`` on the signal bar (or anywhere before the next bar
   is processed) cancels the entry before it can fill: the order ends ``CANCELED``. A
   "not found" ``OrderCancelRejected`` and one Nautilus "no fills from book" error follow.
 - **Timers between bars:** a time alert or internally aggregated bar firing between the
   signal bar and the next bar releases the order early; it is rejected, never filled at the
   signal close.
-- **Spot FX and spot crypto:** the margin gate refuses next-open entries (their margin moves
-  with a price unknown at submit).
+- **Spot FX and spot crypto:** on a gap-aware venue the margin gate refuses next-open entries
+  (their margin moves with a price unknown at submit).
 - **Weekly bars from daily bars:** a strategy subscribed to Nautilus' internal aggregation
   (``<id>-1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL``) fills at the first daily open after the
   week. The daily bars must be stamped at their close; stamped at the open, the aggregator

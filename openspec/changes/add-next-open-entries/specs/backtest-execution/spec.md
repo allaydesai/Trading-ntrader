@@ -66,7 +66,15 @@ high, low and close are matched.
 
 #### Scenario: a stop already through the open
 - **WHEN** slippage fills a long one tick above the open and its one-tick stop sits at the open
-- **THEN** the stop fills on N+1 instead of being rejected
+- **THEN** the stop is rejected, as Nautilus rejects any stop already through the market
+
+#### Scenario: an ordinary stop already through the previous close
+- **WHEN** a sell stop at 105 is sent while the market is at 102.50 and N+1 trades 109.5-111
+- **THEN** it is rejected, never filled at 105
+
+#### Scenario: a reply on another instrument of the venue
+- **WHEN** a fill callback on A buys B at market, B closed at 102.50 and opens N+1 at 120.00
+- **THEN** the reply fills at 120.00, never at B's previous close
 
 #### Scenario: a next-open order sent from a fill callback
 - **WHEN** a strategy sends a `NEXT_OPEN` order from `on_order_filled` at N+1's open
@@ -77,9 +85,10 @@ high, low and close are matched.
 - **THEN** the stop fills on N+1 at 107.97
 
 ### Requirement: Price-sensitive margin refuses next-open entries
-The margin gate SHALL refuse a `NEXT_OPEN` entry on an instrument whose margin moves with
-price (spot FX, spot crypto); futures entries and all next-open exits SHALL be margined as
-before.
+On a gap-aware venue the margin gate SHALL refuse a `NEXT_OPEN` entry on an instrument whose
+margin moves with price (spot FX, spot crypto); futures entries and all next-open exits SHALL
+be margined as before. On the default fill model next-open orders SHALL be margined like any
+market order.
 
 #### Scenario: spot crypto
 - **WHEN** a strategy sends a `NEXT_OPEN` BTC buy within its cash
