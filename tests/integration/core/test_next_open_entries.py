@@ -58,6 +58,8 @@ class ProbeConfig(StrategyConfig, frozen=True):
     stale_stop: str = ""  # on the signal bar, a sell stop already above the market
     second_cancelled_on_fill: bool = False  # two entries; the first's fill cancels the second
     legacy: bool = False  # tag the entry with the older MOO_EXIT alias only
+    place_target: bool = False  # also place a limit target from the fill
+    cancel_from_timer: bool = False  # cancel the entry from a time alert between bars
 
 
 class NextOpenProbe(Strategy):
@@ -124,7 +126,12 @@ class NextOpenProbe(Strategy):
                 self.submit_order(self.stale)
             if self.config.timer_after_ns:
                 alert = bar.ts_init + self.config.timer_after_ns
-                self.clock.set_time_alert_ns("between-bars", alert, lambda _event: None)
+                callback = (
+                    (lambda _event: self.cancel_order(order))
+                    if self.config.cancel_from_timer
+                    else (lambda _event: None)
+                )
+                self.clock.set_time_alert_ns("between-bars", alert, callback)
         self.bars_seen += 1
 
     def on_order_filled(self, event: OrderFilled) -> None:
@@ -159,6 +166,11 @@ class NextOpenProbe(Strategy):
             self.instrument.id, exit_side, order.quantity, self.bracket.stop
         )
         self.submit_order(stop, position_id=event.position_id)
+        if self.config.place_target and self.bracket.target is not None:
+            self.target = self.order_factory.limit(
+                self.instrument.id, exit_side, order.quantity, self.bracket.target
+            )
+            self.submit_order(self.target, position_id=event.position_id)
 
 
 def _instrument(increment: str = "0.01", symbol: str = "AAPL", venue: str = "NASDAQ"):
@@ -634,4 +646,64 @@ def test_the_legacy_alias_keeps_its_previous_behaviour():
     assert entry.status == OrderStatus.FILLED
     assert probe.entry_fill is not None
     assert probe.entry_fill.last_px == Price.from_str("101.03")
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_target_from_the_fill_is_matched_against_the_following_bar():
+    """A limit target placed from N+1's fill activates on N+2, against N+2's prices.
+
+    Long at 110.00 (N+1's open), target 114.00. N+1 closes at 116.00, through the target, and
+    N+2 gaps down to 112.00 and never trades above 112.50: the target must not fill at N+1's
+    stale close (116.00), nor at all on N+2. It is still working afterwards.
+    """
+    instrument = _instrument()
+    series = [(100, 100.5), (101, 101.5), (102, 102.5), (110, 116), (112, 112), (111, 111)]
+    bars = _daily_bars(instrument, series)
+    engine, probe = _run(
+        instrument,
+        bars,
+        _daily_config(instrument, signal_index=2, place_target=True, stop_distance="20"),
+    )
+
+    assert probe.entry_fill is not None and probe.entry_fill.last_px == Price.from_str("110.00")
+    assert probe.target.price == Price.from_str("114.00")
+    assert probe.target.filled_qty == Quantity.from_int(0)
+    assert probe.target.status == OrderStatus.ACCEPTED
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_target_from_the_fill_fills_when_the_following_bar_reaches_it():
+    """Same entry and target; N+2 opens at 113.00 and trades to 115.50: the target fills on
+    N+2 (at its limit or better), with N+2's timestamp."""
+    instrument = _instrument()
+    series = [(100, 100.5), (101, 101.5), (102, 102.5), (110, 116), (113, 115), (111, 111)]
+    bars = _daily_bars(instrument, series)
+    engine, probe = _run(
+        instrument,
+        bars,
+        _daily_config(instrument, signal_index=2, place_target=True, stop_distance="20"),
+    )
+
+    assert probe.target.status == OrderStatus.FILLED
+    assert probe.target.avg_px >= 114.0
+    assert probe.target.ts_last == bars[4].ts_init
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_cancel_from_a_timer_between_bars_ends_the_entry_cancelled():
+    """A time alert between N and N+1 cancels the entry and drains the queue: CANCELED."""
+    instrument = _instrument()
+    bars = _daily_bars(instrument, GAP_UP)
+    config = _daily_config(
+        instrument, signal_index=2, timer_after_ns=3_600_000_000_000, cancel_from_timer=True
+    )
+    engine, probe = _run(instrument, bars, config, allow_rejections=True)
+
+    entry = _entry(engine)
+    assert entry.status == OrderStatus.CANCELED
+    assert probe.entry_fill is None
+    assert engine.cache.positions() == []
     engine.dispose()

@@ -36,7 +36,12 @@ when matching against L1 daily-bar data (verified against nautilus_trader 1.220)
 - a cancel requested before the order's bar opened is honoured (it is in flight behind the
   submit, and a market order matches on arrival, so the model cancels it at its venue);
 - with no bar at the clock (a timer between bars drained the queue), or when it was sent
-  after its bar opened, it gets no liquidity and is rejected, never filled at a stale price.
+  after its bar opened, it gets no liquidity and is rejected, never filled at a stale price;
+  a cancel requested in such a drain is honoured;
+- a limit order sent on the bar of a ``NEXT_OPEN`` fill for the same instrument (a target
+  placed from the fill) reaches the venue with the next bar; it gets no liquidity on arrival
+  (the book still holds the fill bar's close), rests, and is matched against that bar's own
+  prices. Nautilus logs one "no fills from book" error for that arrival.
 
 An order tagged only ``MOO_EXIT`` follows exactly the earlier path (repriced to the open,
 precision-only), so existing strategies fill exactly as before.
@@ -140,6 +145,10 @@ class GapAwareFillModel(FillModel):
         self._bar_ts: dict[str, list[int]] = {}
         self._bar_opens: dict[str, list[Decimal]] = {}
         self._exchanges: dict[str, Any] = {}  # venue -> SimulatedExchange (for cancels)
+        # (instrument, ts) of each NEXT_OPEN fill; ``arriving`` while queued commands are
+        # released at a bar's start (``NextBarExecutionModule``), before its prices are matched.
+        self._next_open_fills: set[tuple[str, int]] = set()
+        self.arriving = False
 
     def register_clock(self, clock: Clock) -> None:
         """Register the engine clock (``engine.kernel.clock``) used for bar lookup."""
@@ -178,11 +187,20 @@ class GapAwareFillModel(FillModel):
             now = self._clock.timestamp_ns()  # type: ignore[union-attr]  # _knows: bound
             if order.is_closed:
                 return _empty_book(instrument)
-            if order.status == OrderStatus.PENDING_CANCEL and _before(order, _CANCEL, now):
+            no_open = self._fill_price_for(order) is None  # no bar now: not a real open
+            if order.status == OrderStatus.PENDING_CANCEL and (
+                no_open or _before(order, _CANCEL, now)
+            ):
                 self._cancel_at_venue(order)  # requested before this bar opened
                 return _empty_book(instrument)
-            if self._fill_price_for(order) is None or not _before(order, _SUBMIT, now):
+            if no_open or not _before(order, _SUBMIT, now):
                 return _empty_book(instrument)  # no bar now, or sent after this bar opened
+            self._next_open_fills.add((str(order.instrument_id), now))
+        elif self.arriving and _reply_limit(order, self._next_open_fills):
+            # A limit sent at a NEXT_OPEN fill's bar (a target placed from the fill) arrives
+            # with the next bar, while the book still holds the fill bar's close: it gets no
+            # liquidity now, rests, and is matched against this bar's own prices.
+            return _empty_book(instrument)
         fill_price = self._fill_price_for(order)
         if fill_price is None:
             return None
@@ -287,6 +305,15 @@ def _before(order: Order, event_type: type[Any], now: int) -> bool:
     return bool(stamps[-1] < now)
 
 
+def _reply_limit(order: Order, next_open_fills: set[tuple[str, int]]) -> bool:
+    """A limit order submitted on the bar its instrument had a ``NEXT_OPEN`` fill."""
+    if order.order_type != OrderType.LIMIT:
+        return False
+    stamps = [e.ts_event for e in order.events if isinstance(e, _SUBMIT)]
+    sent = stamps[-1] if stamps else order.ts_init
+    return (str(order.instrument_id), sent) in next_open_fills
+
+
 def _empty_book(instrument: Instrument) -> OrderBook:
     return OrderBook(instrument_id=instrument.id, book_type=BookType.L2_MBP)
 
@@ -315,7 +342,11 @@ class NextBarExecutionModule(SimulationModule):
     def pre_process(self, data: Data) -> None:
         """Process every command due by this bar before its prices are matched."""
         self._fill_model.register_exchange(self.exchange)
-        self.exchange.process(data.ts_init)
+        self._fill_model.arriving = True
+        try:
+            self.exchange.process(data.ts_init)
+        finally:
+            self._fill_model.arriving = False
 
     def process(self, ts_now: int) -> None:
         """Nothing to do after commands are processed."""
