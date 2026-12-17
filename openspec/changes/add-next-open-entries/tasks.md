@@ -60,6 +60,10 @@
       matched against the next bar's prices (forked: gap away, and reached on N+2).
 - [x] 6.7 A cancel from a time alert between bars is honoured (forked).
 - [x] 6.8 `next_open_market_order` refuses auction time in force (component).
+- [x] 6.9 Round 2: the deferral applies to limits tagged `NEXT_OPEN` only (untagged limits
+      unchanged), is keyed to the instrument's own bar having started (`start_bar`), so
+      another venue's or a timer's drain cannot fill it stale, and cancels IOC/FOK targets
+      (forked: untagged, IOC, two venues).
 
 ## 7. Docs and verification
 - [x] 7.1 `docs/agent/nautilus.md`, `docs/agent/architecture.md`, README.

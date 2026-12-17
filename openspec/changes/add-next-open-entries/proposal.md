@@ -42,9 +42,10 @@ exit path never had:
   - Released with no bar at the clock (a timer drained the queue between bars), or sent after
     its bar opened, it gets an empty book and is rejected, never filled at a stale price; a
     cancel requested in such a drain is honoured.
-  - A limit sent on the bar of a `NEXT_OPEN` fill for the same instrument (a target placed
-    from the fill) gets no liquidity on arrival, rests, and is matched against the next bar's
-    own prices, never at the fill bar's stale close.
+  - A limit tagged `NEXT_OPEN` (a target placed from the fill) gets no liquidity until its
+    instrument's next bar has started (`start_bar`), whichever venue or timer drained the
+    queue: it rests and is matched against that bar's own prices, never at the fill bar's
+    stale close. An IOC/FOK one is cancelled. Untagged limits are unchanged.
   - `NextBarExecutionModule` registers its exchange with the fill model (for those cancels)
     and otherwise releases commands exactly as before. Gap-aware venues keep Nautilus'
     default `reject_stop_orders`.

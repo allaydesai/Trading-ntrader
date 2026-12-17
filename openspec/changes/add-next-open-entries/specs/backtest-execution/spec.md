@@ -86,10 +86,19 @@ Nautilus does by default.
   closes at 110.50, and N+2 opens at 104.00
 - **THEN** the stop does not fill on N+1 and fills on N+2 at 104.00
 
-#### Scenario: a target the fill bar closed through
-- **WHEN** a long fills at 110.00 on N+1 with a 114.00 limit target placed from the fill, N+1
-  closes at 116.00, and N+2 opens at 112.00 and never trades above 112.50
+#### Scenario: a tagged target the fill bar closed through
+- **WHEN** a long fills at 110.00 on N+1 with a 114.00 limit target tagged `NEXT_OPEN`
+  placed from the fill, N+1 closes at 116.00, and N+2 opens at 112.00 and never trades above
+  112.50 (also when another venue's N+2 bar drains the queue first)
 - **THEN** the target does not fill (not at 116.00, not on N+2) and is still working
+
+#### Scenario: an IOC tagged target
+- **WHEN** the same target is IOC
+- **THEN** it is cancelled on arrival, never filled late
+
+#### Scenario: an untagged limit
+- **WHEN** the same target carries no tag
+- **THEN** it is matched on arrival as before, at N+1's close (116.00)
 
 #### Scenario: the fill bar closes through the stop
 - **WHEN** a long fills at 110.00 on N+1, its stop is 107.97 and N+1 closes at 105.00

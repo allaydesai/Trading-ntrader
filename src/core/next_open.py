@@ -33,8 +33,9 @@ Typical use::
         bracket = bracket_from_fill(
             self.instrument, order.side, event.last_px, stop_distance, target_distance
         )
-        # submit a stop-market at bracket.stop and a limit at bracket.target, opposite side;
-        # they reach the venue with the next bar (see "Stops and targets" below)
+        # submit a stop-market at bracket.stop and a limit at bracket.target (opposite side,
+        # tags=[NEXT_OPEN_TAG] on the limit); they reach the venue with the next bar (see
+        # "Stops and targets" below)
 
 Edge cases:
 
@@ -47,9 +48,10 @@ Edge cases:
   orders submitted from ``on_order_filled`` are in flight like any other command and reach
   the venue at the start of N+2, so bar N+1's high, low and close are not protected. A stop
   that N+1 has already closed through arrives triggered and is rejected (Nautilus' default):
-  handle ``OrderRejected``, for example with a next-open exit. A limit target sent then is
-  matched against N+2's own prices (never at N+1's stale close). A ``NEXT_OPEN`` order sent
-  from ``on_order_filled`` fills at N+2's open.
+  handle ``OrderRejected``, for example with a next-open exit. A limit target tagged
+  ``NEXT_OPEN`` is matched only against N+2's own prices (never at N+1's stale close; an
+  IOC/FOK one is cancelled); an untagged one is matched on arrival against N+1's close. A
+  ``NEXT_OPEN`` market order sent from ``on_order_filled`` fills at N+2's open.
 - **Cancelled signal:** ``cancel_order`` on the signal bar (or anywhere before the next bar
   is processed) cancels the entry before it can fill: the order ends ``CANCELED``. A
   "not found" ``OrderCancelRejected`` and one Nautilus "no fills from book" error follow. A
