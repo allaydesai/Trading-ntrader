@@ -35,10 +35,27 @@ fi
 # blocks a tool call, so writing it that way silently disables the gate. Every
 # capture here must stay inside an `if ! OUT=$(...)` condition, where `set -e` is
 # suppressed. Same idiom as .githooks/pre-commit.
-if echo "$COMMAND" | grep -qE '(^|\s|&&)git\s+commit'; then
-  PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}"
+#
+# The gate must check the repo the commit lands in, which is not necessarily
+# $CLAUDE_PROJECT_DIR: a session in the main checkout can commit in a linked
+# worktree. Start from the hook input's cwd (the shell's directory), then follow a
+# `git -C <dir> commit` or a leading `cd <dir> &&|;`, and gate that repo's toplevel.
+DIR_ARG='("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:];&|]+)'
+if echo "$COMMAND" | grep -qE "(^|\s|&&|;)git(\s+-C\s+$DIR_ARG)?\s+commit"; then
+  BASE_DIR=$(echo "$INPUT" | jq -r '.cwd // empty')
+  BASE_DIR="${BASE_DIR:-${CLAUDE_PROJECT_DIR:-$PWD}}"
+  TARGET_DIR="$BASE_DIR"
+  if [[ "$COMMAND" =~ git[[:space:]]+-C[[:space:]]+$DIR_ARG[[:space:]]+commit ]] \
+     || [[ "$COMMAND" =~ ^[[:space:]]*cd[[:space:]]+$DIR_ARG[[:space:]]*(\&\&|\;) ]]; then
+    TARGET_DIR="${BASH_REMATCH[1]}"
+    TARGET_DIR="${TARGET_DIR#[\"\']}"; TARGET_DIR="${TARGET_DIR%[\"\']}"
+    [[ "$TARGET_DIR" == "~" || "$TARGET_DIR" == "~/"* ]] && TARGET_DIR="$HOME${TARGET_DIR#\~}"
+    [[ "$TARGET_DIR" != /* ]] && TARGET_DIR="$BASE_DIR/$TARGET_DIR"
+  fi
+  PROJECT_DIR=$(git -C "$TARGET_DIR" rev-parse --show-toplevel 2>/dev/null) || PROJECT_DIR=""
   if [[ -z "$PROJECT_DIR" ]]; then
-    echo "PRE-COMMIT: Cannot determine project directory." >&2; exit 2
+    echo "PRE-COMMIT: Cannot determine the repo for this commit (from '$TARGET_DIR')." >&2
+    exit 2
   fi
   cd "$PROJECT_DIR"
 
