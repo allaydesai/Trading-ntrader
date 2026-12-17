@@ -163,7 +163,11 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   stop N+1 trades through but closes back above is still working on N+2 (and fills at N+2's
   open if N+2 gaps through it), and a stop N+1 has already closed through arrives triggered
   and is **rejected**, leaving the position open. Handle `OrderRejected` (for example with a
-  next-open exit), and allow for this one-bar gap in protection when sizing.
+  next-open exit), and allow for this one-bar gap in protection when sizing. A limit target
+  sent on the fill's bar is matched against N+2's own prices: on arrival (book still at N+1's
+  close) it gets no liquidity and rests, so a target N+1 closed through does not fill at that
+  stale close; it fills only if N+2 reaches it. Nautilus logs one `Cannot fill order: no
+  fills from book` error for that arrival (expected, not a data problem).
 - **Next-open orders sent from a fill callback** fill at the following open (N+2), like any
   next-open order sent at N+1.
 - **No next bar:** an entry on the last bar stays `SUBMITTED`, never fills, opens nothing.
@@ -180,7 +184,11 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   arrives and gives it an empty book. Side effects: the strategy then also receives an
   `OrderCancelRejected` ("not found") for the queued cancel, and Nautilus logs one ERROR,
   `Cannot fill order: no fills from book when fills were expected (check data)`, for the
-  queued submit. That line is expected here and does not mean the data is bad.
+  queued submit. That line is expected here and does not mean the data is bad. A cancel sent
+  from a time alert between N and N+1 (whose drain reaches the venue before N+1 exists) is
+  honoured the same way.
+- **Auction time in force:** `next_open_market_order` refuses `AT_THE_OPEN` / `AT_THE_CLOSE`
+  (the simulated exchange never fills auction market orders); the tag is the mechanism.
 - **Spot FX and spot crypto on a gap-aware venue:** the margin gate refuses `NEXT_OPEN`
   entries (`FX_`/`CRYPTO_MARGIN_NEXT_OPEN_UNCHECKED`): their margin moves with price and the
   fill price is unknown at submit, so a gapped open could buy more than the cash. Futures

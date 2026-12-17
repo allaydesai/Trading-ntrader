@@ -55,6 +55,12 @@
 - [x] 6.5 Docs and spec: stops and targets placed from `on_order_filled` activate on the
       following bar; no references to the removed window.
 
+## 6b. Review (Codex, gpt-6.2-sol high), after the simplification
+- [x] 6.6 A limit target sent on a `NEXT_OPEN` fill's bar gets no liquidity on arrival and is
+      matched against the next bar's prices (forked: gap away, and reached on N+2).
+- [x] 6.7 A cancel from a time alert between bars is honoured (forked).
+- [x] 6.8 `next_open_market_order` refuses auction time in force (component).
+
 ## 7. Docs and verification
 - [x] 7.1 `docs/agent/nautilus.md`, `docs/agent/architecture.md`, README.
 - [x] 7.2 Existing fill-model, venue and Riptide tests pass unchanged; ruff, mypy; targeted

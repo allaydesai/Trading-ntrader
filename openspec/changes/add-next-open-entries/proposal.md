@@ -40,7 +40,11 @@ exit path never had:
     Releasing it from a strategy timer fires a bar late when the signal itself comes from a
     timer, as weekly bars aggregated from daily bars do.)
   - Released with no bar at the clock (a timer drained the queue between bars), or sent after
-    its bar opened, it gets an empty book and is rejected, never filled at a stale price.
+    its bar opened, it gets an empty book and is rejected, never filled at a stale price; a
+    cancel requested in such a drain is honoured.
+  - A limit sent on the bar of a `NEXT_OPEN` fill for the same instrument (a target placed
+    from the fill) gets no liquidity on arrival, rests, and is matched against the next bar's
+    own prices, never at the fill bar's stale close.
   - `NextBarExecutionModule` registers its exchange with the fill model (for those cancels)
     and otherwise releases commands exactly as before. Gap-aware venues keep Nautilus'
     default `reject_stop_orders`.

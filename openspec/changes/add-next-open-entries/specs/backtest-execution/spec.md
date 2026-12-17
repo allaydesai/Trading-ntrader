@@ -66,6 +66,10 @@ bar started SHALL NOT withdraw it.
 - **WHEN** the cancelled entry's venue receives its N+1 bar after another venue's
 - **THEN** the order still ends `CANCELED` with no fill
 
+#### Scenario: a cancel from a timer between bars
+- **WHEN** a time alert between N and N+1 cancels a `NEXT_OPEN` entry and drains the queue
+- **THEN** the order ends `CANCELED` with no fill
+
 #### Scenario: a cancel sent after the open
 - **WHEN** two `NEXT_OPEN` entries are queued for N+1 and the first's fill callback cancels
   the second
@@ -81,6 +85,11 @@ Nautilus does by default.
 - **WHEN** a long fills at 110.00 on N+1, its stop is 107.97, N+1's low is 107.00 and it
   closes at 110.50, and N+2 opens at 104.00
 - **THEN** the stop does not fill on N+1 and fills on N+2 at 104.00
+
+#### Scenario: a target the fill bar closed through
+- **WHEN** a long fills at 110.00 on N+1 with a 114.00 limit target placed from the fill, N+1
+  closes at 116.00, and N+2 opens at 112.00 and never trades above 112.50
+- **THEN** the target does not fill (not at 116.00, not on N+2) and is still working
 
 #### Scenario: the fill bar closes through the stop
 - **WHEN** a long fills at 110.00 on N+1, its stop is 107.97 and N+1 closes at 105.00
@@ -115,6 +124,10 @@ next-open orders SHALL be margined like any market order.
 distances, each snapped to the instrument's tick toward the fill price and strictly on the
 correct side of the actual fill. `filled_after_signal` SHALL judge a fill against the time the
 order was submitted.
+
+#### Scenario: auction time in force refused
+- **WHEN** `next_open_market_order` is called with `time_in_force=AT_THE_OPEN`
+- **THEN** it raises, naming the time in force
 
 #### Scenario: long entry filled at the next open
 - **WHEN** a long fills at 110.00 and the strategy asks for a 2.03 stop and a 4.00 target on
