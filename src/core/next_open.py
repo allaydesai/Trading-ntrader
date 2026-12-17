@@ -47,7 +47,8 @@ Edge cases:
   orders submitted from ``on_order_filled`` are in flight like any other command and reach
   the venue at the start of N+2, so bar N+1's high, low and close are not protected. A stop
   that N+1 has already closed through arrives triggered and is rejected (Nautilus' default):
-  handle ``OrderRejected``, for example with a next-open exit. A ``NEXT_OPEN`` order sent
+  handle ``OrderRejected``, for example with a next-open exit. A limit target sent then is
+  matched against N+2's own prices (never at N+1's stale close). A ``NEXT_OPEN`` order sent
   from ``on_order_filled`` fills at N+2's open.
 - **Cancelled signal:** ``cancel_order`` on the signal bar (or anywhere before the next bar
   is processed) cancels the entry before it can fill: the order ends ``CANCELED``. A
@@ -75,7 +76,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any, TypeAlias
 
 from nautilus_trader.common.factories import OrderFactory
-from nautilus_trader.model.enums import OrderSide
+from nautilus_trader.model.enums import OrderSide, TimeInForce
 from nautilus_trader.model.events import OrderSubmitted
 from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.instruments import Instrument
@@ -95,6 +96,7 @@ __all__ = [
 ]
 
 Number: TypeAlias = Price | Decimal | float | int
+_AUCTION = (TimeInForce.AT_THE_OPEN, TimeInForce.AT_THE_CLOSE)
 
 
 @dataclass(frozen=True)
@@ -118,7 +120,17 @@ def next_open_market_order(
 
     ``tags`` are kept after ``NEXT_OPEN_TAG``; other keyword arguments go to
     ``OrderFactory.market`` (``time_in_force``, ``reduce_only`` and so on).
+
+    Raises:
+        ValueError: ``time_in_force`` is ``AT_THE_OPEN`` or ``AT_THE_CLOSE`` (the simulated
+            exchange never fills auction market orders).
     """
+    if kwargs.get("time_in_force") in _AUCTION:
+        raise ValueError(
+            "auction time in force (AT_THE_OPEN / AT_THE_CLOSE) is not supported by the "
+            "simulated exchange: such an order never fills; the NEXT_OPEN tag gives next-open "
+            "execution with a supported time in force"
+        )
     return order_factory.market(
         instrument_id, order_side, quantity, tags=[NEXT_OPEN_TAG, *(tags or [])], **kwargs
     )

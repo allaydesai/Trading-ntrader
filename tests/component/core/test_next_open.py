@@ -61,6 +61,15 @@ class TestNextOpenMarketOrder:
         assert order.tags == [NEXT_OPEN_TAG]
         assert is_next_open(order)
 
+    @pytest.mark.parametrize("tif", [TimeInForce.AT_THE_OPEN, TimeInForce.AT_THE_CLOSE])
+    def test_auction_time_in_force_is_refused(self, tif):
+        # The simulated exchange skips auction market orders before any fill: they would
+        # stay SUBMITTED forever. NEXT_OPEN is the tag that gives next-open execution.
+        with pytest.raises(ValueError, match="time in force"):
+            next_open_market_order(
+                _factory(), AAPL.id, OrderSide.BUY, Quantity.from_int(1), time_in_force=tif
+            )
+
     def test_keeps_the_callers_tags_and_options(self):
         order = next_open_market_order(
             _factory(),
