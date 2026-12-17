@@ -259,3 +259,19 @@ class TestSimulatedBookOnTheTick:
 
     def test_an_on_tick_open_is_unchanged(self):
         assert self._level(OrderSide.BUY, 110.0, "0.01") == Price.from_str("110.00")
+
+
+@pytest.mark.component
+def test_a_closed_order_gets_an_empty_book():
+    """A next-open order cancelled before release is closed when its submit arrives.
+
+    ``NextBarExecutionModule`` cancels it at the matching engine first; the empty book keeps
+    the queued submit from filling it.
+    """
+    model = GapAwareFillModel()
+    model.register_clock(_Clock(200))
+    model.register_bars([_bar(100, 10.0), _bar(200, 11.0)])
+    order = SimpleNamespace(**vars(_market([NEXT_OPEN_TAG])), is_closed=True, side=OrderSide.BUY)
+    book = model.get_orderbook_for_fill_simulation(_equity("0.01"), order, None, None)
+    assert book is not None
+    assert book.best_ask_price() is None and book.best_bid_price() is None

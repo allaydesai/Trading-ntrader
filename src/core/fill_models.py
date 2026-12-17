@@ -54,7 +54,7 @@ from nautilus_trader.common.component import Clock, Logger
 from nautilus_trader.core.data import Data
 from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.data import Bar, BookOrder
-from nautilus_trader.model.enums import BookType, OrderSide, OrderType
+from nautilus_trader.model.enums import BookType, OrderSide, OrderStatus, OrderType
 from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.model.orders import Order
@@ -138,7 +138,12 @@ class GapAwareFillModel(FillModel):
         best_bid: Price,
         best_ask: Price,
     ) -> OrderBook | None:
-        """Return a one-level book at the corrected price, or None for default logic."""
+        """Return a one-level book at the corrected price, or None for default logic.
+
+        A closed order (a next-open order cancelled before release) gets an empty book.
+        """
+        if order.is_closed:
+            return OrderBook(instrument_id=instrument.id, book_type=BookType.L2_MBP)
         fill_price = self._fill_price_for(order)
         if fill_price is None:
             return None
@@ -207,6 +212,13 @@ class NextBarExecutionModule(SimulationModule):
     while bar T is handled stay in flight past T, and ``pre_process`` (called by the
     exchange before it matches bar T+1) processes them while the book still holds T's
     close, stamped with T+1's time.
+
+    A next-open order cancelled before release is in flight with its cancel, submit first,
+    and a market order matches on arrival: left alone it would fill and the cancel would be
+    rejected. So the module cancels such an order at its matching engine first (an
+    ``OrderCanceled``), and ``GapAwareFillModel`` offers a closed order no liquidity, so the
+    queued submit cannot fill it. The queued cancel then finds nothing to cancel and is
+    rejected (``OrderCancelRejected``, "not found"); the order stays ``CANCELED``.
     """
 
     def __init__(self) -> None:
@@ -214,7 +226,18 @@ class NextBarExecutionModule(SimulationModule):
 
     def pre_process(self, data: Data) -> None:
         """Process every command due by this bar before its prices are matched."""
+        self._cancel_withdrawn_next_open_orders()
         self.exchange.process(data.ts_init)
+
+    def _cancel_withdrawn_next_open_orders(self) -> None:
+        """Cancel each next-open order whose cancel was sent before it reached the venue."""
+        for order in self.exchange.cache.orders_inflight(venue=self.exchange.id):
+            if (
+                order.status == OrderStatus.PENDING_CANCEL
+                and order.venue_order_id is None  # never reached the venue: still in flight
+                and is_next_open(order)
+            ):
+                self.exchange.get_matching_engine(order.instrument_id).cancel_order(order)
 
     def process(self, ts_now: int) -> None:
         """Nothing to do after commands are processed."""
