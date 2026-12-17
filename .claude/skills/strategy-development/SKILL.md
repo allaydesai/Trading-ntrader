@@ -178,9 +178,11 @@ self.close_position(position)
 **Entering at the next bar's open** (no look-ahead from trading at the signal close): send the
 entry with `next_open_market_order(self.order_factory, instrument_id, side, quantity)` from
 `src/core/next_open.py`, derive stops and targets from the fill with `bracket_from_fill` in
-`on_order_filled`, and run with `backtest.fill_model: gap_aware`. Orders sent from
-`on_order_filled` (stops, targets) reach the venue with the following bar, so the fill bar's
-own range is unprotected. See `docs/agent/nautilus.md` (Fill and Fee Models) for the edge
+`on_order_filled`, and run with `backtest.fill_model: gap_aware`. Submit the stop and target
+with `reduce_only=True` and `position_id=event.position_id` so neither can reverse the
+position, and cancel the other leg when one fills (they carry no OCO link); tag the limit
+target `NEXT_OPEN`. Orders sent from `on_order_filled` (stops, targets) reach the venue with
+the following bar, so the fill bar's own range is unprotected. See `docs/agent/nautilus.md` (Fill and Fee Models) for the edge
 cases.
 
 ## Strategy Creation Checklist

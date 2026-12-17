@@ -33,9 +33,25 @@ Typical use::
         bracket = bracket_from_fill(
             self.instrument, order.side, event.last_px, stop_distance, target_distance
         )
-        # submit a stop-market at bracket.stop and a limit at bracket.target (opposite side,
-        # tags=[NEXT_OPEN_TAG] on the limit); they reach the venue with the next bar (see
-        # "Stops and targets" below)
+        exit_side = OrderSide.SELL if order.side == OrderSide.BUY else OrderSide.BUY
+        # Both legs reduce-only and tied to the position: neither can open a reverse
+        # position (Nautilus cancels a reduce-only leg once the position is flat).
+        self._stop = self.order_factory.stop_market(
+            self.instrument.id, exit_side, order.filled_qty, bracket.stop, reduce_only=True
+        )
+        self._target = self.order_factory.limit(
+            self.instrument.id,
+            exit_side,
+            order.filled_qty,
+            bracket.target,
+            reduce_only=True,
+            tags=[NEXT_OPEN_TAG],  # matched only against bars it was live for
+        )
+        self.submit_order(self._stop, position_id=event.position_id)
+        self.submit_order(self._target, position_id=event.position_id)
+        # They reach the venue with the next bar (see "Stops and targets" below). No OCO
+        # link is set (OrderFactory.stop_market/limit take none), so when one leg fills,
+        # cancel the other: self.cancel_order(self._target or self._stop).
 
 Edge cases:
 

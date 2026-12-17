@@ -157,6 +157,12 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   kept exact as `Decimal`). Place stops from the fill, not the signal close. The open is the
   reference price: `make_fill_model`'s one tick of slippage (probability 0.01) still applies
   on top, as to every market fill.
+- **Submit the stop and target reduce-only, tied to the position.** In `on_order_filled`,
+  build both legs with `reduce_only=True` and `submit_order(..., position_id=event.position_id)`
+  (the HEDGING venue needs the position id for a reduce-only order), so neither can open a
+  reverse position: Nautilus cancels a reduce-only leg that would increase exposure once the
+  position is flat. `OrderFactory.stop_market` / `limit` set no OCO link, so when one leg
+  fills, cancel the other. The worked example is in the `src/core/next_open.py` docstring.
 - **Stops and targets from the fill activate on the following bar.** The entry fills as N+1
   starts; what `on_order_filled` submits is in flight like any other command and reaches the
   venue at the start of N+2. Bar N+1's high, low and close are therefore not protected: a
