@@ -275,6 +275,7 @@ class TestPendingModifyState:
             "_terms",
             "_pending",
             "denied_count",
+            "_next_open_deferred",  # fixed configuration (gap-aware venue), not state
         }
         assert len(gate._pending) == 0
 

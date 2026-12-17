@@ -432,17 +432,30 @@ class TestNextOpenEntries:
         order.tags = ["NEXT_OPEN"]
         return order
 
+    @staticmethod
+    def _deferred(free: str = "10000", **cache) -> MarginGate:
+        """A gate on a gap-aware venue, where next-open orders really fill a bar later."""
+        terms = {i.id: CryptoSpotRequirement() for i in (BTC, ETH)}
+        return MarginGate(
+            _Risk(), _Cache(free, **cache), msgbus=None, terms=terms, next_open_deferred=True
+        )
+
+    def test_on_the_default_fill_model_a_next_open_entry_is_margined_as_usual(self):
+        # Without next-bar execution the order fills now, at a price the gate can check.
+        assert _gate("10000").denial_reason([self._next_open(_order("0.01"))], None) is None
+        assert _gate("10000").denial_reason([self._next_open(_order("2"))], None) is not None
+
     def test_a_crypto_next_open_entry_is_refused_even_within_the_cash(self):
-        reason = _gate("10000").denial_reason([self._next_open(_order("0.01"))], None)
+        reason = self._deferred().denial_reason([self._next_open(_order("0.01"))], None)
         assert reason is not None and reason.startswith("CRYPTO_MARGIN_NEXT_OPEN_UNCHECKED")
 
     def test_the_alias_tag_is_refused_too(self):
         order = _order("0.01")
         order.tags = ["MOO_EXIT"]
-        assert _gate("10000").denial_reason([order], None) is not None
+        assert self._deferred().denial_reason([order], None) is not None
 
     def test_a_next_open_sell_closing_the_long_passes(self):
-        gate = _gate(position=_long("0.1"))
+        gate = self._deferred(position=_long("0.1"))
         exit_ = self._next_open(_order("0.1", OrderSide.SELL))
         assert gate.denial_reason([exit_], LONG) is None
 
@@ -454,5 +467,7 @@ class TestNextOpenEntries:
             initial_usd=lambda quantity, order, cache, price=None: Decimal(100) * quantity,
         )
         terms = {BTC.id: per_contract}
-        gate = MarginGate(_Risk(), _Cache("10000"), msgbus=None, terms=terms)
+        gate = MarginGate(
+            _Risk(), _Cache("10000"), msgbus=None, terms=terms, next_open_deferred=True
+        )
         assert gate.denial_reason([self._next_open(_order("1"))], None) is None

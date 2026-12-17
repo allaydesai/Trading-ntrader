@@ -34,8 +34,9 @@ risk engine's own ``_deny_order``/``_reject_modify_order`` (so the strategy rece
   pending cancel does not claim the long against a reduce-only close, so an exit sent beside
   its hard stop's cancel fills on the signal bar; the venue's reduce-only check keeps the pair
   from going short should the cancel fail;
-- a next-open entry (``src/core/next_open.py``) on an instrument whose margin moves with price
-  (spot FX, spot crypto): it fills at the next bar's open, which may gap far from the price
+- on a gap-aware venue (``next_open_deferred``), a next-open entry (``src/core/next_open.py``)
+  on an instrument whose margin moves with price (spot FX, spot crypto): it fills at the next
+  bar's open, which may gap far from the price
   the gate could check now (``FX_``/``CRYPTO_`` ``MARGIN_NEXT_OPEN_UNCHECKED``). Futures
   margin ignores price, so a futures next-open entry is margined as usual.
 
@@ -204,8 +205,21 @@ def _reference_price(order: Order, cache, latest_type=PriceType.MID) -> Decimal 
 class MarginGate:
     """Refuses submits and modifies whose initial margin exceeds the account's free balance."""
 
-    def __init__(self, risk_engine, cache, msgbus, terms: Mapping[InstrumentId, MarginRequirement]):
-        """Bind to a kernel's risk engine, cache and bus; :meth:`install` takes the endpoint."""
+    def __init__(
+        self,
+        risk_engine,
+        cache,
+        msgbus,
+        terms: Mapping[InstrumentId, MarginRequirement],
+        next_open_deferred: bool = False,
+    ):
+        """Bind to a kernel's risk engine, cache and bus; :meth:`install` takes the endpoint.
+
+        ``next_open_deferred``: the venues defer next-open orders to the next bar (gap-aware
+        fill model), so their fill price is unknown at submit. Otherwise they fill now and are
+        margined like any market order.
+        """
+        self._next_open_deferred = next_open_deferred
         self._risk = risk_engine
         self._cache = cache
         self._msgbus = msgbus
@@ -274,7 +288,7 @@ class MarginGate:
             if exposure <= 0:
                 continue
             requirement = self._terms[order.instrument_id]
-            if requirement.price_sensitive and is_next_open(order):
+            if self._next_open_deferred and requirement.price_sensitive and is_next_open(order):
                 return _next_open_reason(requirement, order)
             needed = requirement.initial_usd(exposure, order, self._cache)
             if needed is None and _rests(order):
@@ -589,12 +603,19 @@ def margin_requirements(instruments: list[Instrument]) -> dict[InstrumentId, Mar
     return requirements
 
 
-def install_margin_gate(engine: BacktestEngine, instruments: list[Instrument]) -> MarginGate | None:
-    """Install the gate when ``instruments`` include a future, FX or crypto pair; else nothing."""
+def install_margin_gate(
+    engine: BacktestEngine, instruments: list[Instrument], next_open_deferred: bool = False
+) -> MarginGate | None:
+    """Install the gate when ``instruments`` include a future, FX or crypto pair; else nothing.
+
+    ``next_open_deferred`` is true on gap-aware venues (see :class:`MarginGate`).
+    """
     requirements = margin_requirements(instruments)
     if not requirements:
         return None
     kernel = engine.kernel
-    gate = MarginGate(kernel.risk_engine, kernel.cache, kernel.msgbus, requirements)
+    gate = MarginGate(
+        kernel.risk_engine, kernel.cache, kernel.msgbus, requirements, next_open_deferred
+    )
     gate.install()
     return gate
