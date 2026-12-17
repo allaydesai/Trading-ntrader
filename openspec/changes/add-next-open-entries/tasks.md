@@ -26,46 +26,36 @@
       aggregated from close-stamped daily bars fill at the next daily open; the default fill
       model fills the same order at N's close and `filled_after_signal` reports it.
 
-## 5. Review round 1 (Codex, gpt-6.2-sol high)
-- [x] 5.1 Padded tick precision; sign-aware half ticks (component + forked integration).
+## 5. Review rounds (Codex, gpt-6.2-sol high; PR bots)
+- [x] 5.1 Padded tick precision; sign-aware half ticks; exact `Decimal` opens (component,
+      forked).
 - [x] 5.2 Timer drain between bars rejects instead of filling at the stale close (forked).
-- [x] 5.3 Cancel honoured on the submit path across venues (forked, two venues).
-- [x] 5.4 `NextOpenRelease`: open the book and release with zero latency so a stop from the
-      fill protects the fill bar (forked, dip and close-below).
-- [x] 5.5 Margin gate refuses price-sensitive next-open entries (component).
-- [x] 5.6 Slippage specified; production `make_fill_model` tested (forked).
-- [x] 5.7 Brackets validated against the actual fill (component).
-- [x] 5.8 Snap only `NEXT_OPEN` fills: a private strategy's `MOO_EXIT` engine tests (off-tick
-      test bars) changed fills; `MOO_EXIT`-only and stop fills keep their previous price.
-
-## 6. Review round 2 (Codex, gpt-6.2-sol high)
-- [x] 6.0a Queued commands before the opening quote: a cancelled resting limit is not matched
-      (forked).
-- [x] 6.0b A next-open order sent from a fill callback is rejected, not filled at the open it
-      saw (forked).
-- [x] 6.0c ~~Gap-aware venues `reject_stop_orders=False`~~, reverted in round 3 (venue-wide
-      it filled ordinary stops outside the next bar's range).
-
-## 6b. PR review (Codex bot, CodeRabbit)
-- [x] 6.1b Quote every instrument of the venue before replies: a reply on another instrument
-      does not trade its previous close (forked, two instruments, one venue).
-- [x] 6.2b `reject_stop_orders` back to Nautilus' default: a queued stop already through the
-      previous close is rejected, not filled outside N+1's range; a stop already through the
-      open is rejected (forked).
-- [x] 6.3b The margin gate refuses next-open entries only on gap-aware venues (component).
-- [x] 6.4b Only next-open *market* orders are snapped; a `NEXT_OPEN`-tagged stop is not
+- [x] 5.3 Cancel honoured on the submit path across venues; only cancels requested before
+      the bar opened count (forked).
+- [x] 5.4 Margin gate refuses price-sensitive `NEXT_OPEN` entries on gap-aware runs only
       (component).
+- [x] 5.5 Slippage specified; production `make_fill_model` tested (forked).
+- [x] 5.6 Brackets validated against the actual fill (component).
+- [x] 5.7 `reject_stop_orders` stays Nautilus' default on gap-aware venues (forked).
+- [x] 5.8 Only `NEXT_OPEN` market orders are snapped (component).
+- [x] 5.9 Superseded: the zero-latency "opening release" (quotes at the open, fill-callback
+      orders processed before the bar) and its margin rule. Dropped in section 6.
 
-## 6c. Review round (Codex, gpt-6.2-sol high)
-- [x] 6.1c Only cancels requested before the open withdraw an order (forked, two entries).
-- [x] 6.2c Margin gate refuses price-sensitive market entries sent during their venue's
-      opening release (component, `NextOpenRule`).
-- [x] 6.3c Quote only waiting instruments, with open-tick liquidity; replies on other
-      instruments get none (forked: rejected, not filled at the stale close). Supersedes 6.1b.
-- [x] 6.4c Exact `Decimal` opens for the half-tick rule (component, 7379.125 on a 0.250 tick).
-- [x] 6.5c Spec: a next-open reply routed to another venue fills at the following bar's open.
+## 6. Drop the opening-release window (owner decision)
+- [x] 6.1 Remove `NextOpenRelease`, the opening quotes, the zero-latency passes and the
+      release-window margin rule; `NextBarExecutionModule` only registers its exchange (for
+      cancels) and releases commands as before.
+- [x] 6.2 `opts_in`: every new rule (snapping, cancel, timer and late-submit rejection, margin
+      refusal) applies to `NEXT_OPEN` orders only; `MOO_EXIT`-only orders take the earlier path
+      (forked: legacy alias not snapped, not withdrawn by a same-bar cancel; component: gate).
+- [x] 6.3 Forked: a stop from the fill activates on N+2 (a dip on N+1 does not fill it, a gap
+      on N+2 does; a stop N+1 closed through is rejected); a `NEXT_OPEN` order from a fill
+      callback fills at N+2's open; a market reply on another instrument fills on N+2.
+- [x] 6.4 `filled_after_signal` judges by the submit time (component).
+- [x] 6.5 Docs and spec: stops and targets placed from `on_order_filled` activate on the
+      following bar; no references to the removed window.
 
 ## 7. Docs and verification
-- [x] 6.1 `docs/agent/nautilus.md`, `docs/agent/architecture.md`, README.
-- [x] 6.2 Existing fill-model, venue and Riptide tests pass unchanged; ruff, mypy; targeted
+- [x] 7.1 `docs/agent/nautilus.md`, `docs/agent/architecture.md`, README.
+- [x] 7.2 Existing fill-model, venue and Riptide tests pass unchanged; ruff, mypy; targeted
       tests run serially; pre-commit hook without `--no-verify`.
