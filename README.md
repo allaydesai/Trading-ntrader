@@ -95,7 +95,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # Install dependencies
 uv sync
 
-# Install the git pre-commit hook (structural import gate, once per clone)
+# Opt in to the git pre-commit gate (ruff format, ruff check --fix, mypy) once per clone.
+# Sets repo-local core.hooksPath only; undo with `make uninstall-hooks`.
 make install-hooks
 
 # Configure environment
@@ -124,7 +125,7 @@ the scripts behave the same under any tool:
 
 | Script | What it does |
 |---|---|
-| `setup.sh` | Copies `.env`, `.env.dev`, `.env.qa`, `.claude/settings.local.json` from the main checkout (never overwrites). Symlinks `data/catalogs` and `tailwindcss`. Inits the strategies submodule, runs `uv sync --frozen`, sets the git hooks, and claims a web port (8001–8099; 8000 stays with the main checkout). Idempotent. |
+| `setup.sh` | Copies `.env`, `.env.dev`, `.env.qa`, `.claude/settings.local.json` from the main checkout (never overwrites). Symlinks `data/catalogs` and `tailwindcss`. Inits the strategies submodule, runs `uv sync --frozen`, reports whether the git pre-commit gate is enabled (it never changes git config; `make install-hooks` does), and claims a web port (8001–8099; 8000 stays with the main checkout). Idempotent. |
 | `run.sh` | Serves the web UI on the claimed port (`WEB_PORT=<n>` overrides it). Refuses to start if the port is busy. |
 | `teardown.sh` | Stops this worktree's server and releases its port (`--stop-only` keeps the port). |
 

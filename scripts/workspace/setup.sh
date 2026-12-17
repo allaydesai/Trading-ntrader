@@ -39,8 +39,12 @@ git submodule update --init --recursive \
 # 3. Python deps (uv's global cache makes this fast after the first workspace).
 uv sync --frozen
 
-# 4. Git hooks (shared git config; harmless if already set).
-git config core.hooksPath .githooks
+# 4. Git hooks: opt-in only (`make install-hooks`); never changed here, just reported.
+if [[ "$(git config --get core.hooksPath || true)" == ".githooks" ]]; then
+  log "git pre-commit gate: enabled"
+else
+  log "git pre-commit gate: NOT enabled (run 'make install-hooks' to opt in)"
+fi
 
 # 5. Dev-server port for this workspace.
 mkdir -p "$STATE_DIR"

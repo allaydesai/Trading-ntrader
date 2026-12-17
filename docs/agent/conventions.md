@@ -29,7 +29,8 @@ uv sync                    # Sync lockfile to environment
 
 ## Quality Checks
 
-Run before every commit (enforced by `.claude/hooks/`, no `.pre-commit-config.yaml`):
+Run before every commit (enforced by the git hook `.githooks/pre-commit` once `make install-hooks`
+has set the repo-local `core.hooksPath`; no `.pre-commit-config.yaml`):
 ```bash
 make format      # ruff format .
 make lint        # ruff check . (rules: E, F, I)
