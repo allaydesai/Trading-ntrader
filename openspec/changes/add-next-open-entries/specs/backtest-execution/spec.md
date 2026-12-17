@@ -32,7 +32,7 @@ buy up, a sell down).
 
 ### Requirement: A next-open order cancelled before release does not fill
 On a gap-aware venue, a `NEXT_OPEN` order whose cancel was sent before the order was
-released SHALL be accepted and then cancelled at the venue on release, and SHALL NOT fill.
+released SHALL be cancelled at the venue on release, and SHALL NOT fill.
 
 #### Scenario: signal cancelled on its bar
 - **WHEN** a strategy sends a `NEXT_OPEN` entry on bar N and cancels it on bar N

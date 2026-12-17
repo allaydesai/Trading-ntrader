@@ -175,6 +175,12 @@ self.submit_order(order)
 self.close_position(position)
 ```
 
+**Entering at the next bar's open** (no look-ahead from trading at the signal close): send the
+entry with `next_open_market_order(self.order_factory, instrument_id, side, quantity)` from
+`src/core/next_open.py`, derive stops and targets from the fill with `bracket_from_fill` in
+`on_order_filled`, and run with `backtest.fill_model: gap_aware`. See
+`docs/agent/nautilus.md` (Fill and Fee Models) for the edge cases.
+
 ## Strategy Creation Checklist
 
 1. [ ] Create strategy file in `src/core/strategies/<name>.py`

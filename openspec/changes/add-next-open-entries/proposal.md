@@ -30,9 +30,13 @@ exit path never had:
     `price_increment` (`snap_to_tick`): nearest tick, an exact half tick against the order
     (a buy rounds up, a sell down). Prices already on the tick are unchanged.
   - `NextBarExecutionModule` honours a cancel sent before release: a next-open order whose
-    cancel is in flight with it is accepted at the venue before the queue is processed, so
-    the queued submit is a no-op and the queued cancel cancels it (`OrderAccepted`,
-    `OrderCanceled`; no fill).
+    cancel is in flight with it is cancelled at its matching engine before the queue is
+    processed (`OrderCanceled`), and `GapAwareFillModel` gives a closed order an empty book,
+    so the queued submit cannot fill it. The queued cancel is then rejected as "not found"
+    (`OrderCancelRejected`) and Nautilus logs one "no fills from book" error; the order stays
+    `CANCELED`. Holding the order at the venue instead is not possible: the matching engine
+    only books priced orders. Releasing it from a strategy timer instead fires a bar late
+    when the signal itself comes from a timer (weekly bars aggregated from daily bars).
 - `src/core/next_open.py` (new): the strategy-side helpers.
   - `next_open_market_order(order_factory, instrument_id, side, quantity, ...)`.
   - `bracket_from_fill(instrument, side, fill_price, stop_distance, target_distance)`:

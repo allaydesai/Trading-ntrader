@@ -133,13 +133,41 @@ fee_model = IBKRCommissionModel.from_settings(settings)  # commission + SLIPPAGE
 ask for `backtest.fill_model: gap_aware` (`configs/riptide.yaml` does): `GapAwareFillModel`
 (`src/core/fill_models.py`) with the same probabilities, plus **next-bar execution** at the
 venue. A stop gapped through overnight fills at the bar's open, and a market order tagged
-`MOO_EXIT_TAG` sent on bar T fills on bar T+1 at its open, with T+1's timestamp. A fill model
-alone cannot do that (it only reprices a fill that happens on T; an empty book rejects the
-order), so `backtest_venue.py` adds a 1 ns `LatencyModel` and `NextBarExecutionModule`, which
-releases in-flight commands at the start of each bar, before its prices are matched. The
-orchestrator calls `bind_fill_model(fill_model, engine, bars)`. Caveats: an untagged market
-order on such a venue fills at T's close but is stamped T+1; an MOO exit on the final bar
-does not fill.
+`NEXT_OPEN_TAG` (entry or exit; `MOO_EXIT_TAG` is the older exit-only alias) sent on bar T
+fills on bar T+1 at its open, with T+1's timestamp. A fill model alone cannot do that (it only
+reprices a fill that happens on T; an empty book rejects the order), so `backtest_venue.py`
+adds a 1 ns `LatencyModel` and `NextBarExecutionModule`, which releases in-flight commands at
+the start of each bar, before its prices are matched. The orchestrator calls
+`bind_fill_model(fill_model, engine, bars)`. Every price the gap-aware model fills at is
+snapped to the instrument's `price_increment` (`snap_to_tick`; nearest tick, a half tick
+against the order), not just its precision. Caveats: an untagged market order on such a
+venue fills at T's close but is stamped T+1; a next-open order on the final bar does not fill.
+
+**Next-bar-open entries (opt-in, no look-ahead).** A strategy that decides on bar N's close
+and must enter at N+1's open uses `src/core/next_open.py`: `next_open_market_order(...)` for
+the entry, `bracket_from_fill(instrument, side, event.last_px, stop_distance,
+target_distance)` in `on_order_filled` for a stop and target snapped to the tick toward the
+fill, and `filled_after_signal(order, event)` to catch a run without `fill_model: gap_aware`
+(the entry then fills at N's close). Both halves are needed: the tag and the gap-aware
+config. Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
+
+- **Gaps:** the fill is N+1's open wherever it gapped; place stops from the fill, not the
+  signal close.
+- **No next bar:** an entry on the last bar stays `SUBMITTED`, never fills, opens nothing.
+- **Cancelled signal:** `cancel_order` before N+1 is processed (on bar N, or from any handler
+  at N's timestamp) ends the order `CANCELED` with no fill. The submit and the cancel are
+  both in flight and a market order matches on arrival, so `NextBarExecutionModule` cancels
+  the order at its matching engine before releasing the queue, and the fill model gives a
+  closed order an empty book. Side effects: the strategy then also receives an
+  `OrderCancelRejected` ("not found") for the queued cancel, and Nautilus logs one
+  `Cannot fill order: no fills from book` error for the queued submit.
+- **Weekly bars from daily bars:** subscribe to `<id>-1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL`;
+  an entry on a weekly bar fills at the first daily open after that week. The daily bars
+  must be stamped at their close: stamped at the open (as this repo's importers stamp them),
+  Nautilus' aggregator folds the following Monday into the closing week.
+
+Backtest only: IBKR does not read the tag. A live next-open entry needs a market-on-open time
+in force (not built).
 
 `SLIPPAGE_PER_SHARE` (default 0) adds a fixed per-share cost to every equity fill on top of
 the capped commission. It never applies to a futures contract (see
