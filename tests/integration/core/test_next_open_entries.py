@@ -30,7 +30,7 @@ from nautilus_trader.trading.strategy import Strategy
 
 from src.core.backtest_venue import add_backtest_venue
 from src.core.fill_model import make_fill_model
-from src.core.fill_models import GapAwareFillModel, bind_fill_model, is_next_open
+from src.core.fill_models import MOO_EXIT_TAG, GapAwareFillModel, bind_fill_model, is_next_open
 from src.core.next_open import (
     Bracket,
     bracket_from_fill,
@@ -57,6 +57,7 @@ class ProbeConfig(StrategyConfig, frozen=True):
     reply_instrument: str = ""  # on the entry fill, also buy this instrument at market
     stale_stop: str = ""  # on the signal bar, a sell stop already above the market
     second_cancelled_on_fill: bool = False  # two entries; the first's fill cancels the second
+    legacy: bool = False  # tag the entry with the older MOO_EXIT alias only
 
 
 class NextOpenProbe(Strategy):
@@ -87,11 +88,20 @@ class NextOpenProbe(Strategy):
             self.cancel_order(self.resting)  # replaced by the next-open entry below
         if self.bars_seen == self.config.signal_index:
             self.signal_bar = bar
-            order = next_open_market_order(
-                self.order_factory,
-                self.instrument.id,
-                OrderSide[self.config.side],
-                Quantity.from_int(100),
+            order = (
+                self.order_factory.market(
+                    self.instrument.id,
+                    OrderSide[self.config.side],
+                    Quantity.from_int(100),
+                    tags=[MOO_EXIT_TAG],
+                )
+                if self.config.legacy
+                else next_open_market_order(
+                    self.order_factory,
+                    self.instrument.id,
+                    OrderSide[self.config.side],
+                    Quantity.from_int(100),
+                )
             )
             self.submit_order(order)
             if self.config.second_cancelled_on_fill:
@@ -362,36 +372,53 @@ def test_weekly_bars_resampled_from_daily_fill_at_the_next_daily_open():
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("n_plus_1", [(110, 110.5), (110, 105)], ids=["dips", "closes-below"])
-def test_a_stop_placed_from_the_fill_protects_the_entry_bar(n_plus_1):
-    """The stop from N+1's fill rests before N+1's high, low and close are matched.
+def test_a_stop_placed_from_the_fill_activates_on_the_following_bar():
+    """The stop from N+1's fill reaches the venue with N+2, not during N+1.
 
-    N+1 opens at 110.00 (the fill) and trades down to its low; the 107.97 stop must fill on
-    N+1 itself, also when N+1 closes below it (on arrival a bar later it would be rejected as
-    already triggered and leave the long open).
+    N+1 opens at 110.00 (the fill) and dips to 107.00, below the 107.97 stop, but closes at
+    110.50: the stop is not hit on N+1. N+2 gaps down to 104.00 and the stop fills there, at
+    the open, with N+2's timestamp.
     """
     instrument = _instrument()
-    open_, close = n_plus_1
-    low_dip = [(100, 100.5), (101, 101.5), (102, 102.5), (open_, close), (104, 104.5)]
-    bars = _daily_bars(instrument, low_dip)
-    if close > 108:  # make the dip: N+1's low under the stop although it closes above it
-        bars[3] = Bar(
-            bars[3].bar_type,
-            bars[3].open,
-            bars[3].high,
-            Price.from_str("107.00"),
-            bars[3].close,
-            bars[3].volume,
-            bars[3].ts_event,
-            bars[3].ts_init,
-        )
+    series = [(100, 100.5), (101, 101.5), (102, 102.5), (110, 110.5), (104, 104.5)]
+    bars = _daily_bars(instrument, series)
+    dip = bars[3]
+    bars[3] = Bar(
+        dip.bar_type,
+        dip.open,
+        dip.high,
+        Price.from_str("107.00"),
+        dip.close,
+        dip.volume,
+        dip.ts_event,
+        dip.ts_init,
+    )
     engine, probe = _run(instrument, bars, _daily_config(instrument, signal_index=2))
 
     (stop,) = [o for o in engine.cache.orders() if o.order_type == OrderType.STOP_MARKET]
     assert stop.status == OrderStatus.FILLED
-    assert stop.avg_px == 107.97
-    assert stop.ts_last == bars[3].ts_init
-    assert engine.cache.positions_open() == []
+    assert stop.ts_last == bars[4].ts_init  # not on N+1, although N+1 traded through it
+    assert stop.avg_px == 104.0  # gapped through at N+2's open
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_stop_the_fill_bar_already_closed_through_is_rejected():
+    """N+1 opens at 110.00 (the fill) and closes at 105.00, below the 107.97 stop.
+
+    The stop arrives with N+2 already triggered and is rejected (Nautilus' default), so the
+    long stays open: the strategy must handle ``OrderRejected``.
+    """
+    instrument = _instrument()
+    series = [(100, 100.5), (101, 101.5), (102, 102.5), (110, 105), (104, 104.5)]
+    bars = _daily_bars(instrument, series)
+    engine, probe = _run(
+        instrument, bars, _daily_config(instrument, signal_index=2), allow_rejections=True
+    )
+
+    (stop,) = [o for o in engine.cache.orders() if o.order_type == OrderType.STOP_MARKET]
+    assert stop.status == OrderStatus.REJECTED
+    assert len(engine.cache.positions_open()) == 1
     engine.dispose()
 
 
@@ -506,49 +533,6 @@ def test_a_cancelled_resting_limit_is_not_matched_by_the_next_open():
 
 
 @pytest.mark.integration
-def test_a_next_open_order_sent_from_a_fill_callback_does_not_fill_at_that_open():
-    """An order sent after seeing N+1's open cannot trade at it (no look-ahead): rejected."""
-    instrument = _instrument()
-    bars = _daily_bars(instrument, GAP_UP)
-    engine, probe = _run(
-        instrument,
-        bars,
-        _daily_config(instrument, signal_index=2, chain=True),
-        allow_rejections=True,
-    )
-
-    assert probe.entry_fill is not None
-    assert probe.chained.status == OrderStatus.REJECTED
-    assert probe.chained.filled_qty == Quantity.from_int(0)
-    engine.dispose()
-
-
-@pytest.mark.integration
-def test_a_stop_already_through_the_open_is_rejected_as_nautilus_does():
-    """A gap-aware venue keeps Nautilus' default: a stop already through the market on arrival
-    is rejected (the strategy receives ``OrderRejected``), never filled at a price the bar may
-    not trade. Here one tick of adverse slippage puts a one-tick stop at the open.
-    """
-    instrument = _instrument()
-    bars = _daily_bars(instrument, GAP_UP)
-    slipping = GapAwareFillModel(prob_slippage=1.0)  # every market fill slips one tick
-    engine, probe = _run(
-        instrument,
-        bars,
-        _daily_config(instrument, signal_index=2, stop_distance="0.01", target_distance="1"),
-        fill_model=slipping,
-        allow_rejections=True,
-    )
-
-    assert probe.entry_fill is not None
-    assert probe.entry_fill.last_px == Price.from_str("110.01")
-    assert probe.bracket is not None and probe.bracket.stop == Price.from_str("110.00")
-    (stop,) = [o for o in engine.cache.orders() if o.order_type == OrderType.STOP_MARKET]
-    assert stop.status == OrderStatus.REJECTED
-    engine.dispose()
-
-
-@pytest.mark.integration
 def test_a_queued_stop_already_through_the_previous_close_is_rejected_not_filled():
     """Ordinary gap-aware behaviour is unchanged: no fill outside the next bar's range.
 
@@ -570,11 +554,11 @@ def test_a_queued_stop_already_through_the_previous_close_is_rejected_not_filled
 
 
 @pytest.mark.integration
-def test_a_reply_on_another_instrument_does_not_trade_its_stale_close():
-    """A fill callback on A that buys B (same venue) must not trade B's previous close.
+def test_a_reply_on_another_instrument_waits_for_the_next_bar():
+    """A fill callback on A (at N+1's open) that buys B at market reaches the venue with N+2.
 
-    B closes at 102.50 and opens N+1 at 120.00. The reply runs in A's release window, before
-    B's bar has opened at the venue: it gets no liquidity (rejected), never a fill at 102.50.
+    It fills there like any untagged market order on a gap-aware venue, at the book's price:
+    B's N+1 close (120.50), stamped N+2. Never at B's N close (102.50), and never during N+1.
     """
     traded = _instrument()
     other = _instrument(symbol="MSFT")
@@ -606,8 +590,9 @@ def test_a_reply_on_another_instrument_does_not_trade_its_stale_close():
     engine.run()
 
     assert probe.entry_fill is not None
-    assert probe.reply.status == OrderStatus.REJECTED
-    assert probe.reply.filled_qty == Quantity.from_int(0)
+    assert probe.reply.status == OrderStatus.FILLED
+    assert probe.reply.avg_px == 120.5
+    assert probe.reply.ts_last == other_bars[4].ts_init
     engine.dispose()
 
 
@@ -627,4 +612,26 @@ def test_a_cancel_sent_after_seeing_the_open_does_not_withdraw_a_queued_entry():
     assert probe.entry_fill is not None
     assert probe.second.status == OrderStatus.FILLED
     assert probe.second.avg_px == 110.0
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_the_legacy_alias_keeps_its_previous_behaviour():
+    """An order tagged only MOO_EXIT behaves exactly as before this change.
+
+    It fills at the next open without tick snapping (101.03 on a 0.05 tick), and a cancel on
+    its signal bar does not withdraw it (the opt-in cancel rule is for NEXT_OPEN only).
+    """
+    instrument = _instrument("0.05")
+    series = [(100, 100.5), (101, 101.5), (101.5, 102.0), (101.03, 103.0), (104, 104.5)]
+    bars = _daily_bars(instrument, series)
+    engine, probe = _run(
+        instrument, bars, _daily_config(instrument, signal_index=2, legacy=True, cancel=True)
+    )
+
+    entry = _entry(engine)
+    assert entry.tags == [MOO_EXIT_TAG]
+    assert entry.status == OrderStatus.FILLED
+    assert probe.entry_fill is not None
+    assert probe.entry_fill.last_px == Price.from_str("101.03")
     engine.dispose()
