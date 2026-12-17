@@ -15,6 +15,20 @@
 set -eo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
+if ! command -v uv >/dev/null 2>&1; then
+  echo "PRE-COMMIT: 'uv' is not on PATH (a GUI git client may not load your shell's PATH)." >&2
+  echo "Commit from a terminal, or skip the gate once with 'git commit --no-verify'." >&2
+  exit 1
+fi
+
+# `git commit <paths>` (--only) hands this hook a temporary index (next-index-*.lock); a
+# file restaged there would be committed formatted while the real index kept the old bytes,
+# and the next commit would land those. In that mode a formatter change blocks instead.
+case "$(basename "${GIT_INDEX_FILE:-index}")" in
+  next-index-*) PATHSPEC_COMMIT=1 ;;
+  *) PATHSPEC_COMMIT="" ;;
+esac
+
 # Snapshot the staged set BEFORE formatting. Only files already in the index can land in
 # this commit, so they are the only ones this gate may block on. Anything else the
 # formatter touches belongs to the working tree and is left alone; that is what allows a
@@ -22,7 +36,7 @@ cd "$(git rev-parse --show-toplevel)"
 SNAP=$(mktemp -t precommit.XXXXXX) || { echo "PRE-COMMIT: mktemp failed." >&2; exit 1; }
 trap 'rm -f "$SNAP"' EXIT
 
-git diff --cached --name-only --diff-filter=ACMR | while IFS= read -r f; do
+git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR | while IFS= read -r f; do
   [[ -z "$f" || ! -f "$f" ]] && continue
   # "partial" = the file has unstaged edits too, so re-staging it after the formatter
   # runs would sweep in hunks the user deliberately held back.
@@ -76,6 +90,14 @@ if [[ -n "$BAD" ]]; then
   printf '%s' "$BAD" >&2
   echo "Re-staging would pull in the unstaged hunks you held back. Either 'git add' the" >&2
   echo "formatted file in full, or stash the work-in-progress hunks and retry." >&2
+  exit 1
+fi
+
+if [[ -n "$RESTAGE" && -n "$PATHSPEC_COMMIT" ]]; then
+  echo "PRE-COMMIT: the formatter changed files named on the command line:" >&2
+  printf '%s' "$RESTAGE" >&2
+  echo "'git commit <paths>' cannot restage them safely. Run 'git add' on them, then" >&2
+  echo "'git commit' without paths." >&2
   exit 1
 fi
 

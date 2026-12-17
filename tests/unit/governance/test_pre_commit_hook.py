@@ -181,3 +181,29 @@ def test_a_submodule_commit_does_not_run_the_gate(repo):
     result = repo.commit(repo.main / "custom")
     assert result.returncode == 0, result.stderr
     assert repo.uv_calls() == []
+
+
+def test_a_pathspec_commit_that_needs_formatting_is_blocked_not_split(repo):
+    """`git commit <paths>` hands the hook a temporary index; restaging there would commit
+    formatted bytes while the real index kept the unformatted ones for the next commit."""
+    (repo.main / "a.py").write_text("a = 2\n")
+    head = repo.git("-C", str(repo.main), "rev-parse", "HEAD").stdout
+    repo.log.write_text("")
+    result = repo.git("-C", str(repo.main), "commit", "-q", "-m", "x", "a.py", FMT_FILE="a.py")
+    assert result.returncode != 0
+    assert "git add" in result.stderr
+    assert repo.git("-C", str(repo.main), "rev-parse", "HEAD").stdout == head
+
+
+def test_a_pathspec_commit_with_nothing_to_format_goes_through(repo):
+    (repo.main / "a.py").write_text("a = 2\n")
+    result = repo.git("-C", str(repo.main), "commit", "-q", "-m", "x", "a.py")
+    assert result.returncode == 0, result.stderr
+    assert repo.committed(repo.main, "a.py") == "a = 2\n"
+
+
+def test_a_non_ascii_path_is_restaged(repo):
+    _stage(repo.main, repo, "é.py", "e = 1\n")
+    result = repo.commit(repo.main, FMT_FILE="é.py")
+    assert result.returncode == 0, result.stderr
+    assert repo.committed(repo.main, "é.py") == "formatted\n"
