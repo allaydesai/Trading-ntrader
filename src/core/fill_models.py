@@ -57,6 +57,7 @@ from nautilus_trader.core.data import Data
 from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.data import Bar, BookOrder, QuoteTick
 from nautilus_trader.model.enums import BookType, OrderSide, OrderStatus, OrderType
+from nautilus_trader.model.events import OrderSubmitted
 from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.model.orders import Order
@@ -165,13 +166,21 @@ class GapAwareFillModel(FillModel):
             if order.status == OrderStatus.PENDING_CANCEL:
                 self.release.cancel(order)
                 return _empty_book(instrument)
-            if self._fill_price_for(order) is None:
+            if self._fill_price_for(order) is None or not self._sent_before_bar(order):
                 return _empty_book(instrument)
         fill_price = self._fill_price_for(order)
         if fill_price is None:
             return None
         snap = NEXT_OPEN_TAG in (order.tags or ())  # MOO_EXIT-only and stops: as before
         return self._single_level_book(instrument, order.side, fill_price, snap=snap)
+
+    def _sent_before_bar(self, order: Order) -> bool:
+        """Submitted before the bar it would fill on: not after seeing that bar's open."""
+        if self._clock is None:
+            return True
+        submitted = [e.ts_event for e in order.events if isinstance(e, OrderSubmitted)]
+        sent = submitted[-1] if submitted else order.ts_init
+        return bool(sent < self._clock.timestamp_ns())
 
     def _knows(self, order: Order) -> bool:
         """Bound to the engine clock and to bars for the order's instrument."""
@@ -259,19 +268,21 @@ _RELEASE_LATENCY = LatencyModel(base_latency_nanos=0)
 
 
 class NextOpenRelease:
-    """Opens each bar for the next-open orders waiting on it, before any venue matches it.
+    """Releases each bar's next-open orders before any venue matches the bar.
 
     One per gap-aware fill model, so one per run: every venue's ``NextBarExecutionModule``
     registers its exchange here and calls :meth:`release` as its bars start. The first call
     at a timestamp does the work for every venue, because Nautilus drains every venue's queue
     after each data point and the first bar's drain would otherwise release the rest.
 
-    For each instrument with a next-open order in flight it sets the book to the bar's open
-    (a quote at the open, sent to the matching engine only, so strategies do not see it), then
-    processes the venue's queue with zero latency. The order fills at the open, and what a
-    strategy sends in reply (a stop placed from the fill) rests at the venue before the bar's
-    high, low and close are matched. Released with them, other orders for that instrument
-    also see the open rather than the previous close.
+    For a venue with a next-open order in flight it lowers the latency to zero and: processes
+    the queued commands in the order sent (cancels included; next-open orders fill at the
+    open, priced by the fill model; other orders see the previous close, as before); quotes
+    each such instrument at its open (matching engine only, unseen by strategies), which
+    matches resting orders there as the bar's open would; then processes what strategies
+    sent in reply, so a stop placed from the fill rests before the bar's high, low and close
+    are matched. A next-open order sent in reply is rejected by the fill model (it was sent
+    after this open). The latency goes back to 1 ns before strategies see the bar.
     """
 
     def __init__(self, fill_model: GapAwareFillModel) -> None:
@@ -295,31 +306,42 @@ class NextOpenRelease:
             return
         self._released_ts = ts
         for exchange in self._exchanges.values():
-            if self._open_books(exchange, ts):
-                exchange.set_latency_model(_RELEASE_LATENCY)
-                try:
-                    for _ in range(_RELEASE_PASSES):
-                        exchange.process(ts)
-                finally:
-                    exchange.set_latency_model(_NEXT_BAR_LATENCY)
+            waiting = self._waiting_instruments(exchange, ts)
+            if not waiting:
+                continue
+            exchange.set_latency_model(_RELEASE_LATENCY)
+            try:
+                # Commands first, in the order sent (a cancel before the open can match its
+                # order); next-open fills are priced at the open by the fill model.
+                exchange.process(ts)
+                for instrument_id in waiting:
+                    self._quote_open(exchange, instrument_id, ts)
+                # Then what strategies sent in reply, against the opened book.
+                for _ in range(_RELEASE_PASSES - 1):
+                    exchange.process(ts)
+            finally:
+                exchange.set_latency_model(_NEXT_BAR_LATENCY)
 
-    def _open_books(self, exchange: Any, ts: int) -> bool:
-        """Quote each waiting next-open order's instrument at its open; True if any."""
-        opened: set[str] = set()
+    def _waiting_instruments(self, exchange: Any, ts: int) -> list[Any]:
+        """Instruments with a next-open order in flight and a bar at ``ts``."""
+        waiting: dict[str, Any] = {}
         for order in exchange.cache.orders_inflight(venue=exchange.id):
-            key = str(order.instrument_id)
-            if key in opened or order.is_closed or not is_next_open(order):
+            if order.is_closed or not is_next_open(order):
                 continue
-            open_ = self._fill_model.open_at(order.instrument_id, ts)
-            instrument = exchange.cache.instrument(order.instrument_id)
-            if open_ is None or instrument is None:
-                continue
-            price = Price(open_, instrument.price_precision)
-            size = Quantity(_UNLIMITED_SIZE, instrument.size_precision)
-            quote = QuoteTick(instrument.id, price, price, size, size, ts, ts)
-            exchange.get_matching_engine(order.instrument_id).process_quote_tick(quote)
-            opened.add(key)
-        return bool(opened)
+            if self._fill_model.open_at(order.instrument_id, ts) is not None:
+                waiting[str(order.instrument_id)] = order.instrument_id
+        return list(waiting.values())
+
+    def _quote_open(self, exchange: Any, instrument_id: Any, ts: int) -> None:
+        """Move the instrument's book to its open (matching engine only, unseen by strategies)."""
+        instrument = exchange.cache.instrument(instrument_id)
+        open_ = self._fill_model.open_at(instrument_id, ts)
+        if instrument is None or open_ is None:
+            return
+        price = Price(open_, instrument.price_precision)
+        size = Quantity(_UNLIMITED_SIZE, instrument.size_precision)
+        quote = QuoteTick(instrument.id, price, price, size, size, ts, ts)
+        exchange.get_matching_engine(instrument_id).process_quote_tick(quote)
 
 
 class NextBarExecutionModule(SimulationModule):
@@ -328,8 +350,9 @@ class NextBarExecutionModule(SimulationModule):
     Paired with a 1 ns ``LatencyModel`` (see ``gap_aware_venue_options``): commands sent
     while bar T is handled stay in flight past T, and ``pre_process`` (called by the
     exchange before it matches bar T+1) processes them, stamped with T+1's time. Limit, stop
-    and cancel commands then see T's close, unless a next-open order for the same instrument
-    is released with them (``NextOpenRelease`` opens that book first).
+    and cancel commands then see T's close. A bar that releases next-open orders goes through
+    ``NextOpenRelease`` first. A gap-aware venue does not reject a stop already through the
+    market on arrival (``reject_stop_orders=False``): it fills (at the open when gapped).
 
     A next-open order cancelled before release is in flight with its cancel, submit first,
     and a market order matches on arrival. ``GapAwareFillModel`` therefore cancels it at its
@@ -369,6 +392,10 @@ def gap_aware_venue_options(fill_model: FillModel) -> dict[str, Any]:
     return {
         "latency_model": LatencyModel(base_latency_nanos=1),
         "modules": [NextBarExecutionModule(fill_model)],
+        # A stop already through the market on arrival (a stop from a next-open fill at the
+        # open, or one released after a gap) fills at the open instead of being rejected and
+        # leaving the position unprotected.
+        "reject_stop_orders": False,
     }
 
 

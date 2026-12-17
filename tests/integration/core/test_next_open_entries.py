@@ -52,6 +52,8 @@ class ProbeConfig(StrategyConfig, frozen=True):
     stop_distance: str = "2.03"
     target_distance: str = "4.00"
     timer_after_ns: int = 0  # >0: a time alert this long after the signal, before N+1
+    limit_price: str = ""  # a resting buy limit placed the bar before, cancelled on the signal
+    chain: bool = False  # on the entry fill, also send another next-open order
 
 
 class NextOpenProbe(Strategy):
@@ -70,6 +72,16 @@ class NextOpenProbe(Strategy):
         self.subscribe_bars(BarType.from_str(self.config.bar_type))
 
     def on_bar(self, bar: Bar) -> None:
+        if self.config.limit_price and self.bars_seen == self.config.signal_index - 1:
+            self.resting = self.order_factory.limit(
+                self.instrument.id,
+                OrderSide.BUY,
+                Quantity.from_int(100),
+                Price.from_str(self.config.limit_price),
+            )
+            self.submit_order(self.resting)
+        if self.config.limit_price and self.bars_seen == self.config.signal_index:
+            self.cancel_order(self.resting)  # replaced by the next-open entry below
         if self.bars_seen == self.config.signal_index:
             self.signal_bar = bar
             order = next_open_market_order(
@@ -88,9 +100,14 @@ class NextOpenProbe(Strategy):
 
     def on_order_filled(self, event: OrderFilled) -> None:
         order = self.cache.order(event.client_order_id)
-        if not is_next_open(order):
+        if not is_next_open(order) or self.entry_fill is not None:
             return
         self.entry_fill = event
+        if self.config.chain:  # sent after seeing the open: must not fill at that same open
+            self.chained = next_open_market_order(
+                self.order_factory, self.instrument.id, order.side, Quantity.from_int(100)
+            )
+            self.submit_order(self.chained)
         self.after_signal = filled_after_signal(order, event)
         self.bracket = bracket_from_fill(
             self.instrument,
@@ -436,4 +453,70 @@ def test_the_production_fill_model_fills_at_the_open_before_its_slippage(seed):
     assert probe.entry_fill is not None
     assert probe.entry_fill.last_px in (Price.from_str("110.00"), Price.from_str("110.01"))
     assert probe.entry_fill.ts_event == bars[3].ts_init
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_cancelled_resting_limit_is_not_matched_by_the_next_open():
+    """Commands before prices: the queued cancel lands before the book moves to the open.
+
+    A buy limit at 99 rests from bar 1; on bar 2 the strategy cancels it and sends a next-open
+    entry instead. Bar 3 opens at 95: only the entry may fill.
+    """
+    instrument = _instrument()
+    series = [(100, 100.5), (101, 101.5), (102, 102.5), (95, 96), (97, 97.5)]
+    bars = _daily_bars(instrument, series)
+    engine, probe = _run(
+        instrument, bars, _daily_config(instrument, signal_index=2, limit_price="99.00")
+    )
+
+    assert probe.resting.status == OrderStatus.CANCELED
+    assert probe.entry_fill is not None and probe.entry_fill.last_px == Price.from_str("95.00")
+    position = engine.cache.position(probe.entry_fill.position_id)
+    assert position.quantity == Quantity.from_int(100)
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_next_open_order_sent_from_a_fill_callback_does_not_fill_at_that_open():
+    """An order sent after seeing N+1's open cannot trade at it (no look-ahead): rejected."""
+    instrument = _instrument()
+    bars = _daily_bars(instrument, GAP_UP)
+    engine, probe = _run(
+        instrument,
+        bars,
+        _daily_config(instrument, signal_index=2, chain=True),
+        allow_rejections=True,
+    )
+
+    assert probe.entry_fill is not None
+    assert probe.chained.status == OrderStatus.REJECTED
+    assert probe.chained.filled_qty == Quantity.from_int(0)
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_stop_already_through_the_open_fills_instead_of_being_rejected():
+    """One tick of adverse slippage puts a one-tick stop at the open: it exits, at the open.
+
+    Nautilus rejects a stop that is already triggered on arrival, leaving the long open; a
+    gap-aware venue fills it instead.
+    """
+    instrument = _instrument()
+    bars = _daily_bars(instrument, GAP_UP)
+    slipping = GapAwareFillModel(prob_slippage=1.0)  # every market fill slips one tick
+    engine, probe = _run(
+        instrument,
+        bars,
+        _daily_config(instrument, signal_index=2, stop_distance="0.01", target_distance="1"),
+        fill_model=slipping,
+    )
+
+    assert probe.entry_fill is not None
+    assert probe.entry_fill.last_px == Price.from_str("110.01")
+    assert probe.bracket is not None and probe.bracket.stop == Price.from_str("110.00")
+    (stop,) = [o for o in engine.cache.orders() if o.order_type == OrderType.STOP_MARKET]
+    assert stop.status == OrderStatus.FILLED
+    assert stop.ts_last == bars[3].ts_init
+    assert engine.cache.positions_open() == []
     engine.dispose()
