@@ -39,10 +39,18 @@ Edge cases:
 
 - **No next bar:** an entry sent on the last bar of the data never fills (it stays
   ``SUBMITTED``) and opens no position.
-- **Gaps:** the fill is the next bar's open wherever it gapped to, so stops and targets
-  should be computed from the fill (``bracket_from_fill``), not from the signal close.
+- **Gaps:** the fill is the next bar's open wherever it gapped to (before the venue's
+  configured slippage), so stops and targets should be computed from the fill
+  (``bracket_from_fill``), not from the signal close. A stop submitted from
+  ``on_order_filled`` rests before the fill bar's high, low and close are matched.
 - **Cancelled signal:** ``cancel_order`` on the signal bar (or anywhere before the next bar
-  is processed) cancels the entry before it can fill: the order ends ``CANCELED``.
+  is processed) cancels the entry before it can fill: the order ends ``CANCELED``. A
+  "not found" ``OrderCancelRejected`` and one Nautilus "no fills from book" error follow.
+- **Timers between bars:** a time alert or internally aggregated bar firing between the
+  signal bar and the next bar releases the order early; it is rejected, never filled at the
+  signal close.
+- **Spot FX and spot crypto:** the margin gate refuses next-open entries (their margin moves
+  with a price unknown at submit).
 - **Weekly bars from daily bars:** a strategy subscribed to Nautilus' internal aggregation
   (``<id>-1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL``) fills at the first daily open after the
   week. The daily bars must be stamped at their close; stamped at the open, the aggregator
@@ -155,12 +163,17 @@ def _distance(value: Number) -> Decimal:
 
 
 def _toward_fill(instrument: Instrument, fill: Decimal, offset: Decimal) -> Price:
-    """``fill + offset`` snapped toward ``fill``; refused if it lands on the fill's tick."""
+    """``fill + offset`` snapped toward ``fill``; refused unless it stays on its side of it.
+
+    Compared with the actual fill, not its nearest tick: an off-tick fill (101.02 on a 0.05
+    tick) would otherwise get a stop snapped up to 101.05, above the long entry.
+    """
     rounding = ROUND_CEILING if offset < 0 else ROUND_FLOOR
     price = snap_to_tick(fill + offset, instrument.price_increment, rounding)
-    if price == snap_to_tick(fill, instrument.price_increment):
+    level = price.as_decimal()
+    if (offset < 0 and level >= fill) or (offset > 0 and level <= fill):
         raise ValueError(
             f"distance {abs(offset)} is under one tick ({instrument.price_increment}) "
-            f"of {instrument.id}"
+            f"of {instrument.id} from the fill {fill}"
         )
     return price

@@ -29,6 +29,7 @@ from nautilus_trader.test_kit.providers import TestInstrumentProvider
 from nautilus_trader.trading.strategy import Strategy
 
 from src.core.backtest_venue import add_backtest_venue
+from src.core.fill_model import make_fill_model
 from src.core.fill_models import GapAwareFillModel, bind_fill_model, is_next_open
 from src.core.next_open import (
     Bracket,
@@ -50,6 +51,7 @@ class ProbeConfig(StrategyConfig, frozen=True):
     cancel: bool = False
     stop_distance: str = "2.03"
     target_distance: str = "4.00"
+    timer_after_ns: int = 0  # >0: a time alert this long after the signal, before N+1
 
 
 class NextOpenProbe(Strategy):
@@ -79,6 +81,9 @@ class NextOpenProbe(Strategy):
             self.submit_order(order)
             if self.config.cancel:  # the signal is withdrawn before the next bar opens
                 self.cancel_order(order)
+            if self.config.timer_after_ns:
+                alert = bar.ts_init + self.config.timer_after_ns
+                self.clock.set_time_alert_ns("between-bars", alert, lambda _event: None)
         self.bars_seen += 1
 
     def on_order_filled(self, event: OrderFilled) -> None:
@@ -101,9 +106,9 @@ class NextOpenProbe(Strategy):
         self.submit_order(stop, position_id=event.position_id)
 
 
-def _instrument(increment: str = "0.01") -> Instrument:
-    """A NASDAQ test equity whose tick is ``increment``."""
-    base = TestInstrumentProvider.equity(symbol="AAPL", venue="NASDAQ")
+def _instrument(increment: str = "0.01", symbol: str = "AAPL", venue: str = "NASDAQ"):
+    """A test equity whose tick is ``increment``."""
+    base = TestInstrumentProvider.equity(symbol=symbol, venue=venue)
     tick = Price.from_str(increment)
     return type(base)(
         instrument_id=base.id,
@@ -123,16 +128,17 @@ def _daily_bars(
     """Weekday daily bars from (open, close) pairs, stamped at 21:00 UTC (the close)."""
     bar_type = BarType.from_str(f"{instrument.id}-1-DAY-LAST-EXTERNAL")
     days = pd.bdate_range(start, periods=len(ohlc), tz="UTC")
+    p = instrument.price_precision
     bars = []
     for day, (open_, close) in zip(days, ohlc):
         ts = int((day + CLOSE_STAMP).value)
         bars.append(
             Bar(
                 bar_type=bar_type,
-                open=Price.from_str(f"{open_:.2f}"),
-                high=Price.from_str(f"{max(open_, close) + 0.5:.2f}"),
-                low=Price.from_str(f"{min(open_, close) - 0.5:.2f}"),
-                close=Price.from_str(f"{close:.2f}"),
+                open=Price.from_str(f"{open_:.{p}f}"),
+                high=Price.from_str(f"{max(open_, close) + 0.5:.{p}f}"),
+                low=Price.from_str(f"{min(open_, close) - 0.5:.{p}f}"),
+                close=Price.from_str(f"{close:.{p}f}"),
                 volume=Quantity.from_int(1_000_000),
                 ts_event=ts,
                 ts_init=ts,
@@ -146,6 +152,7 @@ def _run(
     bars: list[Bar],
     config: ProbeConfig,
     fill_model: FillModel | None = None,
+    allow_rejections: bool = False,
 ) -> tuple[BacktestEngine, NextOpenProbe]:
     engine = BacktestEngine(
         BacktestEngineConfig(
@@ -167,9 +174,13 @@ def _run(
     probe = NextOpenProbe(config, instrument)
     engine.add_strategy(probe)
     engine.run()
-    rejected = [e for o in engine.cache.orders() for e in o.events if isinstance(e, OrderRejected)]
-    assert rejected == []
+    if not allow_rejections:
+        assert _rejections(engine) == []
     return engine, probe
+
+
+def _rejections(engine: BacktestEngine) -> list[OrderRejected]:
+    return [e for o in engine.cache.orders() for e in o.events if isinstance(e, OrderRejected)]
 
 
 def _entry(engine: BacktestEngine):
@@ -302,4 +313,127 @@ def test_weekly_bars_resampled_from_daily_fill_at_the_next_daily_open():
     assert probe.entry_fill.last_px == monday.open
     assert probe.entry_fill.ts_event == monday.ts_init
     assert probe.after_signal is True
+    engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("n_plus_1", [(110, 110.5), (110, 105)], ids=["dips", "closes-below"])
+def test_a_stop_placed_from_the_fill_protects_the_entry_bar(n_plus_1):
+    """The stop from N+1's fill rests before N+1's high, low and close are matched.
+
+    N+1 opens at 110.00 (the fill) and trades down to its low; the 107.97 stop must fill on
+    N+1 itself, also when N+1 closes below it (on arrival a bar later it would be rejected as
+    already triggered and leave the long open).
+    """
+    instrument = _instrument()
+    open_, close = n_plus_1
+    low_dip = [(100, 100.5), (101, 101.5), (102, 102.5), (open_, close), (104, 104.5)]
+    bars = _daily_bars(instrument, low_dip)
+    if close > 108:  # make the dip: N+1's low under the stop although it closes above it
+        bars[3] = Bar(
+            bars[3].bar_type,
+            bars[3].open,
+            bars[3].high,
+            Price.from_str("107.00"),
+            bars[3].close,
+            bars[3].volume,
+            bars[3].ts_event,
+            bars[3].ts_init,
+        )
+    engine, probe = _run(instrument, bars, _daily_config(instrument, signal_index=2))
+
+    (stop,) = [o for o in engine.cache.orders() if o.order_type == OrderType.STOP_MARKET]
+    assert stop.status == OrderStatus.FILLED
+    assert stop.avg_px == 107.97
+    assert stop.ts_last == bars[3].ts_init
+    assert engine.cache.positions_open() == []
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_timer_between_bars_does_not_fill_the_entry_at_the_stale_close():
+    """Nautilus drains every venue after a timer; there is no bar at that time to fill at.
+
+    The entry must not fill at N's close (102.50) stamped later: it is rejected instead.
+    """
+    instrument = _instrument()
+    bars = _daily_bars(instrument, GAP_UP)
+    config = _daily_config(instrument, signal_index=2, timer_after_ns=3_600_000_000_000)
+    engine, probe = _run(instrument, bars, config, allow_rejections=True)
+
+    entry = _entry(engine)
+    assert entry.status == OrderStatus.REJECTED
+    assert probe.entry_fill is None
+    assert engine.cache.positions() == []
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_cancel_holds_when_another_venues_bar_is_processed_first():
+    """Another venue's bar at N+1 drains every venue before this venue's bar starts."""
+    first = _instrument(symbol="MSFT", venue="ARCA")
+    traded = _instrument()
+    first_bars = _daily_bars(first, GAP_UP)
+    bars = _daily_bars(traded, GAP_UP)
+    engine = BacktestEngine(
+        BacktestEngineConfig(
+            trader_id=TraderId("NEXTOPEN-002"), logging=LoggingConfig(bypass_logging=True)
+        )
+    )
+    fill_model = GapAwareFillModel()
+    bind_fill_model(fill_model, engine, first_bars + bars)
+    for instrument in (first, traded):
+        add_backtest_venue(
+            engine,
+            instrument.id.venue,
+            [instrument],
+            starting_balance=1_000_000,
+            fill_model=fill_model,
+            equity_fee_model=MakerTakerFeeModel(),
+        )
+        engine.add_instrument(instrument)
+    engine.add_data(first_bars)  # the other venue's bars come first at each timestamp
+    engine.add_data(bars)
+    probe = NextOpenProbe(_daily_config(traded, signal_index=2, cancel=True), traded)
+    engine.add_strategy(probe)
+    engine.run()
+
+    entry = _entry(engine)
+    assert entry.status == OrderStatus.CANCELED
+    assert probe.entry_fill is None
+    assert engine.cache.positions() == []
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_padded_tick_fills_at_the_instruments_precision():
+    """A 0.010 tick (precision 3): the snapped fill must keep 3 decimals or the run aborts."""
+    instrument = _instrument("0.010")
+    series = [(100, 100.5), (101, 101.5), (101.5, 102.0), (101.033, 103.0), (104, 104.5)]
+    bars = _daily_bars(instrument, series)
+    engine, probe = _run(instrument, bars, _daily_config(instrument, signal_index=2))
+
+    assert probe.entry_fill is not None
+    assert probe.entry_fill.last_px == Price.from_str("101.030")
+    assert probe.bracket is not None and probe.bracket.stop.precision == 3
+    engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("seed", [42, 139])
+def test_the_production_fill_model_fills_at_the_open_before_its_slippage(seed):
+    """``make_fill_model`` (as a YAML run builds it) may add its one tick of slippage.
+
+    The open is the reference price; slippage, when drawn, is one tick against the order.
+    """
+    instrument = _instrument()
+    bars = _daily_bars(instrument, GAP_UP)
+    fill_model = make_fill_model(seed, kind="gap_aware")
+    engine, probe = _run(
+        instrument, bars, _daily_config(instrument, signal_index=2), fill_model=fill_model
+    )
+
+    assert probe.entry_fill is not None
+    assert probe.entry_fill.last_px in (Price.from_str("110.00"), Price.from_str("110.01"))
+    assert probe.entry_fill.ts_event == bars[3].ts_init
     engine.dispose()

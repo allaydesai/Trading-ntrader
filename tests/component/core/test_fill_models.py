@@ -29,6 +29,7 @@ from src.core.fill_models import (
     NEXT_OPEN_TAGS,
     GapAwareFillModel,
     bind_fill_model,
+    snap_against,
     snap_to_tick,
 )
 
@@ -231,9 +232,35 @@ class TestSnapToTick:
         assert snapped == Price.from_str("4500.00")
         assert snapped.precision == 2
 
+    def test_a_padded_tick_keeps_its_precision(self):
+        # Price.as_decimal() drops the padded zero of 0.010; the engine needs precision 3.
+        snapped = snap_to_tick(78.523, Price.from_str("0.010"))
+        assert snapped == Price.from_str("78.520")
+        assert snapped.precision == 3
+
     def test_float_noise_does_not_move_an_on_tick_price(self):
         # 0.1 + 0.2 is 0.30000000000000004 in binary floating point.
         assert snap_to_tick(0.1 + 0.2, Price.from_str("0.01")) == Price.from_str("0.30")
+
+
+@pytest.mark.component
+class TestSnapAgainstTheOrder:
+    """Nearest tick; an exact half tick goes against the order, whatever the price's sign."""
+
+    TICK = Price.from_str("0.01")
+
+    @pytest.mark.parametrize(
+        "value, buy, sell",
+        [
+            (37.635, "37.64", "37.63"),
+            (-37.635, "-37.63", "-37.64"),  # a buy still pays more, a sell still gets less
+            (37.634, "37.63", "37.63"),
+            (-37.636, "-37.64", "-37.64"),
+        ],
+    )
+    def test_rounding(self, value, buy, sell):
+        assert snap_against(value, self.TICK, OrderSide.BUY) == Price.from_str(buy)
+        assert snap_against(value, self.TICK, OrderSide.SELL) == Price.from_str(sell)
 
 
 @pytest.mark.component

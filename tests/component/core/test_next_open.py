@@ -115,6 +115,20 @@ class TestBracketFromFill:
         with pytest.raises(ValueError, match="under one tick"):
             bracket_from_fill(_tick("0.05"), OrderSide.SELL, Price.from_str("110.00"), 1, 0.04)
 
+    def test_an_exit_never_lands_on_the_wrong_side_of_an_off_tick_fill(self):
+        # A long filled off-tick at 101.02 (the default-model fallback): a 0.01 stop would
+        # snap up to 101.05, above the entry. Refused rather than returned.
+        with pytest.raises(ValueError, match="under one tick"):
+            bracket_from_fill(_tick("0.05"), OrderSide.BUY, Price.from_str("101.02"), 0.01)
+        with pytest.raises(ValueError, match="under one tick"):
+            bracket_from_fill(_tick("0.05"), OrderSide.SELL, Price.from_str("101.02"), 1, 0.01)
+
+    def test_an_off_tick_fill_with_room_gives_exits_on_the_correct_side(self):
+        bracket = bracket_from_fill(
+            _tick("0.05"), OrderSide.BUY, Price.from_str("101.02"), Decimal("0.5"), 1
+        )
+        assert bracket == Bracket(stop=Price.from_str("100.55"), target=Price.from_str("102.00"))
+
     def test_entry_side_must_be_buy_or_sell(self):
         with pytest.raises(ValueError, match="side"):
             bracket_from_fill(AAPL, OrderSide.NO_ORDER_SIDE, Price.from_str("50.00"), 1)
