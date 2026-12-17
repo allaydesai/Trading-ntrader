@@ -11,7 +11,7 @@ export GLIBC_TUNABLES := $(if $(GLIBC_TUNABLES),$(GLIBC_TUNABLES):)glibc.rtld.ex
 endif
 endif
 
-.PHONY: help web dev build-css test-unit test-component test-integration test-e2e test-all test-coverage clean format lint typecheck install-hooks
+.PHONY: help web dev build-css test-unit test-component test-integration test-e2e test-all test-coverage clean format lint typecheck install-hooks uninstall-hooks
 
 help:
 	@echo "Web UI:"
@@ -32,6 +32,7 @@ help:
 	@echo "  make lint              - Lint code with ruff"
 	@echo "  make typecheck         - Type check with mypy"
 	@echo "  make install-hooks     - Install git pre-commit hook (run once per clone)"
+	@echo "  make uninstall-hooks   - Disable it again (unset repo-local core.hooksPath)"
 
 build-css:
 	@echo "🎨 Building Tailwind CSS..."
@@ -117,8 +118,13 @@ typecheck:
 	uv run mypy src/core src/services src/mcp_server
 
 install-hooks:
-	@git config core.hooksPath .githooks
-	@echo "✅ Git hooks installed (core.hooksPath → .githooks)"
+	@git config --local core.hooksPath .githooks
+	@echo "✅ Git hooks installed (repo-local core.hooksPath → .githooks)"
+	@echo "   Each commit now runs ruff format, ruff check --fix and mypy (skip once: --no-verify)."
+
+uninstall-hooks:
+	@git config --local --unset core.hooksPath || true
+	@echo "✅ Git hooks disabled (repo-local core.hooksPath unset)"
 
 clean:
 	@echo "🧹 Cleaning up..."

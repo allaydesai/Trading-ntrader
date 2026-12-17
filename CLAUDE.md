@@ -34,7 +34,7 @@ make test-coverage      # Coverage report (src/core + src/strategies)
 make format             # ruff format .
 make lint               # ruff check .
 make typecheck          # mypy src/core src/services
-make install-hooks      # Install git pre-commit hook (run once per clone)
+make install-hooks      # Enable the git pre-commit gate (repo-local core.hooksPath; once per clone)
 
 uv run python -m src.cli.main          # CLI entry point
 uv run python -m src.mcp_server        # Research MCP server (stdio; Claude Desktop launches it)
@@ -84,9 +84,11 @@ are complete, so an omission is silent. Two rules to keep in mind always:
 ## Editing with the auto-linter
 
 A ruff formatter runs after each edit. `F401` is `unfixable`, so a half-applied edit (import
-added, usage not yet) leaves an unused import that blocks the commit at the pre-commit hook, the
-`.claude/hooks/bash-guard.sh` gate and CI. Make dependent changes in one edit; for an intentional
-re-export use `# noqa: F401  # <reason>`. The commit gate only inspects staged files and re-stages
+added, usage not yet) leaves an unused import that blocks the commit at the git pre-commit hook
+and CI. Make dependent changes in one edit; for an intentional re-export use
+`# noqa: F401  # <reason>`. The commit gate is `.githooks/pre-commit` (ruff format, ruff check
+--fix, mypy src/core src/services), enabled per clone by `make install-hooks`; git runs it in the
+worktree being committed. It only inspects staged files and re-stages
 fully staged files it reformats; it blocks a *partially* staged file whose indexed content is
 unformatted (stage it in full or set the WIP aside).
 
