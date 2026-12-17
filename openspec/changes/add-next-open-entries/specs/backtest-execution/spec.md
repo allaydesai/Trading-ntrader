@@ -74,11 +74,17 @@ high, low and close are matched.
 
 #### Scenario: a reply on another instrument of the venue
 - **WHEN** a fill callback on A buys B at market, B closed at 102.50 and opens N+1 at 120.00
-- **THEN** the reply fills at 120.00, never at B's previous close
+- **THEN** the reply is rejected (B's book has not opened), never filled at 102.50
+
+#### Scenario: a cancel sent after the open
+- **WHEN** two `NEXT_OPEN` entries are queued for N+1 and the first's fill callback cancels
+  the second
+- **THEN** the second fills at N+1's open too; the late cancel is rejected
 
 #### Scenario: a next-open order sent from a fill callback
 - **WHEN** a strategy sends a `NEXT_OPEN` order from `on_order_filled` at N+1's open
-- **THEN** it is rejected, not filled at that open
+- **THEN** it never fills at that open: on the same venue it is rejected, on another venue it
+  fills at the following bar's open
 
 #### Scenario: the fill bar trades through the stop
 - **WHEN** a long fills at 110.00 on N+1, its stop is 107.97 and N+1's low is 107.00
@@ -88,7 +94,8 @@ high, low and close are matched.
 On a gap-aware venue the margin gate SHALL refuse a `NEXT_OPEN` entry on an instrument whose
 margin moves with price (spot FX, spot crypto); futures entries and all next-open exits SHALL
 be margined as before. On the default fill model next-open orders SHALL be margined like any
-market order.
+market order. On a gap-aware venue a price-sensitive market entry sent while that venue
+releases its next-open orders SHALL also be refused.
 
 #### Scenario: spot crypto
 - **WHEN** a strategy sends a `NEXT_OPEN` BTC buy within its cash

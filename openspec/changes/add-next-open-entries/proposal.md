@@ -52,14 +52,18 @@ exit path never had:
   bars) gets an empty book and is rejected, never filled at the previous close.
 - Prices are snapped at the increment's own precision (a padded `0.010` tick keeps 3 dp);
   the fill's half tick rounds against the order for negative prices too.
-- Before replies are released, every instrument of the venue with a bar at that time is
-  quoted at its open, so no reply trades an instrument at its previous close. A stop already
+- Before replies are released, each instrument with a next-open order is quoted at its open
+  with the liquidity of the bar's open tick; a reply on any other instrument of the venue
+  gets no liquidity (a market reply is rejected), so no reply trades a previous close. Only
+  cancels requested before the open withdraw a next-open order. Bar opens are kept exact
+  (`Decimal`) for the half-tick rule. A stop already
   through the market on arrival is still rejected, as Nautilus does by default (gap-aware
   venues keep `reject_stop_orders` unchanged).
-- `src/core/margin_gate.py`: on gap-aware venues (`next_open_deferred`), next-open entries are
+- `src/core/margin_gate.py` (`NextOpenRule`): on gap-aware venues next-open entries are
   refused where margin moves with price (spot FX, spot crypto: `MARGIN_NEXT_OPEN_UNCHECKED`),
   because the fill price is unknown at submit. Futures and equities are unaffected, and on the
-  default fill model a next-open order fills at once and is margined as usual.
+  default fill model a next-open order fills at once and is margined as usual. A
+  price-sensitive market entry sent during its venue's opening release is refused too.
 - Docs: `docs/agent/nautilus.md` (Fill and Fee Models), `docs/agent/architecture.md`,
   README "Execution realism".
 

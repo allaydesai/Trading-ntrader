@@ -56,6 +56,15 @@
 - [x] 6.4b Only next-open *market* orders are snapped; a `NEXT_OPEN`-tagged stop is not
       (component).
 
+## 6c. Review round (Codex, gpt-6.2-sol high)
+- [x] 6.1c Only cancels requested before the open withdraw an order (forked, two entries).
+- [x] 6.2c Margin gate refuses price-sensitive market entries sent during their venue's
+      opening release (component, `NextOpenRule`).
+- [x] 6.3c Quote only waiting instruments, with open-tick liquidity; replies on other
+      instruments get none (forked: rejected, not filled at the stale close). Supersedes 6.1b.
+- [x] 6.4c Exact `Decimal` opens for the half-tick rule (component, 7379.125 on a 0.250 tick).
+- [x] 6.5c Spec: a next-open reply routed to another venue fills at the following bar's open.
+
 ## 7. Docs and verification
 - [x] 6.1 `docs/agent/nautilus.md`, `docs/agent/architecture.md`, README.
 - [x] 6.2 Existing fill-model, venue and Riptide tests pass unchanged; ruff, mypy; targeted

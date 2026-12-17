@@ -159,14 +159,18 @@ config. Edge cases (tests in `tests/integration/core/test_next_open_entries.py`)
   (probability 0.01) still applies on top, as to every market fill.
 - **Stops from the fill protect bar N+1:** `NextOpenRelease` (in `fill_models.py`) releases
   with zero latency: queued commands first (in the order sent, so a cancel lands before the
-  open can match its order), then a quote at N+1's open for every instrument of that venue,
-  then what the strategy sent in reply. A stop submitted in `on_order_filled` therefore rests
-  before N+1's high, low and close are matched, and no reply (on any instrument of the venue)
-  trades at a previous close. A stop already at or through the open is rejected, as Nautilus
-  does: keep the stop distance wider than the configured slippage, and handle
-  `OrderRejected` (for example with a next-open exit).
+  open can match its order), then a quote at N+1's open for each instrument with a next-open
+  order (with the liquidity Nautilus gives the bar's open tick, volume / 4), then what the
+  strategy sent in reply. A stop submitted in `on_order_filled` therefore rests before N+1's
+  high, low and close are matched. A stop already at or through the open is rejected, as
+  Nautilus does: keep the stop distance wider than the configured slippage, and handle
+  `OrderRejected` (for example with a next-open exit). A reply on another instrument of the
+  venue, whose book still holds its previous close, gets no liquidity: a market reply there is
+  rejected (never filled at that stale close); a limit rests until that instrument's bar.
 - **Replies are not next-open orders:** a next-open order sent from `on_order_filled` (after
-  seeing N+1's open) is rejected rather than filled at that open; send it from `on_bar`.
+  seeing N+1's open) never fills at that open: on the same venue it is rejected; routed to
+  another venue it waits for the next bar there, and fills at N+2's open. Send it from
+  `on_bar`.
 - **No next bar:** an entry on the last bar stays `SUBMITTED`, never fills, opens nothing.
 - **A timer between bars:** Nautilus drains every venue's queue after each timer callback. A
   next-open order released that way has no bar at the clock: it is **rejected** (never filled
@@ -174,7 +178,8 @@ config. Edge cases (tests in `tests/integration/core/test_next_open_entries.py`)
   internally aggregated bars that fire between their signal bar and the next bar.
 - **Cancelled signal:** `cancel_order` before N+1 is processed (on bar N, or from any handler
   at N's timestamp) ends the order `CANCELED` with no fill, whichever venue's bar drains the
-  queue first. The submit and the cancel are both in flight and a market order matches on
+  queue first. A cancel requested after the open (for example from another next-open order's
+  fill callback) is too late: the order fills at the open, as a market-on-open order would. The submit and the cancel are both in flight and a market order matches on
   arrival, so `GapAwareFillModel` cancels the order at its matching engine when the submit
   arrives and gives it an empty book. Side effects: the strategy then also receives an
   `OrderCancelRejected` ("not found") for the queued cancel, and Nautilus logs one ERROR,
@@ -184,7 +189,10 @@ config. Edge cases (tests in `tests/integration/core/test_next_open_entries.py`)
   (`FX_`/`CRYPTO_MARGIN_NEXT_OPEN_UNCHECKED`): their margin moves with price and the fill
   price is unknown at submit, so a gapped open could buy more than the cash. Futures (margin
   per contract) and equities are allowed; next-open exits are allowed everywhere. On the
-  default fill model the order fills at once and is margined like any market order.
+  default fill model the order fills at once and is margined like any market order. Also on
+  a gap-aware venue, a price-sensitive *market* entry sent while that venue releases its
+  next-open orders (from a fill callback) is refused: it would trade at the new open, which
+  the gate cannot price.
 - **Weekly bars from daily bars:** subscribe to `<id>-1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL`;
   an entry on a weekly bar fills at the first daily open after that week. The daily bars
   must be stamped at their close: stamped at the open (as this repo's importers stamp them),
