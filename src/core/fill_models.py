@@ -171,7 +171,8 @@ class GapAwareFillModel(FillModel):
         fill_price = self._fill_price_for(order)
         if fill_price is None:
             return None
-        snap = NEXT_OPEN_TAG in (order.tags or ())  # MOO_EXIT-only and stops: as before
+        # Only next-open market orders tagged NEXT_OPEN; MOO_EXIT-only and stops: as before.
+        snap = is_next_open(order) and NEXT_OPEN_TAG in (order.tags or ())
         return self._single_level_book(instrument, order.side, fill_price, snap=snap)
 
     def _sent_before_bar(self, order: Order) -> bool:
@@ -278,11 +279,13 @@ class NextOpenRelease:
     For a venue with a next-open order in flight it lowers the latency to zero and: processes
     the queued commands in the order sent (cancels included; next-open orders fill at the
     open, priced by the fill model; other orders see the previous close, as before); quotes
-    each such instrument at its open (matching engine only, unseen by strategies), which
-    matches resting orders there as the bar's open would; then processes what strategies
+    every instrument of that venue with a bar at this time at its open (matching engine only,
+    unseen by strategies), which matches resting orders there as the bar's open would, so no
+    reply can trade an instrument at its previous close; then processes what strategies
     sent in reply, so a stop placed from the fill rests before the bar's high, low and close
-    are matched. A next-open order sent in reply is rejected by the fill model (it was sent
-    after this open). The latency goes back to 1 ns before strategies see the bar.
+    are matched (one already through the open is rejected, as Nautilus does). A next-open
+    order sent in reply is rejected by the fill model (it was sent after this open). The
+    latency goes back to 1 ns before strategies see the bar.
     """
 
     def __init__(self, fill_model: GapAwareFillModel) -> None:
@@ -314,9 +317,11 @@ class NextOpenRelease:
                 # Commands first, in the order sent (a cancel before the open can match its
                 # order); next-open fills are priced at the open by the fill model.
                 exchange.process(ts)
-                for instrument_id in waiting:
+                # Every instrument of the venue with a bar now, not only the waiting ones: a
+                # reply may trade any of them, and none may trade at its previous close.
+                for instrument_id in exchange.get_matching_engines():
                     self._quote_open(exchange, instrument_id, ts)
-                # Then what strategies sent in reply, against the opened book.
+                # Then what strategies sent in reply, against the opened books.
                 for _ in range(_RELEASE_PASSES - 1):
                     exchange.process(ts)
             finally:
@@ -351,8 +356,8 @@ class NextBarExecutionModule(SimulationModule):
     while bar T is handled stay in flight past T, and ``pre_process`` (called by the
     exchange before it matches bar T+1) processes them, stamped with T+1's time. Limit, stop
     and cancel commands then see T's close. A bar that releases next-open orders goes through
-    ``NextOpenRelease`` first. A gap-aware venue does not reject a stop already through the
-    market on arrival (``reject_stop_orders=False``): it fills (at the open when gapped).
+    ``NextOpenRelease`` first. A stop already through the market on arrival is rejected, as
+    Nautilus does by default.
 
     A next-open order cancelled before release is in flight with its cancel, submit first,
     and a market order matches on arrival. ``GapAwareFillModel`` therefore cancels it at its
@@ -392,10 +397,6 @@ def gap_aware_venue_options(fill_model: FillModel) -> dict[str, Any]:
     return {
         "latency_model": LatencyModel(base_latency_nanos=1),
         "modules": [NextBarExecutionModule(fill_model)],
-        # A stop already through the market on arrival (a stop from a next-open fill at the
-        # open, or one released after a gap) fills at the open instead of being rejected and
-        # leaving the position unprotected.
-        "reject_stop_orders": False,
     }
 
 

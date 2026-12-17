@@ -323,6 +323,26 @@ class TestOnlyNextOpenFillsAreSnapped:
     def test_both_tags_snap(self):
         assert self._price([MOO_EXIT_TAG, NEXT_OPEN_TAG]) == Price.from_str("101.05")
 
+    def test_a_next_open_tagged_gapped_stop_keeps_its_previous_price(self):
+        # Only next-open *market* orders are snapped; a stop carrying the tag is a stop.
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(200))
+        model.register_bars([_bar(100, 102.0), _bar(200, 101.03)])
+        stop = SimpleNamespace(
+            order_type=OrderType.STOP_MARKET,
+            tags=[NEXT_OPEN_TAG],
+            instrument_id="AAPL.NASDAQ",
+            trigger_price=Price.from_str("101.50"),
+            is_closed=False,
+            side=OrderSide.SELL,
+            status=None,
+            events=[],
+            ts_init=100,
+        )
+        book = model.get_orderbook_for_fill_simulation(_equity("0.05"), stop, None, None)
+        assert book is not None
+        assert book.best_bid_price() == Price.from_str("101.03")
+
 
 @pytest.mark.component
 def test_a_closed_order_gets_an_empty_book():

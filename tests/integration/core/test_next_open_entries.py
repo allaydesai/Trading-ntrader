@@ -22,7 +22,7 @@ from nautilus_trader.config import LoggingConfig, StrategyConfig
 from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.enums import OrderSide, OrderStatus, OrderType
 from nautilus_trader.model.events import OrderFilled, OrderRejected
-from nautilus_trader.model.identifiers import TraderId
+from nautilus_trader.model.identifiers import InstrumentId, TraderId
 from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
@@ -54,6 +54,8 @@ class ProbeConfig(StrategyConfig, frozen=True):
     timer_after_ns: int = 0  # >0: a time alert this long after the signal, before N+1
     limit_price: str = ""  # a resting buy limit placed the bar before, cancelled on the signal
     chain: bool = False  # on the entry fill, also send another next-open order
+    reply_instrument: str = ""  # on the entry fill, also buy this instrument at market
+    stale_stop: str = ""  # on the signal bar, a sell stop already above the market
 
 
 class NextOpenProbe(Strategy):
@@ -93,6 +95,14 @@ class NextOpenProbe(Strategy):
             self.submit_order(order)
             if self.config.cancel:  # the signal is withdrawn before the next bar opens
                 self.cancel_order(order)
+            if self.config.stale_stop:
+                self.stale = self.order_factory.stop_market(
+                    self.instrument.id,
+                    OrderSide.SELL,
+                    Quantity.from_int(100),
+                    Price.from_str(self.config.stale_stop),
+                )
+                self.submit_order(self.stale)
             if self.config.timer_after_ns:
                 alert = bar.ts_init + self.config.timer_after_ns
                 self.clock.set_time_alert_ns("between-bars", alert, lambda _event: None)
@@ -108,6 +118,13 @@ class NextOpenProbe(Strategy):
                 self.order_factory, self.instrument.id, order.side, Quantity.from_int(100)
             )
             self.submit_order(self.chained)
+        if self.config.reply_instrument:  # an ordinary reply on another instrument
+            self.reply = self.order_factory.market(
+                InstrumentId.from_str(self.config.reply_instrument),
+                OrderSide.BUY,
+                Quantity.from_int(100),
+            )
+            self.submit_order(self.reply)
         self.after_signal = filled_after_signal(order, event)
         self.bracket = bracket_from_fill(
             self.instrument,
@@ -496,11 +513,10 @@ def test_a_next_open_order_sent_from_a_fill_callback_does_not_fill_at_that_open(
 
 
 @pytest.mark.integration
-def test_a_stop_already_through_the_open_fills_instead_of_being_rejected():
-    """One tick of adverse slippage puts a one-tick stop at the open: it exits, at the open.
-
-    Nautilus rejects a stop that is already triggered on arrival, leaving the long open; a
-    gap-aware venue fills it instead.
+def test_a_stop_already_through_the_open_is_rejected_as_nautilus_does():
+    """A gap-aware venue keeps Nautilus' default: a stop already through the market on arrival
+    is rejected (the strategy receives ``OrderRejected``), never filled at a price the bar may
+    not trade. Here one tick of adverse slippage puts a one-tick stop at the open.
     """
     instrument = _instrument()
     bars = _daily_bars(instrument, GAP_UP)
@@ -510,13 +526,75 @@ def test_a_stop_already_through_the_open_fills_instead_of_being_rejected():
         bars,
         _daily_config(instrument, signal_index=2, stop_distance="0.01", target_distance="1"),
         fill_model=slipping,
+        allow_rejections=True,
     )
 
     assert probe.entry_fill is not None
     assert probe.entry_fill.last_px == Price.from_str("110.01")
     assert probe.bracket is not None and probe.bracket.stop == Price.from_str("110.00")
     (stop,) = [o for o in engine.cache.orders() if o.order_type == OrderType.STOP_MARKET]
-    assert stop.status == OrderStatus.FILLED
-    assert stop.ts_last == bars[3].ts_init
-    assert engine.cache.positions_open() == []
+    assert stop.status == OrderStatus.REJECTED
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_queued_stop_already_through_the_previous_close_is_rejected_not_filled():
+    """Ordinary gap-aware behaviour is unchanged: no fill outside the next bar's range.
+
+    A sell stop at 105 sent while the market is at 102.50 is already triggered. It must be
+    rejected as before, not filled at 105 when the next bar opens at 110 and trades 109.5-111.
+    """
+    instrument = _instrument()
+    bars = _daily_bars(instrument, GAP_UP)
+    engine, probe = _run(
+        instrument,
+        bars,
+        _daily_config(instrument, signal_index=2, stale_stop="105.00"),
+        allow_rejections=True,
+    )
+
+    assert probe.stale.status == OrderStatus.REJECTED
+    assert probe.stale.filled_qty == Quantity.from_int(0)
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_reply_on_another_instrument_does_not_trade_its_stale_close():
+    """A fill callback on A that buys B (same venue) must see B's open, not B's last close.
+
+    B closes at 102.50 and opens N+1 at 120.00. The reply runs in the release window, after A
+    has filled at its open; it must fill at B's open (120.00), never at 102.50.
+    """
+    traded = _instrument()
+    other = _instrument(symbol="MSFT")
+    other_series = [(100, 100.5), (101, 101.5), (102, 102.5), (120, 120.5), (121, 121.5)]
+    bars = _daily_bars(traded, GAP_UP[:5])
+    other_bars = _daily_bars(other, other_series)
+    engine = BacktestEngine(
+        BacktestEngineConfig(
+            trader_id=TraderId("NEXTOPEN-003"), logging=LoggingConfig(bypass_logging=True)
+        )
+    )
+    fill_model = GapAwareFillModel()
+    bind_fill_model(fill_model, engine, bars + other_bars)
+    add_backtest_venue(
+        engine,
+        traded.id.venue,
+        [traded, other],
+        starting_balance=1_000_000,
+        fill_model=fill_model,
+        equity_fee_model=MakerTakerFeeModel(),
+    )
+    engine.add_instrument(traded)
+    engine.add_instrument(other)
+    engine.add_data(bars)
+    engine.add_data(other_bars)
+    config = _daily_config(traded, signal_index=2, reply_instrument=str(other.id))
+    probe = NextOpenProbe(config, traded)
+    engine.add_strategy(probe)
+    engine.run()
+
+    assert probe.entry_fill is not None
+    assert probe.reply.status == OrderStatus.FILLED
+    assert probe.reply.avg_px == 120.0
     engine.dispose()
