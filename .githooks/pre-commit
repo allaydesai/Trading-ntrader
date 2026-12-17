@@ -1,13 +1,95 @@
 #!/usr/bin/env bash
+# NTrader commit gate: ruff format, ruff check --fix (incl. the F401/F821 structural import
+# gate, Epic 4 retro A1) and mypy src/core src/services, on the checkout being committed.
+#
+# Install once per clone with `make install-hooks` (sets the repo-local core.hooksPath).
+# Git runs this from the toplevel of the worktree that is committing, after the shell has
+# expanded any `cd`, `git -C` or variables, so a linked worktree is gated against its own
+# index and tree. A submodule is its own repository and does not run this hook.
+# Skip it for one commit with `git commit --no-verify`.
+# Escape hatch for an intentional import: append `# noqa: F401  # <reason>`.
+#
+# NOTE ON THE $(...) IDIOM: `set -e` is active, so a bare `OUT=$(failing-cmd)` would abort
+# the script before its message is printed. Keep every capture inside `if ! OUT=$(...)`.
+# Bash 3.2 (macOS) compatible: no associative arrays, hence the temp file.
 set -eo pipefail
-# Structural import gate — Epic 4 retro A1.
-# Blocks commits with unused (F401) or undefined (F821) imports.
-# Escape hatch: append `# noqa: F401  # <reason>` to an intentional import.
 cd "$(git rev-parse --show-toplevel)"
-if ! OUT=$(uv run ruff check . 2>&1); then
-  echo "BLOCKED (pre-commit): unused/undefined imports. Fix before committing:" >&2
+
+# Snapshot the staged set BEFORE formatting. Only files already in the index can land in
+# this commit, so they are the only ones this gate may block on. Anything else the
+# formatter touches belongs to the working tree and is left alone; that is what allows a
+# partial commit (stage a subset, commit, repeat).
+SNAP=$(mktemp -t precommit.XXXXXX) || { echo "PRE-COMMIT: mktemp failed." >&2; exit 1; }
+trap 'rm -f "$SNAP"' EXIT
+
+git diff --cached --name-only --diff-filter=ACMR | while IFS= read -r f; do
+  [[ -z "$f" || ! -f "$f" ]] && continue
+  # "partial" = the file has unstaged edits too, so re-staging it after the formatter
+  # runs would sweep in hunks the user deliberately held back.
+  if git diff --quiet -- "$f"; then state=clean; else state=partial; fi
+  printf '%s\t%s\t%s\n' "$(git hash-object -- "$f")" "$state" "$f"
+done > "$SNAP"
+
+if ! OUT=$(uv run ruff format . 2>&1); then
+  echo "PRE-COMMIT: ruff format failed:" >&2
+  echo "$OUT" >&2; exit 1
+fi
+
+if ! OUT=$(uv run ruff check . --fix 2>&1); then
+  echo "PRE-COMMIT: unfixable lint errors (incl. unused/undefined imports). Fix first:" >&2
   echo "$OUT" >&2
   echo "Escape hatch: add '# noqa: F401  # <reason>' for an intentional import." >&2
   exit 1
 fi
+
+# Reconcile only what the formatter actually changed, and only among staged files.
+RESTAGE=""; CONFLICT=""
+while IFS=$'\t' read -r before_hash state f; do
+  [[ -z "$f" || ! -f "$f" ]] && continue
+  [[ "$(git hash-object -- "$f")" == "$before_hash" ]] && continue
+  if [[ "$state" == "clean" ]]; then
+    RESTAGE="${RESTAGE}${f}"$'\n'
+  else
+    CONFLICT="${CONFLICT}${f}"$'\n'
+  fi
+done < "$SNAP"
+
+# A partially staged file cannot be re-staged safely (that would sweep in the held-back
+# hunks), but what gets committed is the INDEX content, so check the staged bytes and only
+# block when those are genuinely unformatted.
+BAD=""
+while IFS= read -r f; do
+  [[ -z "$f" ]] && continue
+  case "$f" in
+    *.py|*.pyi) ;;
+    *) continue ;;   # ruff format only rewrites Python; nothing to verify
+  esac
+  if ! git cat-file -p ":$f" 2>/dev/null \
+       | uv run ruff format --check --stdin-filename "$f" - >/dev/null 2>&1; then
+    BAD="${BAD}${f}"$'\n'
+  fi
+done <<< "$CONFLICT"
+
+if [[ -n "$BAD" ]]; then
+  echo "PRE-COMMIT: these files are partially staged AND their staged content is" >&2
+  echo "unformatted, so the commit would land unformatted code:" >&2
+  printf '%s' "$BAD" >&2
+  echo "Re-staging would pull in the unstaged hunks you held back. Either 'git add' the" >&2
+  echo "formatted file in full, or stash the work-in-progress hunks and retry." >&2
+  exit 1
+fi
+
+if [[ -n "$RESTAGE" ]]; then
+  while IFS= read -r f; do
+    [[ -n "$f" ]] && git add -- "$f"
+  done <<< "$RESTAGE"
+  echo "PRE-COMMIT: re-staged formatter changes in:"
+  printf '%s' "$RESTAGE"
+fi
+
+if ! OUT=$(uv run mypy src/core src/services 2>&1); then
+  echo "PRE-COMMIT: type check errors. Fix before committing:" >&2
+  echo "$OUT" >&2; exit 1
+fi
+
 exit 0
