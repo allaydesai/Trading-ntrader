@@ -32,6 +32,7 @@ src/
 │   ├── session_equity.py     # Sealed paper session: trade rows → the same extractor (Epic 5)
 │   ├── analytics.py / metrics.py / fee_models.py / position_sizing.py / risk_management.py
 │   ├── fill_model.py / fill_models.py  # seeded make_fill_model; GapAwareFillModel + next-bar exec
+│   ├── next_open.py       # opt-in next-bar-open entries: tagged order, stop/target from the fill
 │   ├── benchmarks/        # buy_and_hold: backtest-only, NOT in StrategyRegistry (never live)
 │   └── strategies/
 │       ├── sma_crossover.py / sma_momentum.py  # Built-in strategies

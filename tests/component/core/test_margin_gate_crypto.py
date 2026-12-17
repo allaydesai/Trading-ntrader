@@ -417,3 +417,58 @@ class TestRequirements:
         assert isinstance(requirements[BTC.id], CryptoSpotRequirement)
         assert isinstance(requirements[es.id], FuturesRequirement)
         assert isinstance(requirements[EURUSD.id], FxRequirement)
+
+
+class TestNextOpenEntries:
+    """A next-open entry fills at the next bar's open, which the gate cannot know at submit.
+
+    Spot buying power checked at the signal close would let a gapped open buy more than the
+    cash (0.2 BTC passing at a 45,000 close and filling at a 78,000 open), so where margin
+    moves with price the gate refuses next-open entries; futures margin ignores price.
+    """
+
+    @staticmethod
+    def _next_open(order):
+        order.tags = ["NEXT_OPEN"]
+        return order
+
+    @staticmethod
+    def _deferred(free: str = "10000", **cache) -> MarginGate:
+        """A gate on a gap-aware venue, where next-open orders really fill a bar later."""
+        terms = {i.id: CryptoSpotRequirement() for i in (BTC, ETH)}
+        return MarginGate(
+            _Risk(), _Cache(free, **cache), msgbus=None, terms=terms, next_open_deferred=True
+        )
+
+    def test_on_the_default_fill_model_a_next_open_entry_is_margined_as_usual(self):
+        # Without next-bar execution the order fills now, at a price the gate can check.
+        assert _gate("10000").denial_reason([self._next_open(_order("0.01"))], None) is None
+        assert _gate("10000").denial_reason([self._next_open(_order("2"))], None) is not None
+
+    def test_a_crypto_next_open_entry_is_refused_even_within_the_cash(self):
+        reason = self._deferred().denial_reason([self._next_open(_order("0.01"))], None)
+        assert reason is not None and reason.startswith("CRYPTO_MARGIN_NEXT_OPEN_UNCHECKED")
+
+    def test_an_order_tagged_only_with_the_legacy_alias_is_margined_as_before(self):
+        # MOO_EXIT-only strategies see no change: priced like any market order.
+        order = _order("0.01")
+        order.tags = ["MOO_EXIT"]
+        assert self._deferred().denial_reason([order], None) is None
+
+    def test_a_next_open_sell_closing_the_long_passes(self):
+        gate = self._deferred(position=_long("0.1"))
+        exit_ = self._next_open(_order("0.1", OrderSide.SELL))
+        assert gate.denial_reason([exit_], LONG) is None
+
+    def test_a_futures_next_open_entry_is_margined_as_usual(self):
+        per_contract = SimpleNamespace(  # a price-insensitive requirement, as futures are
+            prefix="FUTURES",
+            unit="contract(s)",
+            price_sensitive=False,
+            initial_usd=lambda quantity, order, cache, price=None: Decimal(100) * quantity,
+        )
+        terms = {BTC.id: per_contract}
+        gate = MarginGate(
+            _Risk(), _Cache("10000"), msgbus=None, terms=terms, next_open_deferred=True
+        )
+        assert gate.denial_reason([self._next_open(_order("1"))], None) is None

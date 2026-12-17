@@ -4,21 +4,34 @@ The model corrects two L1 bar-data artifacts of the Nautilus SimulatedExchange:
 
 1. A stop-market order gapped through overnight fills at the bar's open, not at
    its trigger price (the engine default, which overstates stop protection).
-2. A market order tagged ``MOO_EXIT_TAG`` fills at the open of the bar it executes on.
-   With next-bar execution (``NextBarExecutionModule``) that is the bar after the signal,
-   emulating a market-on-open order (unsupported by the sim with bar data).
+2. A market order tagged ``NEXT_OPEN_TAG`` (or its alias ``MOO_EXIT_TAG``) fills at the open
+   of the bar it executes on. With next-bar execution (``NextBarExecutionModule``) that is the
+   bar after the signal, emulating a market-on-open order (unsupported by the sim with bar
+   data).
+3. Every repriced fill sits on the instrument's ``price_increment``, not just its precision.
 
 These tests exercise the decision helpers without running the Nautilus engine.
 """
 
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from types import SimpleNamespace
 
 import pytest
 from nautilus_trader.backtest.models import FillModel
 from nautilus_trader.model.enums import OrderSide, OrderType
 from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.objects import Price
+from nautilus_trader.test_kit.providers import TestInstrumentProvider
 
-from src.core.fill_models import MOO_EXIT_TAG, GapAwareFillModel, bind_fill_model
+from src.core.fill_models import (
+    MOO_EXIT_TAG,
+    NEXT_OPEN_TAG,
+    NEXT_OPEN_TAGS,
+    GapAwareFillModel,
+    bind_fill_model,
+    snap_against,
+    snap_to_tick,
+)
 
 
 @pytest.mark.component
@@ -66,6 +79,13 @@ def test_moo_exit_tag_is_stable():
     assert MOO_EXIT_TAG == "MOO_EXIT"
 
 
+@pytest.mark.component
+def test_next_open_tag_is_stable():
+    """Strategies tag next-open entries (and exits) with this constant; it must not drift."""
+    assert NEXT_OPEN_TAG == "NEXT_OPEN"
+    assert NEXT_OPEN_TAGS == frozenset({NEXT_OPEN_TAG, MOO_EXIT_TAG})
+
+
 class _Clock:
     def __init__(self, ts: int) -> None:
         self.ts = ts
@@ -83,8 +103,12 @@ def _bar(
         bar_type=bar_type,
         ts_init=ts,
         ts_event=ts if ts_event is None else ts_event,
-        open=SimpleNamespace(as_double=lambda: open_),
+        open=Price.from_str(f"{open_}") if isinstance(open_, str) else _price_like(open_),
     )
+
+
+def _price_like(value: float) -> SimpleNamespace:
+    return SimpleNamespace(as_double=lambda: value, as_decimal=lambda: Decimal(str(value)))
 
 
 def _market(tags: list[str] | None) -> SimpleNamespace:
@@ -119,6 +143,14 @@ class TestMooExitPrice:
         model.register_clock(_Clock(200))
         model.register_bars([_bar(100, 10.0, ts_event=99), _bar(200, 11.0, ts_event=199)])
         assert model._fill_price_for(_market([MOO_EXIT_TAG])) == 11.0
+
+    def test_a_next_open_order_fills_at_the_open_of_the_bar_it_executes_on(self):
+        # Entries and exits share the generic tag; side does not matter.
+        assert self._model(200)._fill_price_for(_market([NEXT_OPEN_TAG])) == 11.0
+        assert self._model(300)._fill_price_for(_market(["X", NEXT_OPEN_TAG])) == 12.0
+
+    def test_a_next_open_order_with_no_bar_at_the_clock_uses_the_default_fill(self):
+        assert self._model(250)._fill_price_for(_market([NEXT_OPEN_TAG])) is None
 
     def test_an_untagged_market_order_uses_the_default_fill(self):
         assert self._model(200)._fill_price_for(_market(None)) is None
@@ -163,3 +195,188 @@ class TestBindFillModel:
     def test_a_default_model_is_not_checked(self):
         bars = [_bar(100, 1.0), _bar(200, 1.0), _bar(100, 1.0, "MSFT.NASDAQ")]
         bind_fill_model(FillModel(), self._engine(), bars)
+
+
+def _equity(increment: str):
+    """A test equity whose tick is ``increment`` (precision follows the increment)."""
+    base = TestInstrumentProvider.equity(symbol="AAPL", venue="NASDAQ")
+    tick = Price.from_str(increment)
+    return type(base)(
+        instrument_id=base.id,
+        raw_symbol=base.raw_symbol,
+        currency=base.quote_currency,
+        price_precision=tick.precision,
+        price_increment=tick,
+        lot_size=base.lot_size,
+        ts_event=0,
+        ts_init=0,
+    )
+
+
+@pytest.mark.component
+class TestSnapToTick:
+    """Fill, stop and target prices sit on ``price_increment``, not just ``price_precision``."""
+
+    TICK = Price.from_str("0.05")
+
+    def test_a_price_on_the_tick_is_unchanged(self):
+        assert snap_to_tick(101.05, self.TICK) == Price.from_str("101.05")
+        assert snap_to_tick(Decimal("100"), Price.from_str("0.25")) == Price.from_str("100.00")
+
+    def test_rounds_to_the_nearest_tick_by_default(self):
+        assert snap_to_tick(101.03, self.TICK) == Price.from_str("101.05")
+        assert snap_to_tick(101.02, self.TICK) == Price.from_str("101.00")
+
+    def test_explicit_rounding_modes(self):
+        assert snap_to_tick(101.01, self.TICK, ROUND_CEILING) == Price.from_str("101.05")
+        assert snap_to_tick(101.04, self.TICK, ROUND_FLOOR) == Price.from_str("101.00")
+
+    def test_keeps_the_increment_precision(self):
+        snapped = snap_to_tick(4500.1, Price.from_str("0.25"))
+        assert snapped == Price.from_str("4500.00")
+        assert snapped.precision == 2
+
+    def test_a_padded_tick_keeps_its_precision(self):
+        # Price.as_decimal() drops the padded zero of 0.010; the engine needs precision 3.
+        snapped = snap_to_tick(78.523, Price.from_str("0.010"))
+        assert snapped == Price.from_str("78.520")
+        assert snapped.precision == 3
+
+    def test_float_noise_does_not_move_an_on_tick_price(self):
+        # 0.1 + 0.2 is 0.30000000000000004 in binary floating point.
+        assert snap_to_tick(0.1 + 0.2, Price.from_str("0.01")) == Price.from_str("0.30")
+
+
+@pytest.mark.component
+class TestSnapAgainstTheOrder:
+    """Nearest tick; an exact half tick goes against the order, whatever the price's sign."""
+
+    TICK = Price.from_str("0.01")
+
+    @pytest.mark.parametrize(
+        "value, buy, sell",
+        [
+            (37.635, "37.64", "37.63"),
+            (-37.635, "-37.63", "-37.64"),  # a buy still pays more, a sell still gets less
+            (37.634, "37.63", "37.63"),
+            (-37.636, "-37.64", "-37.64"),
+        ],
+    )
+    def test_rounding(self, value, buy, sell):
+        assert snap_against(value, self.TICK, OrderSide.BUY) == Price.from_str(buy)
+        assert snap_against(value, self.TICK, OrderSide.SELL) == Price.from_str(sell)
+
+
+@pytest.mark.component
+class TestSimulatedBookOnTheTick:
+    """The one-level book the model fills against is snapped to the instrument's tick.
+
+    Nautilus builds the level at ``price_precision`` only, so an open of 101.03 on a 0.05-tick
+    instrument would fill off-tick. A half tick rounds against the order.
+    """
+
+    def _level(self, side: OrderSide, price: float, increment: str = "0.05") -> Price:
+        book = GapAwareFillModel._single_level_book(_equity(increment), side, price, snap=True)
+        level_side = OrderSide.SELL if side == OrderSide.BUY else OrderSide.BUY
+        return book.best_ask_price() if level_side == OrderSide.SELL else book.best_bid_price()
+
+    def test_an_off_tick_open_snaps_to_the_nearest_tick(self):
+        assert self._level(OrderSide.BUY, 101.03) == Price.from_str("101.05")
+        assert self._level(OrderSide.SELL, 101.01) == Price.from_str("101.00")
+
+    def test_a_half_tick_rounds_against_the_order(self):
+        assert self._level(OrderSide.BUY, 101.025) == Price.from_str("101.05")
+        assert self._level(OrderSide.SELL, 101.025) == Price.from_str("101.00")
+
+    def test_an_on_tick_open_is_unchanged(self):
+        assert self._level(OrderSide.BUY, 110.0, "0.01") == Price.from_str("110.00")
+
+
+@pytest.mark.component
+class TestOnlyNextOpenFillsAreSnapped:
+    """Snapping belongs to the new ``NEXT_OPEN`` opt-in; existing consumers keep their fills.
+
+    An order tagged only with the older ``MOO_EXIT`` alias, and a gapped stop, still fill at
+    the bar's open at ``price_precision`` (as before), so existing strategies and their
+    off-tick test bars see identical fills.
+    """
+
+    @staticmethod
+    def _price(tags: list[str]) -> Price:
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(200))
+        model.register_bars([_bar(100, 101.5), _bar(200, 101.03)])
+        order = SimpleNamespace(  # sent on the bar at 100, released on the bar at 200
+            **vars(_market(tags)),
+            is_closed=False,
+            side=OrderSide.BUY,
+            status=None,
+            events=[],
+            ts_init=100,
+        )
+        book = model.get_orderbook_for_fill_simulation(_equity("0.05"), order, None, None)
+        assert book is not None
+        return book.best_ask_price()
+
+    def test_a_next_open_fill_is_snapped(self):
+        assert self._price([NEXT_OPEN_TAG]) == Price.from_str("101.05")
+
+    def test_a_moo_exit_only_fill_keeps_its_previous_price(self):
+        assert self._price([MOO_EXIT_TAG]) == Price.from_str("101.03")
+
+    def test_an_exact_half_tick_open_is_not_moved_by_float_conversion(self):
+        # Price("7379.125").as_double() is 7379.124999999999: a buy on a 0.250 tick must
+        # still round the exact half tick up, to 7379.250.
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(200))
+        model.register_bars([_bar(100, "7379.000"), _bar(200, "7379.125")])
+        order = SimpleNamespace(
+            **vars(_market([NEXT_OPEN_TAG])),
+            is_closed=False,
+            side=OrderSide.BUY,
+            status=None,
+            events=[],
+            ts_init=100,
+        )
+        book = model.get_orderbook_for_fill_simulation(_equity("0.250"), order, None, None)
+        assert book is not None
+        assert book.best_ask_price() == Price.from_str("7379.250")
+
+    def test_both_tags_snap(self):
+        assert self._price([MOO_EXIT_TAG, NEXT_OPEN_TAG]) == Price.from_str("101.05")
+
+    def test_a_next_open_tagged_gapped_stop_keeps_its_previous_price(self):
+        # Only next-open *market* orders are snapped; a stop carrying the tag is a stop.
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(200))
+        model.register_bars([_bar(100, 102.0), _bar(200, 101.03)])
+        stop = SimpleNamespace(
+            order_type=OrderType.STOP_MARKET,
+            tags=[NEXT_OPEN_TAG],
+            instrument_id="AAPL.NASDAQ",
+            trigger_price=Price.from_str("101.50"),
+            is_closed=False,
+            side=OrderSide.SELL,
+            status=None,
+            events=[],
+            ts_init=100,
+        )
+        book = model.get_orderbook_for_fill_simulation(_equity("0.05"), stop, None, None)
+        assert book is not None
+        assert book.best_bid_price() == Price.from_str("101.03")
+
+
+@pytest.mark.component
+def test_a_closed_order_gets_an_empty_book():
+    """A next-open order cancelled before release is closed when its submit arrives.
+
+    ``NextBarExecutionModule`` cancels it at the matching engine first; the empty book keeps
+    the queued submit from filling it.
+    """
+    model = GapAwareFillModel()
+    model.register_clock(_Clock(200))
+    model.register_bars([_bar(100, 10.0), _bar(200, 11.0)])
+    order = SimpleNamespace(**vars(_market([NEXT_OPEN_TAG])), is_closed=True, side=OrderSide.BUY)
+    book = model.get_orderbook_for_fill_simulation(_equity("0.01"), order, None, None)
+    assert book is not None
+    assert book.best_ask_price() is None and book.best_bid_price() is None

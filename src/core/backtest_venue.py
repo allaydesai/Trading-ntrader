@@ -128,7 +128,8 @@ def setup_backtest_venues(
     everything = [instrument for group in venues.values() for instrument in group]
     if data is None and any(needs_conversion(i) for i in everything):
         raise ValueError("FX pairs settling outside USD need data= so a rate feeder is registered")
-    gate = install_margin_gate(engine, everything)
+    deferred = isinstance(fill_model, GapAwareFillModel)  # NEXT_OPEN orders fill a bar later
+    gate = install_margin_gate(engine, everything, next_open_deferred=deferred)
     if data is not None:
         if isinstance(fill_model, GapAwareFillModel) and rate_sources:
             # bind_fill_model saw only the traded bars; a rate source's bar at a timestamp the
