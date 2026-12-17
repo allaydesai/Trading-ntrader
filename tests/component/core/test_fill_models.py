@@ -302,8 +302,13 @@ class TestOnlyNextOpenFillsAreSnapped:
         model = GapAwareFillModel()
         model.register_clock(_Clock(200))
         model.register_bars([_bar(100, 101.5), _bar(200, 101.03)])
-        order = SimpleNamespace(
-            **vars(_market(tags)), is_closed=False, side=OrderSide.BUY, status=None
+        order = SimpleNamespace(  # sent on the bar at 100, released on the bar at 200
+            **vars(_market(tags)),
+            is_closed=False,
+            side=OrderSide.BUY,
+            status=None,
+            events=[],
+            ts_init=100,
         )
         book = model.get_orderbook_for_fill_simulation(_equity("0.05"), order, None, None)
         assert book is not None
