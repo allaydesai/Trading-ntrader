@@ -9,128 +9,173 @@ See proposal.md for the why. Facts read from `origin/main` at `36ebf6f` that sha
   position_id`, `venue_order_id = opening_order_id` (a client order id despite the column
   name), `client_order_id = closing_order_id`. FX USD P&L already arrives as an optional
   mapping keyed by position id (`usd_pnls`), which is the pattern this change follows.
-- **The backtest venue is `OmsType.HEDGING`**, so every position has its own opening order and
-  keying by the opening order's client order id is unambiguous.
-- **Two backtest paths save trades.** `BacktestOrchestrator.execute` (CLI `backtest run`, MCP
-  worker) and `MinimalBacktestRunner._persist_backtest_results` (CLI `reproduce`). The live
-  trade recorder writes the same table through `services/trade_record.py`.
+- **The backtest venue is `OmsType.HEDGING`** (`src/core/backtest_venue.py`), so every position
+  has its own opening order.
+- **Two backtest paths save trades, both best-effort.** `BacktestOrchestrator` calls the
+  module-level `_save_trades`, and `MinimalBacktestRunner._persist_backtest_results` (used by
+  CLI `reproduce`) calls `save_trades_from_positions` inside a savepoint. Both catch any
+  exception during trade capture, log it and still report the run as saved. The live trade
+  recorder writes the same table through `services/trade_record.py`. `run-multi`
+  (`execute_multi`) persists no run or trade rows at all.
+- **`reproduce` re-executes**, through `StrategyLoader`, only an allow-listed set of strategies
+  (`sma_crossover`, `sma`, `mean_reversion`, `momentum`); it does not copy stored trades.
 - **The ORM row is built from the DTO.** `TradeDB(**trade_data.model_dump(), ...)`, with the
   comment "every TradeCreate field is a column". `src.models.trade.Trade` (built on
-  `TradeBase`) is what `src/api/rest/trades.py` serialises, so a field added to `TradeBase`
-  would change the `/api/trades` JSON.
-- **Size caps.** `BacktestPersistenceService` measures 260 and `save_trades_from_positions` 121,
-  both exactly at their baselines in `tests/unit/governance/test_size_caps.py`.
+  `TradeBase`) is what `GET /api/backtests/{backtest_id}/trades` (`TradeListResponse`)
+  serialises; `GET /api/trades/{run_id}` returns chart markers (`TradesResponse`).
+- **Size caps** (`tests/unit/governance/test_size_caps.py`), each exactly at its baseline:
+  `BacktestPersistenceService` 260, `save_trades_from_positions` 121, `MinimalBacktestRunner`
+  891, `MinimalBacktestRunner._persist_backtest_results` 95, `BacktestOrchestrator` 263 (the
+  orchestrator's `_save_trades` is module-level, outside the class). Multi-line calls count
+  every physical line.
 - **Reads.** `get_trades` (`mcp_server/analysis/run_reads.py`) and the run export
   (`mcp_server/export.py`) select `TRADE_COLUMNS`; so does the paper path (`paper/reads.py`),
   which feeds `get_session` and the session trades CSV. The export writes the CSV with
   `csv.DictWriter` over `to_jsonable(trades)`.
 - **`to_jsonable` turns `Decimal` into `float`**, and a dict cell in `DictWriter` would be
   written as a Python repr, not JSON.
-- Postgres with `JSONB` is already used (`config_snapshot`, equity curve points). Alembic single
+- **SQLAlchemy's PostgreSQL `JSONB` defaults to `none_as_null=False`**, so a Python `None`
+  bound to it is stored as JSON `null`, not SQL `NULL`.
+- Postgres `JSONB` is already used (`config_snapshot`, equity curve points). Alembic single
   head: `5b2e8d1c7a94`.
 
 ## Goals / Non-Goals
 
-**Goals:** any backtest strategy can attach a small JSON object to each trade; it is stored
-with the trade on every backtest path, read back through the research server and the vault
-export exactly as written, and nothing else's output changes.
+**Goals:** any backtest strategy can attach a small JSON object to each trade; it is validated
+before persistence, stored with the trade on both saving paths, read back through the research
+server and the vault export exactly as written, and nothing else's output changes. A bad
+annotation fails the run loudly; it never silently drops trades.
 
 **Non-Goals:** a strategy that uses it; live/paper storage; web UI; querying inside the JSON;
-new MCP tools.
+new MCP tools; widening the `reproduce` allow-list.
 
 ## Decisions
 
-### D1. An optional strategy port keyed by the opening order
+### D1. A recorder that validates on write, exposed through an optional port
 
 ```python
 # src/core/trade_annotations.py  (no Nautilus import)
+class TradeAnnotations:
+    """Per-strategy store; validates each annotation when it is recorded."""
+    def record(self, opening_order_id: str, metadata: Mapping[str, Any]) -> None: ...
+        # normalises (D2); raises AnnotationError on invalid content or a repeated id
+    def snapshot(self) -> dict[str, dict[str, Any]]: ...
+
 class TradeAnnotationSource(Protocol):
     def trade_annotations(self) -> Mapping[str, Mapping[str, Any]]: ...
         # key: str(client_order_id) of the order that opened the position
 ```
 
-A strategy records an annotation when it submits an entry order, under that order's client
-order id. After the run a helper collects them:
+A strategy owns a `TradeAnnotations`, calls `record()` when it submits an entry order, and
+returns `snapshot()` from `trade_annotations()`. An annotation for an order that never opens a
+position (cancelled, rejected, unfilled at the end) matches no trade row and is ignored.
 
-```python
-def strategy_annotations(strategies: Iterable[object]) -> dict[str, dict[str, Any]]:
-    """Normalised annotations from every strategy implementing the port; duplicates refused."""
-```
+After the run, `collect_annotations(strategies) -> dict[str, dict]` gathers every strategy's
+snapshot, **re-validates** each value with the same normaliser (the port does not trust the
+strategy to have used the recorder), and refuses an opening order id given by two strategies.
 
-Both saving paths call it with the engine's strategies and pass the result to
-`save_trades_from_positions(..., annotations=...)`, which looks each row up by
-`opening_order_id`. A row with no annotation gets NULL. A port rather than Nautilus order
-tags: tags are a list of strings on the order, so structured values would have to be encoded
-into strings and joined back from the orders report.
+A port rather than Nautilus order tags: tags are a list of strings on the order, so structured
+values would have to be encoded into strings and joined back from the orders report.
 
-*Alternative:* key by position id. Position ids are assigned by the engine after the order
-fills, so the strategy would have to record them in `on_position_opened`; the opening order id
-is known at submit time, which is when the strategy has the context to record.
+### D2. Normalisation: exact decimals, finite numbers, JSONB-storable text
 
-### D2. Normalisation: Decimal-safe and finite
+`normalize_metadata(value) -> dict[str, Any]`:
 
-`normalize_metadata(value) -> dict[str, Any]` runs once per annotation, in the strategy's
-process, before storage:
+- The top level must be a mapping; every key at every level is a `str`. Lists and tuples become
+  lists.
+- **Strings and keys** must be valid Unicode (no lone surrogates) and must not contain NUL
+  (`\u0000`), which Postgres `JSONB` cannot store.
+- **`Decimal`** → a canonical string built from `Decimal.as_tuple()` (sign, digits, exponent):
+  trailing zeros are stripped from the digit tuple and the plain (non-scientific) form is
+  written, with no `normalize()`, `quantize()` or other context-dependent operation, so the
+  string is exact whatever the active `decimal` context (`Decimal("1.10")` → `"1.1"`,
+  `Decimal("1E+2")` → `"100"`). A value whose plain form would exceed 64 characters is refused
+  rather than expanded. `to_jsonable` leaves strings alone, so reads return the same text.
+- **`int`** within the signed 64-bit range is kept as a JSON number; outside it, refused (use a
+  `Decimal`). `bool` is kept as a boolean.
+- **`float`** is kept as a JSON number if finite. NaN and ±infinity, as `float` or `Decimal`,
+  are refused.
+- `None` → JSON `null` inside the object; `datetime` → ISO 8601 string; any other type is
+  refused.
+- The compact JSON (`sort_keys=True, separators=(",", ":")`) must be at most 16 KiB.
+- Every refusal raises `AnnotationError` naming the key path (for example `flags.momentum`).
 
-- The top level must be a mapping with `str` keys; nested mappings likewise. Lists and tuples
-  become lists.
-- `Decimal` → canonical string `format(d.normalize(), "f")` (the canonicalisation
-  `services/provenance.py` already uses), so `Decimal("1.10")` is stored as `"1.1"` exactly and
-  never passes through a float. `to_jsonable` leaves strings alone, so reads return the same
-  text.
-- `float` and `int` are kept as JSON numbers; `bool`, `str`, `None` as is. `datetime` → ISO
-  8601 string; any other type is refused.
-- NaN and ±infinity, as `float` or `Decimal`, are refused with an error naming the key path.
-- The compact JSON (`sort_keys=True, separators=(",", ":")`) must be at most 16 KiB; larger is
-  refused. The cap keeps one run's trades readable in a `get_trades` page.
+### D3. Failure semantics: validate before the best-effort boundary
 
-Refusal raises in the strategy when it records the annotation (the helper also re-checks), so
-a bad value fails loudly at the bar that produced it, not at persistence time.
+Trade capture on both paths is best-effort by design (a failed insert must not take the run
+and metrics down). Annotation problems must not hide inside that boundary, so:
 
-### D3. Storage: a nullable JSONB column, passed to the ORM directly
+- `collect_annotations` runs **before** the trade-capture `try`/savepoint, right after the
+  engine finishes. An `AnnotationError` there fails the run the way an engine error does today
+  (the CLI exits non-zero and the MCP job reports failure), with the key path in the error;
+  the implementation task confirms which persistence call (`save_failed_backtest` or none)
+  that path makes on each entry point and keeps it.
+- Inside the best-effort block only already-validated objects reach the database, so a DB
+  rejection caused by metadata content is not expected; the existing logging still applies to
+  other failures.
+- Integration tests prove that an invalid annotation on either path yields a failed run, not a
+  successful run with missing trades.
 
-`trades.trade_metadata JSONB NULL`; migration `ADD COLUMN`, no backfill, downgrade drops it.
-No index. The value is passed to `TradeDB(...)` as an extra keyword (as `profit_loss` already
-is), **not** added to `TradeBase`/`TradeCreate`, so `src.models.trade.Trade` and the
-`/api/trades` REST JSON keep their shape. The live recorder never sets it. The head pin in
+### D4. Storage: a nullable JSONB column, SQL NULL when absent
+
+`trades.trade_metadata`, declared `JSONB(none_as_null=True)`, nullable; migration
+`ADD COLUMN`, no backfill, downgrade drops it. No index. The value is passed to `TradeDB(...)`
+as an extra keyword (as `profit_loss` already is), **not** added to `TradeBase`/`TradeCreate`,
+so `src.models.trade.Trade` and both REST trade endpoints keep their shape. A trade without an
+annotation stores SQL `NULL` (tested with `trade_metadata IS NULL`); an annotation that is an
+empty object stores `{}`. The live recorder never sets the column. The head pin in
 `tests/unit/core/test_results_extractor.py` moves to the new revision in the same commit.
 
-### D4. Both saving paths
+### D5. Both saving paths, and what `reproduce` guarantees
 
-- `BacktestOrchestrator` → `save_trades_from_positions(..., usd_pnls=..., annotations=...)`.
-- `MinimalBacktestRunner._persist_backtest_results` → the same call with `annotations=...`, so
-  `reproduce` keeps a run's metadata.
-- `execute_multi` / `run-multi`: not touched (NULL metadata), stated in the proposal.
+- `BacktestOrchestrator`: `collect_annotations` → `_save_trades(..., annotations=...)` →
+  `save_trades_from_positions(..., usd_pnls=..., annotations=...)`.
+- `MinimalBacktestRunner._persist_backtest_results`: the same, via a module-level helper (D6).
+- **`reproduce` guarantee:** a re-executed run's trades carry the annotations generated by
+  *that* execution; stored metadata is never copied from the original run. The CLI's
+  allow-list is unchanged, so today the runner path is exercised by a runner-level test with an
+  annotating test strategy; any strategy later added to the allow-list gets metadata without
+  further work.
+- `run-multi` persists no trades today, so it is untouched and out of scope.
 
-### D5. Size-cap budget
+### D6. Size-cap budget, done in one commit per module
 
-`save_trades_from_positions` (121) and `BacktestPersistenceService` (260) are at baseline, so
-any added body line fails the ratchet. The first task extracts the commission-parsing block of
-`save_trades_from_positions` into a module-level helper, pinned by the existing persistence
-tests, and lowers both baselines. The lookup (`annotations.get(opening_order_id)`) is then
-added within the freed budget. The orchestrator and runner each gain one keyword argument.
+Every module the hook touches is at baseline, so each extraction lands **in the same commit**
+as the line it makes room for, and the baseline is lowered to the final measured value:
 
-### D6. Reads: a separate column list for backtest reads
+- `backtest_persistence.py`: extract the commission-parsing block of
+  `save_trades_from_positions` into a module-level helper, then add the `annotations` argument
+  and the lookup (`annotations.get(opening_order_id)`). `BacktestPersistenceService` and
+  `save_trades_from_positions` end at or below 260 / 121.
+- `backtest_runner.py`: move the trade-capture block of `_persist_backtest_results` (savepoint,
+  `save_trades_from_positions` call, logging) into a module-level `_capture_trades` helper,
+  following the orchestrator's `_save_trades` precedent recorded in `test_size_caps.py`, then
+  pass `annotations` there. `MinimalBacktestRunner` and `_persist_backtest_results` end at or
+  below 891 / 95.
+- `backtest_orchestrator.py`: `_save_trades` is module-level; the class is not touched. The
+  `collect_annotations` call is placed so `BacktestOrchestrator` stays at or below 263.
+
+### D7. Reads: a separate column list for backtest reads
 
 - `BACKTEST_TRADE_COLUMNS = (*TRADE_COLUMNS, "trade_metadata")` in `mcp_server/export.py`,
   used by `get_trades` and the run export only. `TRADE_COLUMNS` and the paper reads are
   unchanged, so `get_session` recent trades and the session trades CSV keep their keys.
-- `get_trades` returns `trade_metadata` as a JSON object (null when absent).
-- In the run `<slug>.trades.csv`, the cell is `json.dumps(value, sort_keys=True,
-  separators=(",", ":"))` (empty when null), applied before `DictWriter`, so it parses with
-  `json.loads`. The run `<slug>.json` keeps its current fields.
+- `get_trades` returns `trade_metadata` as a JSON object, or `null` when absent.
+- In the run `<slug>.trades.csv` the cell is `json.dumps(value, sort_keys=True,
+  separators=(",", ":"))`, so an absent value is the literal text `null` and every cell in the
+  column parses with `json.loads`, in fully, partly or un-annotated runs alike. The encoding is
+  applied before `DictWriter`. The run `<slug>.json` keeps its current fields.
 - No new tool; `REGISTERED_TOOLS` unchanged.
 
 ## Risks / Trade-offs
 
 - **Shared table with live sessions.** The column is nullable and nothing on the live path
   writes it; the risk is limited to the migration.
-- **Free-form JSON.** No schema beyond the normalisation rules. Strategies should include a
-  version key of their own (`schema_version` is recommended in the docs, not enforced) so a
-  later reader can tell formats apart.
+- **Free-form JSON.** No schema beyond D2. Strategies should include their own version key
+  (`schema_version` is recommended in the docs, not enforced).
 - **Row size.** Bounded by the 16 KiB cap; typical annotations are a few hundred bytes.
-- **Modules at baseline.** The extraction must land in the same commit as the lookup, or the
-  size-cap test fails.
+- **Failing a run on bad metadata** is stricter than today's best-effort trade capture. It is
+  deliberate: a silently unannotated or trade-less run would corrupt log-first analysis.
 
 ## Migration Plan
 
@@ -142,5 +187,5 @@ line in `CLAUDE.md` are updated.
 
 1. Should a later change add an MCP read that groups a run's trades by a metadata key
    (expectancy, win rate, count per group), or are `get_trades` and the CSV enough?
-2. Is 16 KiB the right cap per annotation?
-3. Should `run-multi` gain the same hook later?
+2. Is 16 KiB the right cap per annotation, and 64 characters for a decimal's plain form?
+3. If `run-multi` ever persists trades, should it take the same hook?
