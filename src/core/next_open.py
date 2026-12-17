@@ -26,14 +26,15 @@ Typical use::
 
     def on_order_filled(self, event: OrderFilled) -> None:
         order = self.cache.order(event.client_order_id)
-        if not is_next_open(order) or self._is_exit(order):
+        if not opts_in(order) or self._is_exit(order):
             return
         if not filled_after_signal(order, event):
             self.log.error("next-open entry filled on its signal bar: is fill_model gap_aware?")
         bracket = bracket_from_fill(
             self.instrument, order.side, event.last_px, stop_distance, target_distance
         )
-        # submit a stop-market at bracket.stop and a limit at bracket.target, opposite side
+        # submit a stop-market at bracket.stop and a limit at bracket.target, opposite side;
+        # they reach the venue with the next bar (see "Stops and targets" below)
 
 Edge cases:
 
@@ -41,11 +42,13 @@ Edge cases:
   ``SUBMITTED``) and opens no position.
 - **Gaps:** the fill is the next bar's open wherever it gapped to (before the venue's
   configured slippage), so stops and targets should be computed from the fill
-  (``bracket_from_fill``), not from the signal close. A stop submitted from
-  ``on_order_filled`` rests before the fill bar's high, low and close are matched (one at or
-  through the open is rejected, as Nautilus does; keep the distance wider than the
-  slippage). A next-open order sent from ``on_order_filled`` is rejected: it was sent after
-  seeing the open it would fill at.
+  (``bracket_from_fill``), not from the signal close.
+- **Stops and targets activate on the following bar.** The entry fills as bar N+1 starts;
+  orders submitted from ``on_order_filled`` are in flight like any other command and reach
+  the venue at the start of N+2, so bar N+1's high, low and close are not protected. A stop
+  that N+1 has already closed through arrives triggered and is rejected (Nautilus' default):
+  handle ``OrderRejected``, for example with a next-open exit. A ``NEXT_OPEN`` order sent
+  from ``on_order_filled`` fills at N+2's open.
 - **Cancelled signal:** ``cancel_order`` on the signal bar (or anywhere before the next bar
   is processed) cancels the entry before it can fill: the order ends ``CANCELED``. A
   "not found" ``OrderCancelRejected`` and one Nautilus "no fills from book" error follow. A
@@ -53,15 +56,16 @@ Edge cases:
 - **Timers between bars:** a time alert or internally aggregated bar firing between the
   signal bar and the next bar releases the order early; it is rejected, never filled at the
   signal close.
-- **Spot FX and spot crypto:** on a gap-aware venue the margin gate refuses next-open entries
-  (their margin moves with a price unknown at submit).
+- **Spot FX and spot crypto:** on a gap-aware venue the margin gate refuses ``NEXT_OPEN``
+  entries (their margin moves with a price unknown at submit).
 - **Weekly bars from daily bars:** a strategy subscribed to Nautilus' internal aggregation
   (``<id>-1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL``) fills at the first daily open after the
   week. The daily bars must be stamped at their close; stamped at the open, the aggregator
   folds the next week's first day into the closing week.
 
-Backtest only: a live venue does not read the tag. Exits can use the same tag
-(``MOO_EXIT_TAG`` is the older, exit-only alias).
+Backtest only: a live venue does not read the tag. Exits can use the same tag. Orders tagged
+only with the older ``MOO_EXIT_TAG`` fill at the next open as before, without any of the
+opt-in behaviour above (no tick snapping, cancel, timer or margin rules).
 """
 
 from __future__ import annotations
@@ -72,12 +76,13 @@ from typing import Any, TypeAlias
 
 from nautilus_trader.common.factories import OrderFactory
 from nautilus_trader.model.enums import OrderSide
+from nautilus_trader.model.events import OrderSubmitted
 from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.model.orders import MarketOrder, Order
 
-from src.core.fill_models import NEXT_OPEN_TAG, is_next_open, snap_to_tick
+from src.core.fill_models import NEXT_OPEN_TAG, is_next_open, opts_in, snap_to_tick
 
 __all__ = [
     "NEXT_OPEN_TAG",
@@ -86,6 +91,7 @@ __all__ = [
     "filled_after_signal",
     "is_next_open",
     "next_open_market_order",
+    "opts_in",
 ]
 
 Number: TypeAlias = Price | Decimal | float | int
@@ -147,12 +153,16 @@ def bracket_from_fill(
 
 
 def filled_after_signal(order: Order, fill: Any) -> bool:
-    """True when ``fill`` (an ``OrderFilled``) came after the bar the order was created on.
+    """True when ``fill`` (an ``OrderFilled``) came after the bar the order was submitted on.
 
     A next-open order filled on its own signal bar means the venue has no next-bar
     execution (the run's fill model is not ``gap_aware``), so it filled at that bar's close.
+    The submit time is used, not the creation time: an order built earlier and sent on a
+    later signal bar is judged by that later bar.
     """
-    return bool(fill.ts_event > order.ts_init)
+    submitted = [e.ts_event for e in order.events if isinstance(e, OrderSubmitted)]
+    sent = submitted[-1] if submitted else order.ts_init
+    return bool(fill.ts_event > sent)
 
 
 def _decimal(value: Number) -> Decimal:

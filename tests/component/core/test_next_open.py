@@ -17,6 +17,7 @@ from nautilus_trader.model.enums import OrderSide, OrderType, TimeInForce
 from nautilus_trader.model.identifiers import StrategyId, TraderId
 from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
+from nautilus_trader.test_kit.stubs.events import TestEventStubs
 
 from src.core.fill_models import NEXT_OPEN_TAG, is_next_open
 from src.core.next_open import (
@@ -145,6 +146,14 @@ class TestFilledAfterSignal:
     def test_a_fill_on_a_later_bar(self):
         order = next_open_market_order(_factory(100), AAPL.id, OrderSide.BUY, Quantity.from_int(1))
         assert filled_after_signal(order, SimpleNamespace(ts_event=200))
+
+    def test_the_submit_time_counts_not_the_creation_time(self):
+        # Built at 100, submitted on a later signal bar at 300, filled at 300 (its close, on
+        # the default model): that is the signal bar, whatever the creation time.
+        order = next_open_market_order(_factory(100), AAPL.id, OrderSide.BUY, Quantity.from_int(1))
+        order.apply(TestEventStubs.order_submitted(order, ts_event=300))
+        assert not filled_after_signal(order, SimpleNamespace(ts_event=300))
+        assert filled_after_signal(order, SimpleNamespace(ts_event=400))
 
     def test_a_fill_on_the_signal_bar(self):
         order = next_open_market_order(_factory(100), AAPL.id, OrderSide.BUY, Quantity.from_int(1))
