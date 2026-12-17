@@ -69,9 +69,22 @@ reported as successful with trades silently missing because of metadata.
 ### Requirement: Metadata is normalised and storable
 Annotations SHALL be JSON objects with string keys. `Decimal` values SHALL be stored as an exact
 canonical decimal string derived from their digits and exponent, independent of the active
-decimal context and never converted through a float. NaN and infinite values, strings or keys
-containing NUL or invalid Unicode, integers outside the signed 64-bit range, unsupported types,
-and annotations larger than 16 KiB of compact JSON SHALL be refused with the key path named.
+decimal context and never converted through a float. NaN and infinite values, floats with a
+magnitude of 1e15 or more, strings or keys containing NUL or invalid Unicode, integers outside
+the signed 64-bit range, unsupported types, cycles, nesting deeper than 32 levels, and
+annotations larger than 16 KiB of compact JSON SHALL be refused with the key path named; the
+limits SHALL be enforced while the value is traversed. Error messages SHALL escape key text so
+they are plain ASCII. Opening-order-id keys SHALL be non-empty strings, refused otherwise
+before any persistence.
+
+#### Scenario: Native order id refused
+- **WHEN** a strategy's annotations are keyed by a `ClientOrderId` object instead of its string
+- **THEN** the run fails naming the key's type, and is not reported as a successful run
+  without trades
+
+#### Scenario: Cyclic value refused
+- **WHEN** an annotation contains a list that contains itself
+- **THEN** recording raises an error naming the key path, not a `RecursionError`
 
 #### Scenario: Decimal stored exactly
 - **WHEN** a strategy records `{"score": Decimal("1.10")}`

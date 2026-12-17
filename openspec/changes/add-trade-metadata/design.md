@@ -74,6 +74,13 @@ After the run, `collect_annotations(strategies) -> dict[str, dict]` gathers ever
 snapshot, **re-validates** each value with the same normaliser (the port does not trust the
 strategy to have used the recorder), and refuses an opening order id given by two strategies.
 
+**Order-id keys are validated too, before any persistence.** Each key must be a non-empty
+`str` (a Nautilus `ClientOrderId` passed as-is is refused with its type named; strategies pass
+`str(order.client_order_id)`), with no NUL or lone surrogate. `record()` applies the same
+check. Duplicates are checked on these string keys. So the lookup inside the best-effort trade
+capture only ever sees `str` keys and cannot raise there (a `TypeError` in the savepoint would
+otherwise be swallowed and leave a "successful" run without trade rows).
+
 A port rather than Nautilus order tags: tags are a list of strings on the order, so structured
 values would have to be encoded into strings and joined back from the orders report.
 
@@ -93,12 +100,22 @@ values would have to be encoded into strings and joined back from the orders rep
   rather than expanded. `to_jsonable` leaves strings alone, so reads return the same text.
 - **`int`** within the signed 64-bit range is kept as a JSON number; outside it, refused (use a
   `Decimal`). `bool` is kept as a boolean.
-- **`float`** is kept as a JSON number if finite. NaN and ±infinity, as `float` or `Decimal`,
-  are refused.
+- **`float`** is kept as a JSON number if finite and `abs(x) < 1e15`. JSONB stores numbers as
+  `numeric` and expands exponents on read, so `1.2345678901234567e+20` would come back as an
+  integer unequal to the float written; larger floats are refused (use a `Decimal`). Small
+  magnitudes (`1e-05`) read back as the same float. NaN and ±infinity, as `float` or
+  `Decimal`, are refused.
 - `None` → JSON `null` inside the object; `datetime` → ISO 8601 string; any other type is
   refused.
-- The compact JSON (`sort_keys=True, separators=(",", ":")`) must be at most 16 KiB.
+- **Limits are enforced during the traversal, not after it:** nesting depth at most 32, a
+  container already on the current path is refused as a cycle (no `RecursionError`), and the
+  running size of the compact JSON (`sort_keys=True, separators=(",", ":")`) is counted as
+  values are emitted, so the 16 KiB cap stops a `[previous, previous]` doubling graph before
+  its expansion is built.
 - Every refusal raises `AnnotationError` naming the key path (for example `flags.momentum`).
+  Key segments are written with `ascii()`-style escaping (`\x00`, `\ud800`), so the message is
+  plain ASCII and can always be stored in `backtest_runs.error_message` (PostgreSQL `text`
+  rejects NUL; a lone surrogate cannot be encoded as UTF-8).
 
 ### D3. Failure semantics: validate before the best-effort boundary
 
@@ -168,9 +185,14 @@ as the line it makes room for, and the baseline is lowered to the final measured
   the post-run extraction steps of `execute` (extractor, results, baseline attach) into a
   module-level helper that also returns the collected annotations, so the class does not grow;
   its baseline is set to the final measured value.
-- `backtest_runner.py`: the collection call in the run method that calls
-  `_persist_backtest_results` is budgeted the same way (the `_capture_trades` extraction frees
-  the class lines); every touched method's baseline is set to its final measured value.
+- `backtest_runner.py`, method budget: `run_backtest_with_catalog_data` is at its exact
+  baseline (118 executable lines), and moving `_capture_trades` frees class lines, not lines
+  in that method. So the same commit extracts a block of that method (its post-run
+  result-extraction steps) into a module-level helper that also calls `collect_annotations`,
+  leaving the method at or below 118. The capture block measures 53 lines, over the 50-line
+  function cap, so `_capture_trades` is split in two (the savepoint insert, and the count /
+  failure logging), each under 50. Every touched method's baseline is set to its final
+  measured value.
 
 ### D7. Reads: a separate column list for backtest reads
 

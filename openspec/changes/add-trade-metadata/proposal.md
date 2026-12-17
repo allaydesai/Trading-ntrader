@@ -19,7 +19,9 @@ NTrader has nowhere to keep such data today: the `trades` table has no metadata 
 - **Normalisation before storage**: `Decimal` values become exact canonical decimal strings
   built from their digits and exponent (no float drift, independent of the decimal context);
   NaN and ±infinity, NUL characters, invalid Unicode, out-of-range integers and unsupported
-  types are refused with the key path named; one annotation is capped at 16 KiB.
+  types, floats of magnitude 1e15 or more, cycles and nesting deeper than 32 are refused with an
+  ASCII-escaped key path named; one annotation is capped at 16 KiB, enforced during traversal.
+  Order-id keys must be strings, checked before persistence.
 - **Fail loudly**: annotations are validated when recorded and again after the run, before the
   best-effort trade-capture step, so a bad annotation fails the run instead of silently
   dropping its trades.
