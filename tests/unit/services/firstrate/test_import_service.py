@@ -1103,7 +1103,7 @@ class TestImportTickerOutcomes:
         csv = tmp_path / "SPY.txt"
         _write_daily_csv(csv, "2025-01-15")
         mock_metadata_service.get_instrument_sync.return_value = _metadata_with(
-            date_range_end=datetime(2025, 1, 15, tzinfo=timezone.utc),
+            date_range_end=datetime(2025, 1, 15, 21, tzinfo=timezone.utc),  # 16:00 EST close
             bar_count_daily=42,
         )
 
@@ -1229,7 +1229,9 @@ class TestImportDirectoryCompleteLogLine:
         def _fake_lookup(_catalog: str, ticker: str):
             if ticker == "SPY":
                 return _metadata_with(
-                    date_range_end=datetime(2025, 1, 15, tzinfo=timezone.utc),
+                    date_range_end=datetime(
+                        2025, 1, 15, 21, tzinfo=timezone.utc
+                    ),  # 16:00 EST close
                     bar_count_daily=42,
                 )
             return _metadata_with(date_range_end=None, bar_count_daily=0)
