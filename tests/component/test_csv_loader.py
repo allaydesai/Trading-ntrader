@@ -472,3 +472,29 @@ async def test_an_open_labelled_spec_with_no_close_rule_is_refused():
         loader = CSVLoader()
     with pytest.raises(ValueError, match="no close-stamp rule"):
         await loader._convert_to_bars(_one_row("2024-01-02"), "AAPL", "NASDAQ", "1-WEEK-LAST")
+
+
+@pytest.mark.component
+async def test_overwrite_rebuilds_a_series_stored_at_its_opens(tmp_path):
+    """Re-importing the same file with ``overwrite`` replaces an open-stamped series whole."""
+    from nautilus_trader.model.data import BarType
+    from nautilus_trader.model.objects import Price, Quantity
+
+    from src.services.data_catalog import DataCatalogService
+
+    service = DataCatalogService(catalog_path=tmp_path / "catalog")
+    bar_type = BarType.from_str("AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL")
+    opens = [pd.Timestamp(f"2024-01-02 14:3{m}", tz="UTC").value for m in range(3)]
+    px = Price.from_str("100.00")
+    legacy = [Bar(bar_type, px, px, px, px, Quantity.from_int(1), t, t) for t in opens]
+    service.catalog.write_data(legacy)  # how the series was stored before close stamps
+
+    csv = tmp_path / "aapl.csv"
+    rows = [f"2024-01-02 14:3{m}:00,100,101,99,100.5,1000" for m in range(3)]
+    csv.write_text("timestamp,open,high,low,close,volume\n" + "\n".join(rows) + "\n")
+    loader = CSVLoader(catalog_service=service, conflict_mode="overwrite")
+    result = await loader.load_file(csv, "AAPL", "NASDAQ", "1-MINUTE-LAST")
+
+    assert result["bars_written"] == 3
+    stored = service.catalog.bars(bar_types=[str(bar_type)])
+    assert [b.ts_init for b in stored] == [t + 60_000_000_000 for t in opens]  # closes only

@@ -47,6 +47,21 @@ def stored_ns(timestamp: datetime, bar_type_spec: str, bar_timestamp: BarTimesta
     return close_ns(ns, bar_type_spec, UTC_DAY_CLOSE) if bar_timestamp == "open" else ns
 
 
+def overwrite_window(
+    bars: List[Bar], bar_type_spec: str, bar_timestamp: BarTimestamp
+) -> tuple[int, int]:
+    """``(start_ns, end_ns)`` of the stored bars an ``overwrite`` import replaces.
+
+    From the first row's **open** for an open-labelled file, so a series stored at its opens
+    (imported before close stamps) is replaced whole by the same file, never left with its
+    first bar beside the close-stamped ones.
+    """
+    start, end = min(b.ts_init for b in bars), max(b.ts_init for b in bars)
+    if bar_timestamp == "open":
+        start -= int((bar_step(bar_type_spec) or pd.Timedelta(days=1)).value)
+    return start, end
+
+
 def _date_range(bars: List[Bar]) -> str:
     """``"YYYY-MM-DD HH:MM to YYYY-MM-DD HH:MM"`` (UTC) of ``bars``; ``"N/A"`` when empty."""
     if not bars:
@@ -458,14 +473,13 @@ class CSVLoader:
         elif self.conflict_mode == "overwrite":
             # Reason: Delete existing data range before writing
             if bars:
-                start_ts = min(bar.ts_event for bar in bars)
-                end_ts = max(bar.ts_event for bar in bars)
+                start_ts, end_ts = overwrite_window(bars, bar_type_spec, self.bar_timestamp)
 
-                # Delete existing data in this range
+                # Delete existing data of this bar type in this range
                 try:
                     self.catalog_service.catalog.delete_data_range(
                         data_cls=Bar,
-                        identifier=instrument_id,
+                        identifier=f"{instrument_id}-{bar_type_spec}-EXTERNAL",
                         start=start_ts,
                         end=end_ts,
                     )

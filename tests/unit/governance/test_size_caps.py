@@ -210,7 +210,7 @@ SIZE_BASELINE: dict[str, int] = {
     # Phase 2 pre-work, 108 -> 110: `get_equity_curve` reads the run's stored curve.
     "src/services/backtest_query.py::BacktestQueryService": 110,
     "src/services/comparison_renderer.py::render_comparison_table": 66,
-    "src/services/csv_loader.py::CSVLoader": 200,
+    "src/services/csv_loader.py::CSVLoader": 199,
     "src/services/csv_loader.py::CSVLoader.load_file": 57,
     "src/services/data_catalog.py::DataCatalogService": 503,
     "src/services/data_catalog.py::DataCatalogService._fetch_from_ibkr_with_retry": 52,
