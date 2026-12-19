@@ -43,6 +43,14 @@ Create a new engine instance for each backtest.
 
 **Prefer `BacktestOrchestrator`** (takes `BacktestRequest`, handles persistence) over `MinimalBacktestRunner` (legacy, direct params).
 
+### Bar timestamps
+
+The engine orders data and sets its clock by `ts_init`, and processes data before any timer
+due at the same timestamp. Nautilus' convention, and this repo's importers, stamp a bar at
+its **close** (`ts_event == ts_init == close`; rules and the catalog rebuild in
+`docs/agent/data-pipeline.md`, "Bar timestamps"). A bar stamped at its open is seen one bar
+early: time-of-day logic and internal aggregation then have one bar of look-ahead.
+
 ### Engine Setup Sequence (Strict Order)
 
 The engine must be configured in this exact order. Violations cause cryptic errors:
@@ -204,9 +212,11 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   (margin per contract) and equities are allowed; next-open exits are allowed everywhere. On
   the default fill model the order fills at once and is margined like any market order.
 - **Weekly bars from daily bars:** subscribe to `<id>-1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL`;
-  an entry on a weekly bar fills at the first daily open after that week. The daily bars
-  must be stamped at their close: stamped at the open (as this repo's importers stamp them),
-  Nautilus' aggregator folds the following Monday into the closing week.
+  an entry on a weekly bar fills at the first daily open after that week (the following
+  Monday's open). The daily bars must be stamped at their close, as the importers stamp them
+  (`docs/agent/data-pipeline.md`, "Bar timestamps"); a bar stamped at Monday 00:00 UTC (a
+  crypto daily open in a catalog not yet rebuilt) is folded into the week that just closed,
+  because Nautilus processes data before a timer at the same timestamp.
 
 Backtest only: IBKR does not read the tag. A live next-open entry needs a market-on-open time
 in force (not built).
