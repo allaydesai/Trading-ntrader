@@ -74,8 +74,8 @@ for timers, time-of-day cutoffs, session windows and mixed timeframes).
 | Daily, US stocks/ETFs (FirstRate) | date `D` | `D 16:00` New York (the 09:30-16:00 session) |
 | Daily, CME futures (FirstRate) | date `D` | `D 17:00` New York (end of trade date `D`) |
 | Daily, spot FX (FirstRate) | date `D` (opens `D-1 17:00`) | `D 17:00` New York |
-| Daily, crypto (FirstRate, Kraken) | date `D` / candle open | `D+1 00:00` UTC |
-| Generic CSV (`data import`) | open by default | open + step; daily at the next UTC midnight. `--bar-timestamp close` stores the file's stamps unshifted |
+| Daily, crypto (FirstRate, Kraken) | date `D` / candle open | `D 23:59:59.999999` UTC, the last microsecond of the UTC day (so date-only windows and daily reports keep it on `D`) |
+| Generic CSV (`data import`) | open by default | open + step; daily at the end of its UTC day (`D 23:59:59.999999`). `--bar-timestamp close` stores the file's stamps unshifted |
 | IBKR historical (`data fetch`) | Nautilus adapter | unchanged: the adapter already sets `ts_init` to the close |
 
 - **Applied once.** Only a parser shifts, and only a vendor label; nothing re-stamps bars
@@ -84,8 +84,10 @@ for timers, time-of-day cutoffs, session windows and mixed timeframes).
   *close* inside the window.
 - **Weekly from daily.** Close-stamped daily bars aggregate into
   `1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL` as Monday-Friday weeks (Monday-Sunday for crypto: the
-  Sunday bar closes exactly on the Monday 00:00 UTC boundary, and Nautilus processes data
-  before a timer at the same timestamp, so it closes its own week).
+  Sunday bar closes a microsecond before the Monday 00:00 UTC boundary). Nautilus processes
+  data before a timer at the same timestamp, so a bar stamped exactly on a boundary would
+  close the week that ends there; one stamped at a Monday 00:00 UTC *open* (a crypto daily bar
+  in a catalog not yet rebuilt) is folded into the week that just closed.
 - **Session dates.** The regime calendar keys a 16:00/17:00 New York close to its own date;
   `fx_trade_date` is left-open at 17:00, so an FX bar closing at 17:00 is that trade date.
 - **Rebuilding old catalogs.** Catalogs imported before this convention hold open-stamped
@@ -94,9 +96,11 @@ for timers, time-of-day cutoffs, session windows and mixed timeframes).
   never matches, so every such series is re-imported at its close; already close-stamped
   series are skipped. Intraday and mixed-timeframe results from before and after a rebuild
   are not comparable.
-  - A generic CSV series is rebuilt with `data import ... --conflict-mode overwrite` from the
-    same file: the overwrite window starts at the first row's open, so every open-stamped bar
-    is replaced. `skip` (the default) keeps the old series; `merge` would mix conventions.
+  - A generic CSV series is rebuilt with `data import ... --conflict-mode replace` from the
+    same file: it deletes the whole series of that bar type, then writes. `overwrite` deletes
+    only the span the new bars cover (their first to last close), so it suits a partial update
+    of a close-stamped series, not a rebuild; `skip` (the default) keeps the old series and
+    `merge` would mix conventions.
   - Edge case: the classifier cannot tell an open-stamped series from a close-stamped one
     when the source file now ends exactly one bar earlier than the stored series (the new
     last close equals the old last open). Check a rebuilt catalog's stamps (an ETF 1-minute
@@ -198,7 +202,7 @@ Market data stored as Parquet files under Nautilus catalog structure.
 - Rows: the equity layout (`YYYY-MM-DD HH:MM:SS,O,H,L,C,V`, daily `YYYY-MM-DD,O,H,L,C,V`), but
   **UTC**: stamps are parsed with the futures `naive_stamps()` and localised to UTC, never to
   New York (no DST rules). A daily row dated `D` opens at `D 00:00 UTC` and is stored at its
-  close, `D+1 00:00 UTC`; intraday bars one step after their open. Files are
+  close, `D 23:59:59.999999 UTC`; intraday bars one step after their open. Files are
   `{COIN}_full_{tf}.txt`, flat or one directory down.
 - Prices: the coin spec's `price_precision` (4), half-even via the FX `quantize_ties()`;
   rows changed by more than 1e-9 are counted (1-minute only in the real data). Volume is coin

@@ -5,7 +5,7 @@ The system SHALL import FirstRate crypto files (`YYYY-MM-DD HH:MM:SS,O,H,L,C,V` 
 `YYYY-MM-DD,O,H,L,C,V` daily) through `import --format firstrate --asset-class crypto`,
 reading timestamps as UTC with no daylight-saving adjustment, reading each stamp as the bar's
 open and storing the bar at its close (one step later; a daily row dated `D` at
-`D+1 00:00 UTC`), and writing `-LAST-EXTERNAL` bars at the spec's fixed price precision with
+`D 23:59:59.999999 UTC`, the last microsecond of its UTC day), and writing `-LAST-EXTERNAL` bars at the spec's fixed price precision with
 8-decimal volume.
 
 #### Scenario: hourly bars across a US DST change
@@ -14,7 +14,7 @@ open and storing the bar at its close (one step later; a daily row dated `D` at
 
 #### Scenario: daily bar timestamp
 - **WHEN** the daily row `2026-05-01,...` is imported
-- **THEN** its bar is stamped at 2026-05-02 00:00 UTC, the close of 2026-05-01
+- **THEN** its bar is stamped at 2026-05-01 23:59:59.999999 UTC, the end of 2026-05-01
 
 #### Scenario: extra price precision
 - **WHEN** a 1-minute row carries `534.96827`

@@ -28,7 +28,9 @@ York (09:30 is the first regular-session bar's open), NQ's last bar before the C
     checked against SPY 30-minute bars);
   - CME futures: `D 17:00` New York (trade date `D` runs `D-1 18:00` to `D 17:00`);
   - spot FX: `D 17:00` New York (24 wall-clock hours after the `D-1 17:00` session open);
-  - crypto (FirstRate and Kraken): `D+1 00:00` UTC.
+  - crypto (FirstRate and Kraken): `D 23:59:59.999999` UTC, the last microsecond of the UTC
+    day, so date-only windows (ending `23:59:59.999999`) and calendar-date reporting keep the
+    bar on `D` (Nautilus' IB adapter stamps day bars just before midnight for the same reason).
 - Every importer stores `ts_event == ts_init == close`: `FirstRateCsvParser` (stocks, ETFs),
   `FirstRateFuturesParser`, `FirstRateFxParser`, `FirstRateCryptoParser`,
   `KrakenOhlcvtParser` (inherits), Kraken REST `spot_bars`, and `CSVLoader`. OHLCV is
@@ -36,7 +38,8 @@ York (09:30 is the first regular-session bar's open), NQ's last bar before the C
 - **No double shift.** The shift is applied once, by the parser, to a vendor label; nothing
   re-stamps bars already in a catalog. The generic CSV loader gets
   `bar_timestamp: "open" | "close"` (CLI `data import --bar-timestamp`, default `open`) for a
-  file already labelled at the close. IBKR historical bars are not touched (the Nautilus
+  file already labelled at the close, and `--conflict-mode replace` (new) deletes a whole
+  series before writing, the CSV rebuild path. IBKR historical bars are not touched (the Nautilus
   adapter already publishes them at the close via `ts_init`).
 - **Rebuild trigger.** The import re-run classifiers (equity/ETF, futures, FX, crypto,
   Kraken) compare the close of the source's last row with the stored end, exactly, for every
@@ -52,7 +55,8 @@ York (09:30 is the first regular-session bar's open), NQ's last bar before the C
 
 ## Interfaces crossed
 
-- CLI flag: `data import --bar-timestamp open|close` (new, default `open`).
+- CLI flag: `data import --bar-timestamp open|close` (new, default `open`); `data import
+  --conflict-mode replace` (new choice; `overwrite` deletes the new bars' span by bar type).
 - Catalog record contents: the meaning of `ts_event`/`ts_init` in every imported bar
   series; the `date_range_*` metadata columns (written from `ts_init`) now hold closes.
 - `regime-calendar` session conventions; `fx_trade_date` boundary.

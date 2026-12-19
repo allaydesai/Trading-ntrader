@@ -5,8 +5,8 @@ Every bar importer SHALL store a bar with `ts_event == ts_init ==` its close, re
 vendor's label as the bar's open, and SHALL leave its open, high, low, close and volume
 unchanged. An intraday bar (`SECOND`, `MINUTE`, `HOUR`) SHALL close one step after its open in
 absolute time. A daily bar SHALL close at the session close of its trading date: 16:00 New
-York for US stocks and ETFs, 17:00 New York for CME futures and spot FX, and 00:00 UTC of the
-next day for crypto.
+York for US stocks and ETFs, 17:00 New York for CME futures and spot FX, and the last
+microsecond of the UTC day for crypto.
 
 #### Scenario: 1-minute equity bar
 - **WHEN** the ETF row `2024-03-13 09:30:00,...` is imported as `1-MINUTE-LAST`
@@ -18,13 +18,22 @@ next day for crypto.
 
 #### Scenario: daily bars
 - **WHEN** daily rows dated 2024-03-15 are imported for an ETF, a future, an FX pair and a coin
-- **THEN** they close at 16:00 New York, 17:00 New York, 17:00 New York and 2024-03-16 00:00
-  UTC respectively
+- **THEN** they close at 16:00 New York, 17:00 New York, 17:00 New York and 2024-03-15
+  23:59:59.999999 UTC respectively
 
 ### Requirement: Close stamps are applied once
 The shift SHALL be applied only by a parser to a vendor label. A generic CSV import SHALL read
 its timestamps as bar opens by default and SHALL store them unshifted when run with
 `--bar-timestamp close`. No code path SHALL re-stamp bars already in a catalog.
+
+#### Scenario: rebuilding an open-stamped CSV series
+- **WHEN** a CSV series stored at its opens is imported again from the same file with
+  `--conflict-mode replace`
+- **THEN** the old series is deleted and only close-stamped bars remain
+
+#### Scenario: partial overwrite of a close-stamped series
+- **WHEN** later rows of a close-stamped CSV series are imported with `--conflict-mode overwrite`
+- **THEN** the bars before the first new close are kept
 
 #### Scenario: CSV already labelled at the close
 - **WHEN** a CSV is imported with `--bar-timestamp close`

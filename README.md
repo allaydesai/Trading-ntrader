@@ -502,7 +502,7 @@ timestamps are read as bar opens by default and shifted by one bar (a daily row 
 its UTC day); pass `--bar-timestamp close` for a file already labelled at the close. Every
 importer follows the same rule; catalogs imported before it are open-stamped. A FirstRate or
 Kraken catalog is rebuilt by re-running its `import` command; a CSV series by re-importing the
-same file with `--conflict-mode overwrite` (the default `skip` keeps the old bars). See
+same file with `--conflict-mode replace` (the default `skip` keeps the old bars). See
 `docs/agent/data-pipeline.md`, "Bar timestamps".
 
 ### 3. Bulk Import FirstRate Data

@@ -3,7 +3,7 @@
 ## 1. Close-stamp rules
 - [x] 1.1 Unit (failing first): `tests/unit/services/test_bar_timestamps.py`: intraday
       open + step (1m, 5m, 30m, 1h, seconds), DST spring change, daily session closes per
-      asset class, crypto next UTC midnight, `NaT`, unsupported specs refused, no Nautilus
+      asset class, crypto end of the UTC day, `NaT`, unsupported specs refused, no Nautilus
       import.
 - [x] 1.2 Implement `src/services/bar_timestamps.py`.
 
