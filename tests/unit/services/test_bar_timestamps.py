@@ -1,0 +1,108 @@
+"""Close-stamp rules shared by every bar importer (``src.services.bar_timestamps``)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+import pandas as pd
+import pytest
+
+from src.services.bar_timestamps import (
+    CME_CLOSE,
+    FX_CLOSE,
+    US_EQUITY_CLOSE,
+    UTC_DAY_CLOSE,
+    bar_step,
+    close_ns,
+    close_stamp,
+    close_stamps,
+)
+
+NY = "America/New_York"
+
+
+def _ny(text: str) -> pd.Timestamp:
+    return pd.Timestamp(text, tz=NY).tz_convert("UTC")
+
+
+@pytest.mark.parametrize(
+    ("spec", "label", "close"),
+    [
+        ("1-MINUTE-LAST", "2024-03-13 09:30", "2024-03-13 09:31"),
+        ("5-MINUTE-LAST", "2024-03-13 09:30", "2024-03-13 09:35"),
+        ("30-MINUTE-LAST", "2024-03-13 15:30", "2024-03-13 16:00"),
+        ("1-HOUR-LAST", "2024-03-13 09:30", "2024-03-13 10:30"),
+        ("15-SECOND-LAST", "2024-03-13 09:30", "2024-03-13 09:30:15"),
+    ],
+)
+def test_an_intraday_bar_closes_one_step_after_its_open(spec, label, close):
+    assert close_stamp(_ny(label).to_pydatetime(), spec, US_EQUITY_CLOSE) == _ny(close)
+
+
+def test_an_intraday_close_across_the_spring_change_is_one_step_of_real_time():
+    """01:00 EST + 1 hour is 03:00 EDT: the bar lasts an hour, not two."""
+    opened = _ny("2024-03-10 01:00")
+    closed = close_stamp(opened.to_pydatetime(), "1-HOUR-LAST", CME_CLOSE)
+    assert closed - opened == pd.Timedelta(hours=1)
+    assert pd.Timestamp(closed).tz_convert(NY).hour == 3
+
+
+@pytest.mark.parametrize(
+    ("rule", "label", "close"),
+    [
+        (US_EQUITY_CLOSE, "2024-03-15 00:00", "2024-03-15 16:00"),  # Friday, EDT
+        (US_EQUITY_CLOSE, "2024-01-05 00:00", "2024-01-05 16:00"),  # Friday, EST
+        (CME_CLOSE, "2024-03-11 00:00", "2024-03-11 17:00"),  # first Monday after DST
+        (FX_CLOSE, "2024-03-10 17:00", "2024-03-11 17:00"),  # Monday's bar opens Sunday
+    ],
+)
+def test_a_daily_bar_closes_at_its_session_close_on_the_new_york_wall_clock(rule, label, close):
+    assert close_stamp(_ny(label).to_pydatetime(), "1-DAY-LAST", rule) == _ny(close)
+
+
+def test_a_crypto_daily_bar_closes_at_the_next_utc_midnight():
+    opened = datetime(2024, 3, 10, tzinfo=timezone.utc)
+    assert close_stamp(opened, "1-DAY-LAST", UTC_DAY_CLOSE) == datetime(
+        2024, 3, 11, tzinfo=timezone.utc
+    )
+
+
+def test_the_series_form_keeps_missing_stamps_missing():
+    opens = pd.Series([_ny("2024-03-13 09:30"), pd.NaT], dtype="datetime64[ns, UTC]")
+    closed = close_stamps(opens, "1-MINUTE-LAST", US_EQUITY_CLOSE)
+    assert closed.iloc[0] == _ny("2024-03-13 09:31")
+    assert pd.isna(closed.iloc[1])
+    daily = close_stamps(opens, "1-DAY-LAST", US_EQUITY_CLOSE)
+    assert pd.isna(daily.iloc[1])
+
+
+def test_the_nanosecond_form_matches_the_datetime_form():
+    opened = _ny("2024-03-13 00:00")
+    assert close_ns(opened.value, "1-DAY-LAST", US_EQUITY_CLOSE) == _ny("2024-03-13 16:00").value
+    assert close_ns(opened.value, "1-MINUTE", US_EQUITY_CLOSE) == opened.value + 60_000_000_000
+
+
+def test_a_naive_open_is_read_as_utc():
+    assert close_stamp(datetime(2024, 3, 13, 14, 30), "1-MINUTE", US_EQUITY_CLOSE) == datetime(
+        2024, 3, 13, 14, 31, tzinfo=timezone.utc
+    )
+
+
+@pytest.mark.parametrize("spec", ["1-WEEK-LAST", "2-DAY-LAST", "1-MONTH-LAST", "100-TICK-LAST"])
+def test_bars_no_importer_writes_have_no_rule(spec):
+    with pytest.raises(ValueError, match="no close-stamp rule"):
+        bar_step(spec)
+
+
+def test_a_malformed_spec_is_refused():
+    with pytest.raises(ValueError, match="not a bar specification"):
+        bar_step("MINUTE")
+
+
+def test_the_module_does_not_load_nautilus():
+    """The import re-run classifier uses these rules before any parser runs."""
+    code = "import sys, src.services.bar_timestamps; print('nautilus_trader' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"
