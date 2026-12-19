@@ -26,6 +26,7 @@ from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.instruments import CurrencyPair
 from nautilus_trader.model.objects import Price, Quantity
 
+from src.services.bar_timestamps import UTC_DAY_CLOSE, close_ns
 from src.services.crypto.coin_specs import QUOTE_CURRENCY, CoinSpec, coin_names, get_coin_spec
 from src.services.crypto.instrument_builder import build_crypto_pair
 from src.services.exceptions import DataNotFoundError, KrakenSpotRequestError
@@ -134,7 +135,11 @@ def spot_bars(
     price_precision: int,
     size_precision: int = SIZE_PRECISION,
 ) -> list[Bar]:
-    """Committed rows ``[time, o, h, l, c, vwap, volume, count]`` inside ``[start, end]``."""
+    """Committed rows ``[time, o, h, l, c, vwap, volume, count]`` inside ``[start, end]``.
+
+    A row's ``time`` is its candle's open (it selects the rows); the bar is stamped at its
+    close, ``ts_event == ts_init == open + interval`` (:mod:`src.services.bar_timestamps`).
+    """
     step = "-".join(bar_type_spec.upper().split("-")[:2])
     bar_type = BarType.from_str(f"{instrument_id}-{step}-LAST-EXTERNAL")
     lo, hi = int(start.timestamp()), int(end.timestamp())
@@ -142,7 +147,7 @@ def spot_bars(
     for t, o, h, low, c, _vwap, volume, _count in rows:
         if int(t) > last or not lo <= int(t) <= hi:  # `last` is the newest committed candle
             continue
-        ts = int(t) * 1_000_000_000
+        ts = close_ns(int(t) * 1_000_000_000, step, UTC_DAY_CLOSE)
         o, h, low, c = (Price.from_str(_quantized(v, price_precision)) for v in (o, h, low, c))
         size = Quantity.from_str(_quantized(volume, size_precision))
         bars.append(Bar(bar_type, o, h, low, c, size, ts, ts))

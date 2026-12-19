@@ -1,16 +1,28 @@
-"""CSV data loading service for Parquet catalog."""
+"""CSV data loading service for Parquet catalog.
+
+Bars are stored at their close (``ts_event == ts_init == close``,
+:mod:`src.services.bar_timestamps`). By default a row's ``timestamp`` is read as the bar's
+open, the usual vendor label, and shifted to the close: an intraday bar by its step, a daily
+bar to the end of its labelled UTC day (``D+1 00:00 UTC``; a naive timestamp is UTC). A file
+whose timestamps already are bar closes is loaded with ``bar_timestamp="close"`` and stored
+unshifted, so it is never shifted twice.
+"""
 
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
 
 import pandas as pd
 import structlog
 from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.objects import Price, Quantity
 
+from src.services.bar_timestamps import UTC_DAY_CLOSE, bar_step, close_ns
 from src.services.data_catalog import DataCatalogService
+
+#: What a CSV row's ``timestamp`` labels: the bar's open (shifted to its close) or its close.
+BarTimestamp = Literal["open", "close"]
 
 logger = structlog.get_logger(__name__)
 
@@ -44,6 +56,7 @@ class CSVLoader:
         self,
         catalog_service: DataCatalogService | None = None,
         conflict_mode: str = "skip",
+        bar_timestamp: BarTimestamp = "open",
     ):
         """
         Initialize CSV loader.
@@ -54,6 +67,9 @@ class CSVLoader:
                 - 'skip': Skip existing data (default)
                 - 'overwrite': Delete existing data and rewrite
                 - 'merge': Merge with existing data
+            bar_timestamp: What the file's timestamps label: ``"open"`` (default; each bar
+                is stored at open + its step, a daily bar at the next UTC midnight) or
+                ``"close"`` (stored as written).
 
         Example:
             >>> loader = CSVLoader()
@@ -65,10 +81,14 @@ class CSVLoader:
             ... )
         """
         self.catalog_service = catalog_service or DataCatalogService()
+        if bar_timestamp not in ("open", "close"):
+            raise ValueError(f"bar_timestamp must be 'open' or 'close', got {bar_timestamp!r}")
         self.conflict_mode = conflict_mode
+        self.bar_timestamp = bar_timestamp
         logger.info(
             "csv_loader_initialized",
             conflict_mode=conflict_mode,
+            bar_timestamp=bar_timestamp,
         )
 
     async def load_file(
@@ -224,6 +244,8 @@ class CSVLoader:
         """
         bars: List[Bar] = []
         validation_errors: List[str] = []
+        if self.bar_timestamp == "open":
+            bar_step(bar_type_spec)  # refuse a spec with no close rule before any row
 
         # Reason: Create bar_type once for all rows
         instrument_id_str = f"{symbol}.{venue}"
@@ -242,9 +264,11 @@ class CSVLoader:
                     row, row_num
                 )
 
-                # Reason: Create Nautilus Bar object
-                # ts_event and ts_init are the same for historical data
-                ts_nanos = int(timestamp.timestamp() * 1e9)
+                # Reason: Create Nautilus Bar object, stamped at its close
+                # (ts_event == ts_init; see the module docstring)
+                ts_nanos = int(pd.Timestamp(timestamp).value)
+                if self.bar_timestamp == "open":
+                    ts_nanos = close_ns(ts_nanos, bar_type_spec, UTC_DAY_CLOSE)
 
                 bar = Bar(
                     bar_type=bar_type,

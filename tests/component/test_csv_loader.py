@@ -422,3 +422,53 @@ class TestCSVLoader:
 
         with pytest.raises(ValidationError, match="volume must be >= 0"):
             loader._validate_ohlcv(row, 1)
+
+
+def _one_row(timestamp: str) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "timestamp": [timestamp],
+            "open": [100.0],
+            "high": [101.0],
+            "low": [99.0],
+            "close": [100.5],
+            "volume": [1000],
+        }
+    )
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("spec", "mode", "stored"),
+    [
+        ("1-MINUTE-LAST", "open", "2024-01-02 14:31"),  # opens 14:30, stored at its close
+        ("1-HOUR-LAST", "open", "2024-01-02 15:30"),
+        ("1-DAY-LAST", "open", "2024-01-03 00:00"),  # the end of the labelled UTC day
+        ("1-MINUTE-LAST", "close", "2024-01-02 14:30"),  # already a close: never shifted
+        ("1-DAY-LAST", "close", "2024-01-02 14:30"),
+    ],
+)
+async def test_csv_bars_are_stored_at_their_close_and_never_shifted_twice(spec, mode, stored):
+    with patch("src.services.csv_loader.DataCatalogService"):
+        loader = CSVLoader(bar_timestamp=mode)
+    stamp = "2024-01-02 14:30:00" if spec != "1-DAY-LAST" or mode == "close" else "2024-01-02"
+    bars, errors = await loader._convert_to_bars(_one_row(stamp), "AAPL", "NASDAQ", spec)
+    assert errors == []
+    expected = pd.Timestamp(stored, tz="UTC")
+    assert bars[0].ts_event == bars[0].ts_init == expected.value
+    assert bars[0].open.as_double() == 100.0 and bars[0].close.as_double() == 100.5
+
+
+@pytest.mark.component
+def test_csv_loader_refuses_an_unknown_bar_timestamp():
+    with patch("src.services.csv_loader.DataCatalogService"):
+        with pytest.raises(ValueError, match="bar_timestamp"):
+            CSVLoader(bar_timestamp="middle")  # type: ignore[arg-type]
+
+
+@pytest.mark.component
+async def test_an_open_labelled_spec_with_no_close_rule_is_refused():
+    with patch("src.services.csv_loader.DataCatalogService"):
+        loader = CSVLoader()
+    with pytest.raises(ValueError, match="no close-stamp rule"):
+        await loader._convert_to_bars(_one_row("2024-01-02"), "AAPL", "NASDAQ", "1-WEEK-LAST")

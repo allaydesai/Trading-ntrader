@@ -117,12 +117,14 @@ class TestBars:
             end=datetime(2026, 11, 24, 23, tzinfo=timezone.utc),
             price_precision=4,
         )
+        # Rows 1..4 open inside the range; each bar is stamped at its close, one hour later.
         assert [b.ts_event // 10**9 for b in bars] == [
-            first + H,
             first + 2 * H,
             first + 3 * H,
             first + 4 * H,
+            first + 5 * H,
         ]
+        assert all(b.ts_event == b.ts_init for b in bars)
         assert str(bars[0].bar_type) == "BTC/USD.KRAKEN-1-HOUR-LAST-EXTERNAL"
         assert str(bars[0].close) == "59050.1000" and str(bars[0].volume) == "1.50000000"
 
@@ -238,4 +240,19 @@ def test_the_committed_candle_at_last_is_kept_and_the_open_one_dropped():
         end=NOW,
         price_precision=4,
     )
-    assert [b.ts_event // 10**9 for b in bars] == [rows[1][0]]
+    assert [b.ts_event // 10**9 for b in bars] == [rows[1][0] + H]  # its close
+
+
+def test_a_daily_candle_is_stamped_at_the_next_utc_midnight():
+    first = int(datetime(2026, 11, 20, tzinfo=timezone.utc).timestamp())
+    rows = [[first + i * 86_400, "1", "2", "0.5", "1.5", "1", "1.0", 3] for i in range(3)]
+    bars = spot_bars(
+        rows,
+        last=rows[1][0],
+        instrument_id="BTC/USD.KRAKEN",
+        bar_type_spec="1-DAY-LAST",
+        start=datetime(2026, 11, 20, tzinfo=timezone.utc),
+        end=NOW,
+        price_precision=4,
+    )
+    assert [b.ts_init // 10**9 for b in bars] == [first + 86_400, first + 2 * 86_400]

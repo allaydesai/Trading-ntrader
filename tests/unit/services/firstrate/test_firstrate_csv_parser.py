@@ -3,6 +3,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.identifiers import InstrumentId
@@ -113,18 +114,18 @@ class TestFirstRateCsvParserDaily:
         assert str(bar.high) == "44.1444"
 
     def test_timestamps_are_nanoseconds_utc(self, parser, instrument_id, daily_bar_type, tmp_path):
-        """Daily ts is interpreted as midnight ET → converted to UTC.
+        """A daily row is stored at its session close, 16:00 ET, in UTC.
 
-        FirstRate CSV daily timestamps are local-time midnight in
-        America/New_York. 2020-01-02 (winter, EST = UTC-5) → midnight ET
-        = 05:00 UTC = 1577941200 seconds since epoch.
+        FirstRate CSV daily rows are dated in America/New_York and cover the
+        09:30-16:00 session. 2020-01-02 (winter, EST = UTC-5) closes at
+        16:00 EST = 21:00 UTC = 1577998800 seconds since epoch.
         """
         lines = ["2020-01-02,100.00,105.00,99.00,103.00,1000"]
         f = _write_csv(tmp_path, "SPY.txt", lines)
         bars = parser.parse_file(f, instrument_id, daily_bar_type)
         bar = bars[0]
-        # 2020-01-02 00:00:00 EST = 2020-01-02 05:00:00 UTC = 1577941200 s
-        expected_ns = 1577941200 * 1_000_000_000
+        # 2020-01-02 16:00:00 EST = 2020-01-02 21:00:00 UTC = 1577998800 s
+        expected_ns = 1577998800 * 1_000_000_000
         assert bar.ts_init == expected_ns
         assert bar.ts_event == expected_ns
 
@@ -224,27 +225,30 @@ class TestFirstRateCsvParserTimezone:
     ``2018-07-16 09:30:00`` is 09:30 EDT (= 13:30 UTC). The previous
     parser stamped these as 09:30 UTC, shifting every bar by 4–5 hours
     and silently breaking IBKR-vs-FirstRate parity comparisons.
+
+    The label is the bar's open; the 1-minute bar is stored at its close,
+    one minute later (``src.services.bar_timestamps``).
     """
 
     def test_winter_intraday_uses_est_offset(
         self, parser, instrument_id, intraday_bar_type, tmp_path
     ):
-        """09:30 ET in EST winter = 14:30 UTC (UTC-5)."""
+        """09:30 ET in EST winter = 14:30 UTC (UTC-5), closing 14:31 UTC."""
         lines = ["2018-01-16 09:30:00,44.4775,44.5375,44.4075,44.4350,3081124"]
         f = _write_csv(tmp_path, "AAPL.txt", lines)
         bars = parser.parse_file(f, instrument_id, intraday_bar_type)
-        # 2018-01-16 14:30:00 UTC = 1516113000 seconds
-        assert bars[0].ts_event == 1516113000 * 1_000_000_000
+        # 2018-01-16 14:30:00 UTC = 1516113000 seconds; the bar closes 60 s later
+        assert bars[0].ts_event == (1516113000 + 60) * 1_000_000_000
 
     def test_summer_intraday_uses_edt_offset(
         self, parser, instrument_id, intraday_bar_type, tmp_path
     ):
-        """09:30 ET in EDT summer = 13:30 UTC (UTC-4)."""
+        """09:30 ET in EDT summer = 13:30 UTC (UTC-4), closing 13:31 UTC."""
         lines = ["2018-07-16 09:30:00,46.51,46.52,46.50,46.51,1234567"]
         f = _write_csv(tmp_path, "AAPL.txt", lines)
         bars = parser.parse_file(f, instrument_id, intraday_bar_type)
         # 2018-07-16 13:30:00 UTC = 1531747800 seconds
-        assert bars[0].ts_event == 1531747800 * 1_000_000_000
+        assert bars[0].ts_event == (1531747800 + 60) * 1_000_000_000
 
     def test_post_spring_forward_monday_uses_edt(
         self, parser, instrument_id, intraday_bar_type, tmp_path
@@ -262,17 +266,17 @@ class TestFirstRateCsvParserTimezone:
         f = _write_csv(tmp_path, "AAPL.txt", lines)
         bars = parser.parse_file(f, instrument_id, intraday_bar_type)
         # 2018-03-12 09:30 EDT = 13:30 UTC = 1520861400 seconds
-        assert bars[0].ts_event == 1520861400 * 1_000_000_000
+        assert bars[0].ts_event == (1520861400 + 60) * 1_000_000_000
 
     def test_recent_data_matches_real_market_open(
         self, parser, instrument_id, intraday_bar_type, tmp_path
     ):
-        """A recent EDT 09:30 row maps to 13:30 UTC (matches IBKR)."""
+        """A recent EDT 09:30 row opens at 13:30 UTC (matches IBKR) and closes 13:31."""
         lines = ["2026-05-01 09:30:00,278.855,281.75,278.37,281.4,2813814"]
         f = _write_csv(tmp_path, "AAPL.txt", lines)
         bars = parser.parse_file(f, instrument_id, intraday_bar_type)
         # 2026-05-01 09:30 EDT = 13:30 UTC = 1777642200 seconds
-        assert bars[0].ts_event == 1777642200 * 1_000_000_000
+        assert bars[0].ts_event == bars[0].ts_init == (1777642200 + 60) * 1_000_000_000
 
 
 # ---------------------------------------------------------------------------
@@ -458,3 +462,41 @@ class TestFirstRateCsvParserMapInstrumentId:
         iid = parser.map_instrument_id("SPY", "1-DAY-LAST")
         assert isinstance(iid, InstrumentId)
         assert "SPY" in str(iid)
+
+
+@pytest.mark.unit
+class TestFirstRateCsvParserCloseStamps:
+    """Bars are stored at their close with unchanged OHLCV (``src.services.bar_timestamps``)."""
+
+    @pytest.mark.parametrize(
+        ("spec", "close_utc"),
+        [
+            ("1-MINUTE-LAST", "2024-03-13 13:31"),
+            ("5-MINUTE-LAST", "2024-03-13 13:35"),
+            ("30-MINUTE-LAST", "2024-03-13 14:00"),
+            ("1-HOUR-LAST", "2024-03-13 14:30"),
+        ],
+    )
+    def test_an_intraday_bar_closes_one_step_after_its_label(
+        self, parser, instrument_id, tmp_path, spec, close_utc
+    ):
+        lines = ["2024-03-13 09:30:00,517.11,517.12,515.95,516.08,1000"]
+        f = _write_csv(tmp_path, "SPY.txt", lines)
+        bar_type = BarType.from_str(f"SPY.ARCA-{spec}-EXTERNAL")
+        (bar,) = parser.parse_file(f, instrument_id, bar_type)
+        expected = pd.Timestamp(close_utc, tz="UTC").value
+        assert bar.ts_event == bar.ts_init == expected
+        assert (str(bar.open), str(bar.high), str(bar.low), str(bar.close)) == (
+            "517.11",
+            "517.12",
+            "515.95",
+            "516.08",
+        )
+        assert int(bar.volume) == 1000
+
+    def test_a_summer_daily_bar_closes_at_16_00_edt(
+        self, parser, instrument_id, daily_bar_type, tmp_path
+    ):
+        f = _write_csv(tmp_path, "SPY.txt", ["2024-03-13,517.11,517.29,514.49,515.97,1000"])
+        (bar,) = parser.parse_file(f, instrument_id, daily_bar_type)
+        assert bar.ts_init == pd.Timestamp("2024-03-13 20:00", tz="UTC").value
