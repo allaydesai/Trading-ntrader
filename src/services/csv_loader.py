@@ -27,6 +27,37 @@ BarTimestamp = Literal["open", "close"]
 logger = structlog.get_logger(__name__)
 
 
+def checked_bar_timestamp(value: str, bar_type_spec: str | None = None) -> BarTimestamp:
+    """``value`` as a :data:`BarTimestamp`; an ``"open"`` label needs a spec with a close rule.
+
+    Raises:
+        ValueError: ``value`` is neither ``"open"`` nor ``"close"``, or the spec has no rule.
+    """
+    label = value.lower()
+    if label not in ("open", "close"):
+        raise ValueError(f"bar_timestamp must be 'open' or 'close', got {value!r}")
+    if label == "open" and bar_type_spec is not None:
+        bar_step(bar_type_spec)  # refuse a spec with no close rule before any row
+    return "open" if label == "open" else "close"
+
+
+def stored_ns(timestamp: datetime, bar_type_spec: str, bar_timestamp: BarTimestamp) -> int:
+    """The UTC nanoseconds a row is stored at: its bar's close (module docstring)."""
+    ns = int(pd.Timestamp(timestamp).value)
+    return close_ns(ns, bar_type_spec, UTC_DAY_CLOSE) if bar_timestamp == "open" else ns
+
+
+def _date_range(bars: List[Bar]) -> str:
+    """``"YYYY-MM-DD HH:MM to YYYY-MM-DD HH:MM"`` (UTC) of ``bars``; ``"N/A"`` when empty."""
+    if not bars:
+        return "N/A"
+    start_ts = min(bar.ts_event for bar in bars)
+    end_ts = max(bar.ts_event for bar in bars)
+    start_dt = datetime.fromtimestamp(start_ts / 1e9, tz=timezone.utc)
+    end_dt = datetime.fromtimestamp(end_ts / 1e9, tz=timezone.utc)
+    return f"{start_dt.strftime('%Y-%m-%d %H:%M')} to {end_dt.strftime('%Y-%m-%d %H:%M')}"
+
+
 class ValidationError(Exception):
     """CSV validation error with row number context."""
 
@@ -56,7 +87,7 @@ class CSVLoader:
         self,
         catalog_service: DataCatalogService | None = None,
         conflict_mode: str = "skip",
-        bar_timestamp: BarTimestamp = "open",
+        bar_timestamp: str = "open",
     ):
         """
         Initialize CSV loader.
@@ -81,10 +112,8 @@ class CSVLoader:
             ... )
         """
         self.catalog_service = catalog_service or DataCatalogService()
-        if bar_timestamp not in ("open", "close"):
-            raise ValueError(f"bar_timestamp must be 'open' or 'close', got {bar_timestamp!r}")
         self.conflict_mode = conflict_mode
-        self.bar_timestamp = bar_timestamp
+        self.bar_timestamp = checked_bar_timestamp(bar_timestamp)
         logger.info(
             "csv_loader_initialized",
             conflict_mode=conflict_mode,
@@ -177,16 +206,7 @@ class CSVLoader:
         )
         total_size_kb = sum(f.stat().st_size for f in files) / 1024 if files else 0
 
-        # Get date range
-        date_range = "N/A"
-        if bars:
-            start_ts = min(bar.ts_event for bar in bars)
-            end_ts = max(bar.ts_event for bar in bars)
-            start_dt = datetime.fromtimestamp(start_ts / 1e9, tz=timezone.utc)
-            end_dt = datetime.fromtimestamp(end_ts / 1e9, tz=timezone.utc)
-            date_range = (
-                f"{start_dt.strftime('%Y-%m-%d %H:%M')} to {end_dt.strftime('%Y-%m-%d %H:%M')}"
-            )
+        date_range = _date_range(bars)
 
         result = {
             "file": str(file_path),
@@ -244,8 +264,7 @@ class CSVLoader:
         """
         bars: List[Bar] = []
         validation_errors: List[str] = []
-        if self.bar_timestamp == "open":
-            bar_step(bar_type_spec)  # refuse a spec with no close rule before any row
+        checked_bar_timestamp(self.bar_timestamp, bar_type_spec)
 
         # Reason: Create bar_type once for all rows
         instrument_id_str = f"{symbol}.{venue}"
@@ -266,9 +285,7 @@ class CSVLoader:
 
                 # Reason: Create Nautilus Bar object, stamped at its close
                 # (ts_event == ts_init; see the module docstring)
-                ts_nanos = int(pd.Timestamp(timestamp).value)
-                if self.bar_timestamp == "open":
-                    ts_nanos = close_ns(ts_nanos, bar_type_spec, UTC_DAY_CLOSE)
+                ts_nanos = stored_ns(timestamp, bar_type_spec, self.bar_timestamp)
 
                 bar = Bar(
                     bar_type=bar_type,

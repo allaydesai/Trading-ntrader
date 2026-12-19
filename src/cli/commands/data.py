@@ -81,10 +81,7 @@ def import_data(
                 # Load CSV file using new Parquet-based loader
                 from src.services.csv_loader import CSVLoader
 
-                loader = CSVLoader(
-                    conflict_mode=conflict_mode.lower(),
-                    bar_timestamp="close" if bar_timestamp.lower() == "close" else "open",
-                )
+                loader = CSVLoader(conflict_mode=conflict_mode.lower(), bar_timestamp=bar_timestamp)
                 result = await loader.load_file(
                     csv, symbol.upper(), venue.upper(), bar_type.upper()
                 )
