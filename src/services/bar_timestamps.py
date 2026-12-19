@@ -31,6 +31,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -78,6 +80,12 @@ def _aggregation(spec: str) -> tuple[int, str]:
     return int(parts[0]), parts[1]
 
 
+@lru_cache(maxsize=None)
+def _zone(name: str) -> ZoneInfo:
+    return ZoneInfo(name)
+
+
+@lru_cache(maxsize=256)
 def bar_step(spec: str) -> pd.Timedelta | None:
     """The duration of an intraday bar; ``None`` for a daily bar (closed by its session).
 
@@ -109,15 +117,24 @@ def close_stamps(opens: pd.Series, spec: str, daily: DailyClose) -> pd.Series:
 
 
 def close_stamp(open_: datetime, spec: str, daily: DailyClose) -> datetime:
-    """:func:`close_stamps` for one tz-aware open (a naive one is read as UTC)."""
-    stamp = pd.Timestamp(open_)
-    if stamp.tzinfo is None:
-        stamp = stamp.tz_localize(timezone.utc)
-    closed = close_stamps(pd.Series([stamp]), spec, daily).iloc[0]
-    return closed.to_pydatetime()
+    """:func:`close_stamps` for one tz-aware open (a naive one is read as UTC).
+
+    Scalar arithmetic, no pandas objects: the equity CSV parser calls it once per row.
+    """
+    stamp = open_ if open_.tzinfo is not None else open_.replace(tzinfo=timezone.utc)
+    step = bar_step(spec)
+    if step is not None:
+        return stamp + step.to_pytimedelta()
+    zone = _zone(daily.timezone)
+    wall = stamp.astimezone(zone).replace(tzinfo=None) + daily.offset.to_pytimedelta()
+    return wall.replace(tzinfo=zone).astimezone(timezone.utc)
 
 
 def close_ns(open_ns: int, spec: str, daily: DailyClose) -> int:
-    """:func:`close_stamps` for one UTC nanosecond open."""
-    opens = pd.Series(pd.to_datetime([open_ns], unit="ns", utc=True))
-    return int(close_stamps(opens, spec, daily).astype("int64").iloc[0])
+    """:func:`close_stamps` for one UTC nanosecond open (integer arithmetic intraday)."""
+    step = bar_step(spec)
+    if step is not None:
+        return open_ns + int(step.value)
+    seconds, rest = divmod(open_ns, 1_000_000_000)
+    opened = datetime.fromtimestamp(seconds, tz=timezone.utc)
+    return int(close_stamp(opened, spec, daily).timestamp()) * 1_000_000_000 + rest

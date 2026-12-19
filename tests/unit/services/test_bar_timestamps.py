@@ -106,3 +106,25 @@ def test_the_module_does_not_load_nautilus():
     code = "import sys, src.services.bar_timestamps; print('nautilus_trader' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
+
+
+@pytest.mark.parametrize("rule", [US_EQUITY_CLOSE, CME_CLOSE, FX_CLOSE, UTC_DAY_CLOSE])
+@pytest.mark.parametrize("spec", ["1-MINUTE-LAST", "1-HOUR-LAST", "1-DAY-LAST"])
+def test_the_scalar_forms_match_the_vectorised_one_across_dst(rule, spec):
+    """The per-row path (equity CSV parser, CSV loader) agrees with the chunked parsers'."""
+    opens = pd.Series(
+        pd.to_datetime(
+            [
+                "2024-03-08 05:00",  # 00:00 EST, the Friday before the spring change
+                "2024-03-10 06:00",  # Sunday 01:00 EST -> 03:00 EDT for an hourly bar
+                "2024-03-10 21:00",  # Sunday 17:00 EDT (an FX session open)
+                "2024-11-03 05:30",  # 01:30 EDT, first occurrence of the repeated hour
+                "2024-11-04 05:00",  # 00:00 EST, Monday after the fall change
+            ],
+            utc=True,
+        )
+    )
+    vectorised = close_stamps(opens, spec, rule)
+    for opened, expected in zip(opens, vectorised):
+        assert close_stamp(opened.to_pydatetime(), spec, rule) == expected
+        assert close_ns(opened.value, spec, rule) == expected.value
