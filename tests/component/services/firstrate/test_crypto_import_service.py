@@ -123,7 +123,10 @@ class TestFirstImport:
         assert {b.open.precision for b in bars} == {4}
         assert {b.volume.precision for b in bars} == {8}
         assert (str(bars[0].open), str(bars[3].volume)) == ("68000.1000", "3.12500000")
-        assert [b.ts_event for b in bars] == [_ns(f"2024-03-10T{h:02d}:00:00") for h in range(20)]
+        # Each hourly row is stored at its close, one hour after its UTC label.
+        assert [b.ts_event for b in bars] == [
+            _ns(f"2024-03-10T{h:02d}:00:00") for h in range(1, 21)
+        ]
 
     def test_catalog_row_populated_from_coin_spec(self, source, catalog_dir, metadata):
         _run(_service(catalog_dir, metadata), source)
@@ -138,8 +141,9 @@ class TestFirstImport:
         assert row.multiplier == Decimal("1")
         assert (row.contract_kind, row.roll_rule, row.expiry) == (None, None, None)
         assert row.bar_count_hourly == 20
-        assert row.date_range_start_hourly == datetime(2024, 3, 10, tzinfo=timezone.utc)
-        assert row.date_range_end_hourly == datetime(2024, 3, 10, 19, tzinfo=timezone.utc)
+        # Stored ends are bar closes (the first row opens 00:00, the last 19:00).
+        assert row.date_range_start_hourly == datetime(2024, 3, 10, 1, tzinfo=timezone.utc)
+        assert row.date_range_end_hourly == datetime(2024, 3, 10, 20, tzinfo=timezone.utc)
 
     def test_daily_warnings_and_midnight_stamps(self, source, catalog_dir, metadata):
         [result] = _run(_service(catalog_dir, metadata), source, "1-DAY-LAST")
@@ -154,7 +158,7 @@ class TestFirstImport:
         assert result.ohlc_flags == 0
         bars = _read_all(catalog_dir, SOL_DAY)
         assert str(bars[0].open) == "90.1234"
-        assert bars[0].ts_event == _ns("2026-03-19T00:00:00")
+        assert bars[0].ts_event == _ns("2026-03-20T00:00:00")  # the 2026-03-19 row's close
         assert metadata.rows[(CATALOG, "SOL")].nautilus_id == "SOL/USD.KRAKEN"
 
     def test_discovers_only_the_requested_timeframe(self, source, catalog_dir, metadata):

@@ -98,12 +98,12 @@ class TestImport:
             bar_types=["BTC/USD.KRAKEN-1-HOUR-LAST-EXTERNAL"]
         )
         assert len(bars) == 20
-        assert bars[0].ts_event == H0 * 10**9  # bar open, UTC
+        assert bars[0].ts_event == bars[0].ts_init == (H0 + 3600) * 10**9  # the open's close
         assert str(bars[0].open) == "68000.0000"  # spec precision 4
         assert str(bars[3].volume) == "3.10000000"  # float noise cut at 8 decimals
         row = metadata.rows[(CATALOG, "BTC")]
         assert row.nautilus_id == "BTC/USD.KRAKEN" and row.bar_count_hourly == 20
-        assert row.date_range_end_hourly == datetime(2024, 3, 10, 19, tzinfo=timezone.utc)
+        assert row.date_range_end_hourly == datetime(2024, 3, 10, 20, tzinfo=timezone.utc)
 
     def test_daily_sol_rounds_and_reports_it(self, source, catalog_dir):
         results = _run(_service(catalog_dir, FakeMetadataService()), source, "1-DAY-LAST")

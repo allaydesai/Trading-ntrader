@@ -63,8 +63,8 @@ class TestColumns:
         assert len(bars) == 2
         assert str(bars[1].close) == "7243.75"
         assert bars[1].volume.as_double() == 1732392
-        # Daily rows localize to midnight ET, like the equity parser (EDT -> 04:00 UTC).
-        assert bars[1].ts_event == _utc_ns("2026-04-30T04:00:00")
+        # A daily row is stored at the end of its CME trade date, 17:00 ET (EDT -> 21:00 UTC).
+        assert bars[1].ts_event == bars[1].ts_init == _utc_ns("2026-04-30T21:00:00")
 
     def test_six_and_seven_columns_mix(self, tmp_path):
         path = _write(
@@ -130,8 +130,8 @@ class TestTimestamps:
     def test_matches_equity_parser_conversion(self, tmp_path, wall_clock):
         path = _write(tmp_path, [f"{wall_clock},10,11,9,10,1"])
         bar = FirstRateFuturesParser().parse_file(path, ES_MIN.instrument_id, ES_MIN)[0]
-        expected = FirstRateCsvParser._parse_timestamp(wall_clock)
-        assert bar.ts_event == int(expected.timestamp()) * 1_000_000_000
+        expected = FirstRateCsvParser._parse_timestamp(wall_clock)  # the bar's open, in UTC
+        assert bar.ts_event == (int(expected.timestamp()) + 60) * 1_000_000_000  # its close
         assert bar.ts_init == bar.ts_event
 
     def test_globex_open_is_2200_utc_in_summer_2300_in_winter(self, tmp_path):
@@ -140,8 +140,9 @@ class TestTimestamps:
             ["2025-01-05 18:00:00,10,11,9,10,1", "2025-07-06 18:00:00,10,11,9,10,1"],
         )
         bars = FirstRateFuturesParser().parse_file(path, ES_MIN.instrument_id, ES_MIN)
+        # The 18:00 ET opening minute closes at 18:01 ET.
         assert [b.ts_event for b in bars] == sorted(
-            [_utc_ns("2025-01-05T23:00:00"), _utc_ns("2025-07-06T22:00:00")]
+            [_utc_ns("2025-01-05T23:01:00"), _utc_ns("2025-07-06T22:01:00")]
         )
 
 

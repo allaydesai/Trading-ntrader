@@ -439,7 +439,7 @@ def _install_parser_and_readback(
 
 
 def _force_bar_end_to_2025_01_15(bars_by_ticker: dict) -> None:
-    """Align the last bar's ``ts_init`` to 2025-01-15 UTC for every ticker.
+    """Align the last bar's ``ts_init`` to the 2025-01-15 close for every ticker.
 
     ``_make_bars`` produces 2020-dated bars, but our idempotent source
     CSVs end on 2025-01-15. After the first run, ``_upsert_metadata``
@@ -449,7 +449,8 @@ def _force_bar_end_to_2025_01_15(bars_by_ticker: dict) -> None:
     """
     from datetime import datetime, timezone
 
-    end_ts_ns = int(datetime(2025, 1, 15, tzinfo=timezone.utc).timestamp() * 1_000_000_000)
+    # A daily bar is stored at its 16:00 New York close: 2025-01-15 16:00 EST = 21:00 UTC.
+    end_ts_ns = int(datetime(2025, 1, 15, 21, tzinfo=timezone.utc).timestamp() * 1_000_000_000)
     for ticker in bars_by_ticker:
         bars_by_ticker[ticker][-1].ts_init = end_ts_ns
 
@@ -714,11 +715,12 @@ class TestEtfCatalogRoundTrip:
         assert len(spy_bars) == 2
         assert str(spy_bars[0].open) == "100.12"
         assert str(spy_bars[0].high) == "101.55"
-        # 09:30 ET on 2024-01-02 (EST, UTC-5) == 14:30 UTC.
+        # 09:30 ET on 2024-01-02 (EST, UTC-5) == 14:30 UTC opens the bar; stored at its
+        # 14:31 UTC close, with ts_event == ts_init.
         expected_ts = (
-            int(datetime(2024, 1, 2, 14, 30, tzinfo=timezone.utc).timestamp()) * 1_000_000_000
+            int(datetime(2024, 1, 2, 14, 31, tzinfo=timezone.utc).timestamp()) * 1_000_000_000
         )
-        assert spy_bars[0].ts_init == expected_ts
+        assert spy_bars[0].ts_init == spy_bars[0].ts_event == expected_ts
 
     def test_real_parser_drops_and_flags_invalid_row_end_to_end(
         self,

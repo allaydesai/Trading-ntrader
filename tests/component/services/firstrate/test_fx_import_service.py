@@ -158,7 +158,8 @@ class TestFirstImport:
         assert (row.currency, row.tick_size) == ("JPY", Decimal("0.005"))
         bars = _read_all(catalog_dir, JPY_DAY)
         assert str(bars[0].open) == "108.336"
-        assert bars[0].ts_event == 1388613600 * 1_000_000_000  # 2014-01-01 17:00 EST
+        # The 2014-01-02 row opens 2014-01-01 17:00 EST and is stored at its 2014-01-02 close.
+        assert bars[0].ts_event == (1388613600 + 86_400) * 1_000_000_000  # 17:00 EST
 
     def test_discovers_only_the_requested_timeframe(self, source, catalog_dir, metadata):
         assert _run(_service(catalog_dir, metadata), source, "5-MINUTE-MID") == []

@@ -28,6 +28,7 @@ pytestmark = pytest.mark.component
 BTC_HOUR = BarType.from_str("BTC/USD.KRAKEN-1-HOUR-LAST-EXTERNAL")
 BTC_MIN = BarType.from_str("BTC/USD.KRAKEN-1-MINUTE-LAST-EXTERNAL")
 BTC_DAY = BarType.from_str("BTC/USD.KRAKEN-1-DAY-LAST-EXTERNAL")
+HOUR_NS = 3_600_000_000_000
 SOL_DAY = BarType.from_str("SOL/USD.KRAKEN-1-DAY-LAST-EXTERNAL")
 
 
@@ -73,7 +74,8 @@ class TestRegistration:
 class TestRowShapes:
     def test_intraday_row(self, tmp_path):
         _, [bar] = _parse(tmp_path, ["2024-07-01 14:00:00,62000.5,62100,61950.25,62050,12.3456"])
-        assert bar.ts_event == bar.ts_init == _utc_ns("2024-07-01T14:00:00")
+        # The 14:00 UTC row opens the bar; it is stored at its 15:00 close.
+        assert bar.ts_event == bar.ts_init == _utc_ns("2024-07-01T15:00:00")
         assert (str(bar.open), str(bar.high), str(bar.low), str(bar.close)) == (
             "62000.5000",
             "62100.0000",
@@ -82,9 +84,9 @@ class TestRowShapes:
         )
         assert str(bar.volume) == "12.34560000"
 
-    def test_daily_row_opens_at_utc_midnight(self, tmp_path):
+    def test_daily_row_opens_at_utc_midnight_and_is_stored_at_the_next(self, tmp_path):
         _, [bar] = _parse(tmp_path, ["2026-05-01,78000,79000,77000,78500,14000.5"], BTC_DAY)
-        assert bar.ts_event == bar.ts_init == _utc_ns("2026-05-01T00:00:00")
+        assert bar.ts_event == bar.ts_init == _utc_ns("2026-05-02T00:00:00")
         assert str(bar.close) == "78500.0000"
 
 
@@ -92,7 +94,8 @@ class TestUtc:
     @pytest.mark.parametrize("dst_sunday", ["2024-03-10", "2024-11-03", "2021-03-14"])
     def test_us_dst_sunday_has_24_unshifted_hours(self, tmp_path, dst_sunday):
         _, bars = _parse(tmp_path, _hours(dst_sunday))
-        assert [b.ts_event for b in bars] == [
+        # 24 hourly bars, each stored one (UTC) hour after its label: no DST shift.
+        assert [b.ts_event - HOUR_NS for b in bars] == [
             _utc_ns(f"{dst_sunday}T{h:02d}:00:00") for h in range(24)
         ]
 
@@ -100,8 +103,8 @@ class TestUtc:
         rows = ["2025-01-05 09:30:00,1,1,1,1,1", "2025-07-06 09:30:00,1,1,1,1,1"]
         _, bars = _parse(tmp_path, rows)
         assert [b.ts_event for b in bars] == [
-            _utc_ns("2025-01-05T09:30:00"),
-            _utc_ns("2025-07-06T09:30:00"),
+            _utc_ns("2025-01-05T10:30:00"),
+            _utc_ns("2025-07-06T10:30:00"),
         ]
 
 
@@ -165,7 +168,8 @@ class TestAnomalies:
         ]
         parser = FirstRateCryptoParser(chunk_rows=2)
         list(parser.iter_chunks(_write(tmp_path, rows), BTC_HOUR))
-        assert parser.anomalies.whole_volume_from_ns == _utc_ns("2026-03-21T00:00:00")
+        # The bar opening 00:00 UTC, stored at its 01:00 close.
+        assert parser.anomalies.whole_volume_from_ns == _utc_ns("2026-03-21T01:00:00")
 
     def test_no_regime_when_the_last_bar_is_fractional(self, tmp_path):
         rows = ["2026-03-20 22:00:00,1,1,1,1,3", "2026-03-20 23:00:00,1,1,1,1,0.5"]
