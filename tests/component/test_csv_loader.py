@@ -443,7 +443,7 @@ def _one_row(timestamp: str) -> pd.DataFrame:
     [
         ("1-MINUTE-LAST", "open", "2024-01-02 14:31"),  # opens 14:30, stored at its close
         ("1-HOUR-LAST", "open", "2024-01-02 15:30"),
-        ("1-DAY-LAST", "open", "2024-01-03 00:00"),  # the end of the labelled UTC day
+        ("1-DAY-LAST", "open", "2024-01-02 23:59:59.999999"),  # the end of its UTC day
         ("1-MINUTE-LAST", "close", "2024-01-02 14:30"),  # already a close: never shifted
         ("1-DAY-LAST", "close", "2024-01-02 14:30"),
     ],
@@ -474,9 +474,8 @@ async def test_an_open_labelled_spec_with_no_close_rule_is_refused():
         await loader._convert_to_bars(_one_row("2024-01-02"), "AAPL", "NASDAQ", "1-WEEK-LAST")
 
 
-@pytest.mark.component
-async def test_overwrite_rebuilds_a_series_stored_at_its_opens(tmp_path):
-    """Re-importing the same file with ``overwrite`` replaces an open-stamped series whole."""
+def _catalog_with(tmp_path, stamps: list[int]):
+    """A real catalog holding 1-minute AAPL bars at ``stamps`` (price 100.00)."""
     from nautilus_trader.model.data import BarType
     from nautilus_trader.model.objects import Price, Quantity
 
@@ -484,17 +483,47 @@ async def test_overwrite_rebuilds_a_series_stored_at_its_opens(tmp_path):
 
     service = DataCatalogService(catalog_path=tmp_path / "catalog")
     bar_type = BarType.from_str("AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL")
-    opens = [pd.Timestamp(f"2024-01-02 14:3{m}", tz="UTC").value for m in range(3)]
     px = Price.from_str("100.00")
-    legacy = [Bar(bar_type, px, px, px, px, Quantity.from_int(1), t, t) for t in opens]
-    service.catalog.write_data(legacy)  # how the series was stored before close stamps
+    service.catalog.write_data(
+        [Bar(bar_type, px, px, px, px, Quantity.from_int(1), t, t) for t in stamps]
+    )
+    return service, str(bar_type)
 
+
+def _minute_csv(tmp_path, minutes: range):
     csv = tmp_path / "aapl.csv"
-    rows = [f"2024-01-02 14:3{m}:00,100,101,99,100.5,1000" for m in range(3)]
+    rows = [f"2024-01-02 14:3{m}:00,100,101,99,100.5,1000" for m in minutes]
     csv.write_text("timestamp,open,high,low,close,volume\n" + "\n".join(rows) + "\n")
-    loader = CSVLoader(catalog_service=service, conflict_mode="overwrite")
-    result = await loader.load_file(csv, "AAPL", "NASDAQ", "1-MINUTE-LAST")
+    return csv
+
+
+MINUTE = 60_000_000_000
+OPENS = [pd.Timestamp(f"2024-01-02 14:3{m}", tz="UTC").value for m in range(4)]
+
+
+@pytest.mark.component
+async def test_replace_rebuilds_a_series_stored_at_its_opens(tmp_path):
+    """Re-importing the same file with ``replace`` swaps an open-stamped series whole."""
+    service, bar_type = _catalog_with(tmp_path, OPENS[:3])  # stored before close stamps
+    loader = CSVLoader(catalog_service=service, conflict_mode="replace")
+
+    result = await loader.load_file(
+        _minute_csv(tmp_path, range(3)), "AAPL", "NASDAQ", "1-MINUTE-LAST"
+    )
 
     assert result["bars_written"] == 3
-    stored = service.catalog.bars(bar_types=[str(bar_type)])
-    assert [b.ts_init for b in stored] == [t + 60_000_000_000 for t in opens]  # closes only
+    stored = service.catalog.bars(bar_types=[bar_type])
+    assert [b.ts_init for b in stored] == [t + MINUTE for t in OPENS[:3]]  # closes only
+
+
+@pytest.mark.component
+async def test_a_partial_overwrite_keeps_the_close_stamped_bar_before_it(tmp_path):
+    """Overwriting rows 14:32-14:33 must not delete the 14:31 row's bar (closing 14:32)."""
+    service, bar_type = _catalog_with(tmp_path, [t + MINUTE for t in OPENS])  # close-stamped
+    loader = CSVLoader(catalog_service=service, conflict_mode="overwrite")
+
+    await loader.load_file(_minute_csv(tmp_path, range(2, 4)), "AAPL", "NASDAQ", "1-MINUTE-LAST")
+
+    stored = service.catalog.bars(bar_types=[bar_type])
+    assert [b.ts_init for b in stored] == [t + MINUTE for t in OPENS]
+    assert [b.close.as_double() for b in stored] == [100.0, 100.0, 100.5, 100.5]

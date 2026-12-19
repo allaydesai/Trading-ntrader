@@ -47,9 +47,10 @@ def data():
 )
 @click.option(
     "--conflict-mode",
-    type=click.Choice(["skip", "overwrite", "merge"], case_sensitive=False),
+    type=click.Choice(["skip", "overwrite", "merge", "replace"], case_sensitive=False),
     default="skip",
-    help="Conflict resolution: skip (default), overwrite, or merge",
+    help="Conflict resolution: skip (default), overwrite (the new bars' span), merge, or "
+    "replace (the whole series; rebuilds one imported before close stamps)",
 )
 @click.option(
     "--bar-timestamp",

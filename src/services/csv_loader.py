@@ -3,7 +3,8 @@
 Bars are stored at their close (``ts_event == ts_init == close``,
 :mod:`src.services.bar_timestamps`). By default a row's ``timestamp`` is read as the bar's
 open, the usual vendor label, and shifted to the close: an intraday bar by its step, a daily
-bar to the end of its labelled UTC day (``D+1 00:00 UTC``; a naive timestamp is UTC). A file
+bar to the last microsecond of its labelled UTC day (``D 23:59:59.999999 UTC``; a naive
+timestamp is UTC). A file
 whose timestamps already are bar closes is loaded with ``bar_timestamp="close"`` and stored
 unshifted, so it is never shifted twice.
 """
@@ -47,19 +48,17 @@ def stored_ns(timestamp: datetime, bar_type_spec: str, bar_timestamp: BarTimesta
     return close_ns(ns, bar_type_spec, UTC_DAY_CLOSE) if bar_timestamp == "open" else ns
 
 
-def overwrite_window(
-    bars: List[Bar], bar_type_spec: str, bar_timestamp: BarTimestamp
-) -> tuple[int, int]:
-    """``(start_ns, end_ns)`` of the stored bars an ``overwrite`` import replaces.
+def overwrite_window(bars: List[Bar], conflict_mode: str) -> tuple[int | None, int | None]:
+    """``(start_ns, end_ns)`` of the stored bars an import deletes before it writes.
 
-    From the first row's **open** for an open-labelled file, so a series stored at its opens
-    (imported before close stamps) is replaced whole by the same file, never left with its
-    first bar beside the close-stamped ones.
+    ``overwrite`` deletes the span the new bars cover, ``[first close, last close]``, and keeps
+    every bar outside it. ``replace`` deletes the whole series (``None`` bounds): the way to
+    rebuild a series stored at its opens before close stamps, whose bars no range can tell
+    apart from close-stamped ones (a previous bar's close is the next bar's open).
     """
-    start, end = min(b.ts_init for b in bars), max(b.ts_init for b in bars)
-    if bar_timestamp == "open":
-        start -= int((bar_step(bar_type_spec) or pd.Timedelta(days=1)).value)
-    return start, end
+    if conflict_mode == "replace":
+        return None, None
+    return min(b.ts_init for b in bars), max(b.ts_init for b in bars)
 
 
 def _date_range(bars: List[Bar]) -> str:
@@ -113,8 +112,9 @@ class CSVLoader:
                 - 'skip': Skip existing data (default)
                 - 'overwrite': Delete existing data and rewrite
                 - 'merge': Merge with existing data
+                - 'replace': Delete the whole existing series of this bar type, then write
             bar_timestamp: What the file's timestamps label: ``"open"`` (default; each bar
-                is stored at open + its step, a daily bar at the next UTC midnight) or
+                is stored at open + its step, a daily bar at the end of its UTC day) or
                 ``"close"`` (stored as written).
 
         Example:
@@ -470,10 +470,10 @@ class CSVLoader:
                 return [], len(bars)
             return bars, 0
 
-        elif self.conflict_mode == "overwrite":
-            # Reason: Delete existing data range before writing
+        elif self.conflict_mode in ("overwrite", "replace"):
+            # Reason: Delete existing data (range, or the whole series) before writing
             if bars:
-                start_ts, end_ts = overwrite_window(bars, bar_type_spec, self.bar_timestamp)
+                start_ts, end_ts = overwrite_window(bars, self.conflict_mode)
 
                 # Delete existing data of this bar type in this range
                 try:
