@@ -94,6 +94,14 @@ for timers, time-of-day cutoffs, session windows and mixed timeframes).
   never matches, so every such series is re-imported at its close; already close-stamped
   series are skipped. Intraday and mixed-timeframe results from before and after a rebuild
   are not comparable.
+  - A generic CSV series is rebuilt with `data import ... --conflict-mode overwrite` from the
+    same file: the overwrite window starts at the first row's open, so every open-stamped bar
+    is replaced. `skip` (the default) keeps the old series; `merge` would mix conventions.
+  - Edge case: the classifier cannot tell an open-stamped series from a close-stamped one
+    when the source file now ends exactly one bar earlier than the stored series (the new
+    last close equals the old last open). Check a rebuilt catalog's stamps (an ETF 1-minute
+    series has a 16:00 New York bar and no 09:30 one; daily bars sit at 16:00, not 00:00).
+- **Kraken REST** (`--data-source kraken`) returns the candles that close inside the window.
 
 ## Parquet Catalog
 
