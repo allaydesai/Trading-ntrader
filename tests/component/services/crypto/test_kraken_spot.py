@@ -117,16 +117,12 @@ class TestBars:
             end=datetime(2026, 11, 24, 23, tzinfo=timezone.utc),
             price_precision=4,
         )
-        # Rows 1..4 open inside the range; each bar is stamped at its close, one hour later.
-        assert [b.ts_event // 10**9 for b in bars] == [
-            first + 2 * H,
-            first + 3 * H,
-            first + 4 * H,
-            first + 5 * H,
-        ]
+        # Rows 0..4 close inside [01:00, 23:00] (row 5 is still open); each bar is stamped
+        # at its close, one hour after its row's time.
+        assert [b.ts_event // 10**9 for b in bars] == [first + k * H for k in range(1, 6)]
         assert all(b.ts_event == b.ts_init for b in bars)
         assert str(bars[0].bar_type) == "BTC/USD.KRAKEN-1-HOUR-LAST-EXTERNAL"
-        assert str(bars[0].close) == "59050.1000" and str(bars[0].volume) == "1.50000000"
+        assert str(bars[0].close) == "59050.0000" and str(bars[0].volume) == "1.50000000"
 
 
 class TestInstrument:
@@ -179,7 +175,7 @@ class TestFetch:
         assert len(bars) == 3 and str(pair.id) == "BTC/USD.KRAKEN" and is_crypto(pair)
         kwargs = market.get_ohlc.call_args.kwargs
         assert kwargs["pair"] == "XXBTZUSD" and kwargs["interval"] == 60
-        assert kwargs["since"] == first - 1
+        assert kwargs["since"] == first - H - 1  # one interval back: closes from `start`
         market.get_asset_pairs.assert_not_called()  # a spec coin needs no metadata call
 
     async def test_an_empty_range_is_data_not_found(self):
@@ -236,7 +232,7 @@ def test_the_committed_candle_at_last_is_kept_and_the_open_one_dropped():
         last=rows[1][0],
         instrument_id="BTC/USD.KRAKEN",
         bar_type_spec="1-HOUR-LAST",
-        start=datetime.fromtimestamp(rows[1][0], tz=timezone.utc),
+        start=datetime.fromtimestamp(rows[1][0] + H, tz=timezone.utc),  # `last`'s close
         end=NOW,
         price_precision=4,
     )
@@ -256,3 +252,19 @@ def test_a_daily_candle_is_stamped_at_the_next_utc_midnight():
         price_precision=4,
     )
     assert [b.ts_init // 10**9 for b in bars] == [first + 86_400, first + 2 * 86_400]
+
+
+def test_a_candle_closing_after_the_end_is_not_returned():
+    """An hourly range ending 02:00 UTC never holds the bar that closes at 03:00."""
+    first = int(datetime(2026, 11, 24, tzinfo=timezone.utc).timestamp())
+    rows = _rows(first, 6)
+    bars = spot_bars(
+        rows,
+        last=rows[-2][0],
+        instrument_id="BTC/USD.KRAKEN",
+        bar_type_spec="1-HOUR-LAST",
+        start=datetime(2026, 11, 24, tzinfo=timezone.utc),
+        end=datetime(2026, 11, 24, 2, tzinfo=timezone.utc),
+        price_precision=4,
+    )
+    assert [b.ts_init // 10**9 for b in bars] == [first + H, first + 2 * H]

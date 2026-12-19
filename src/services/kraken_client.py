@@ -204,7 +204,8 @@ class KrakenHistoricalClient:
                 self._market().get_ohlc,
                 pair=KrakenPairMapper.to_kraken_rest(user_pair),
                 interval=interval,
-                since=int(start.timestamp()) - 1,
+                # One interval back: the first bar *closing* at or after `start` opens then.
+                since=int(start.timestamp()) - interval * 60 - 1,
             )
         except KrakenConnectionError:
             raise

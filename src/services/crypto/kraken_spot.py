@@ -137,17 +137,19 @@ def spot_bars(
 ) -> list[Bar]:
     """Committed rows ``[time, o, h, l, c, vwap, volume, count]`` inside ``[start, end]``.
 
-    A row's ``time`` is its candle's open (it selects the rows); the bar is stamped at its
-    close, ``ts_event == ts_init == open + interval`` (:mod:`src.services.bar_timestamps`).
+    A row's ``time`` is its candle's open; the bar is stamped at its close,
+    ``ts_event == ts_init == open + interval`` (:mod:`src.services.bar_timestamps`), and a
+    row is kept when that close is inside ``[start, end]`` (a backtest never sees a bar that
+    closes after its end), like a catalog query on ``ts_init``.
     """
     step = "-".join(bar_type_spec.upper().split("-")[:2])
     bar_type = BarType.from_str(f"{instrument_id}-{step}-LAST-EXTERNAL")
-    lo, hi = int(start.timestamp()), int(end.timestamp())
+    lo, hi = int(start.timestamp()) * 10**9, int(end.timestamp()) * 10**9
     bars = []
     for t, o, h, low, c, _vwap, volume, _count in rows:
-        if int(t) > last or not lo <= int(t) <= hi:  # `last` is the newest committed candle
-            continue
         ts = close_ns(int(t) * 1_000_000_000, step, UTC_DAY_CLOSE)
+        if int(t) > last or not lo <= ts <= hi:  # `last` is the newest committed candle
+            continue
         o, h, low, c = (Price.from_str(_quantized(v, price_precision)) for v in (o, h, low, c))
         size = Quantity.from_str(_quantized(volume, size_precision))
         bars.append(Bar(bar_type, o, h, low, c, size, ts, ts))
