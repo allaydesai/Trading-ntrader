@@ -111,7 +111,8 @@ def crypto_warnings(parser: FirstRateCryptoParser, precision: int, out_of_order:
             f"(longest {found.longest_gap_bars} bars missing)"
         )
     if found.whole_volume_from_ns is not None:
-        since = from_ns(found.whole_volume_from_ns - found.step_ns)  # that bar's open
+        # That bar's open (to the microsecond: a daily bar closes 1 us before midnight).
+        since = from_ns(found.whole_volume_from_ns - found.step_ns + 1_000)
         warnings.append(
             f"volume is whole-coin from {since:%Y-%m-%d %H:%M} UTC ({parser.volume_note})"
         )

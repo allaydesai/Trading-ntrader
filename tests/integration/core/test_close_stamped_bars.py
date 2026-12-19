@@ -44,9 +44,12 @@ def _ny_ns(text: str) -> int:
     return int(pd.Timestamp(text, tz=NY).value)
 
 
-def _open_stamped(bars: list[Bar]) -> list[Bar]:
-    """The same bars stamped at their open, as catalogs imported before close stamps hold."""
-    step = bars[1].ts_init - bars[0].ts_init
+def _open_stamped(bars: list[Bar], back: int | None = None) -> list[Bar]:
+    """The same bars stamped at their open, as catalogs imported before close stamps hold.
+
+    ``back`` is close minus open (default: the spacing of the bars, an intraday step).
+    """
+    step = back if back is not None else bars[1].ts_init - bars[0].ts_init
     return [
         Bar(
             b.bar_type, b.open, b.high, b.low, b.close, b.volume, b.ts_init - step, b.ts_init - step
@@ -270,13 +273,15 @@ def test_crypto_weeks_from_imported_daily_bars_run_monday_to_sunday(tmp_path):
     bar_type = BarType.from_str(f"{instrument.id}-1-DAY-LAST-EXTERNAL")
     rows = _crypto_rows("2024-03-04", 15)  # Mon 4 Mar .. Mon 18 Mar
     bars = _parse(tmp_path, "BTC_full_1day.txt", rows, bar_type, FirstRateCryptoParser())
-    assert bars[6].ts_init == pd.Timestamp("2024-03-11", tz="UTC").value  # Sunday's close
+    # Sunday's close: the last microsecond of Sunday, just before the week boundary.
+    assert bars[6].ts_init == pd.Timestamp("2024-03-11", tz="UTC").value - 1_000
     weekly = f"{instrument.id}-1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL"
 
     weeks = _engine(instrument, bars, RecorderConfig(bar_types=(weekly,))).of(weekly)
     assert weeks[0].open == bars[0].open  # Monday 4 Mar ...
-    assert weeks[0].close == bars[6].close  # ... to Sunday 10 Mar, closing on the boundary
+    assert weeks[0].close == bars[6].close  # ... to Sunday 10 Mar
     assert weeks[1].open == bars[7].open  # the next week starts with Monday 11 Mar
 
-    folded = _engine(instrument, _open_stamped(bars), RecorderConfig(bar_types=(weekly,)))
+    opened = _open_stamped(bars, back=86_400 * 10**9 - 1_000)  # opens at UTC midnight
+    folded = _engine(instrument, opened, RecorderConfig(bar_types=(weekly,)))
     assert folded.of(weekly)[0].close == bars[7].close  # open stamps pull Monday back

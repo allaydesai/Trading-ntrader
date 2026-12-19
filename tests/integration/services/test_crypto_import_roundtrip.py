@@ -64,7 +64,8 @@ def _utc_ns(stamp: str) -> int:
 
 HOUR_NS = 3600 * 10**9
 #: Bar length per timeframe: a bar is stored at its close, open + this (a UTC day for daily).
-STEP_NS = {"1-HOUR-LAST": HOUR_NS, "1-DAY-LAST": 24 * HOUR_NS}
+#: A daily bar closes at the last microsecond of its UTC day.
+STEP_NS = {"1-HOUR-LAST": HOUR_NS, "1-DAY-LAST": 24 * HOUR_NS - 1_000}
 
 
 def _run_engine(instrument, bars) -> None:

@@ -12,11 +12,10 @@ any mix of timeframes. So the importers store ``ts_event = ts_init = close``:
   shrinks a bar).
 - **Daily** (``1-DAY``): close = the session close of the bar's trading date, a
   :class:`DailyClose` per asset class (US equities and ETFs 16:00 New York, CME futures and
-  spot FX 17:00 New York, crypto 00:00 UTC of the next day). Stamped there, Nautilus'
-  ``1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL`` aggregation folds Monday to Friday into one week:
-  every close falls inside its own week, after Monday 00:00 UTC and no later than the next
-  Monday 00:00 UTC (a bar stamped exactly on that boundary is processed before the week's
-  timer fires, so it closes the week it belongs to).
+  spot FX 17:00 New York, crypto the last microsecond of its UTC day). Stamped there,
+  Nautilus' ``1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL`` aggregation folds Monday to Friday (Monday
+  to Sunday for crypto) into one week: every close falls inside its own week, after Monday
+  00:00 UTC and before the next.
 
 The shift is applied once, by the parser, to a vendor's open label; it is never applied to
 bars that are already in a catalog, so a re-import cannot shift twice. Catalogs written before
@@ -35,6 +34,8 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 #: Intraday aggregations and the length of one step.
 _STEP = {
@@ -68,8 +69,11 @@ CME_CLOSE = DailyClose("America/New_York", pd.Timedelta(hours=17))
 #: Spot FX: the FX parser reads a daily row dated ``D`` as its session open ``D-1 17:00``
 #: New York; the session closes 24 wall-clock hours later, ``D 17:00``.
 FX_CLOSE = DailyClose("America/New_York", pd.Timedelta(days=1))
-#: Crypto (FirstRate and Kraken): a UTC day, ``D 00:00`` to ``D+1 00:00`` UTC.
-UTC_DAY_CLOSE = DailyClose("UTC", pd.Timedelta(days=1))
+#: Crypto (FirstRate and Kraken): a UTC day, ``D 00:00`` to ``D+1 00:00`` UTC, stamped at its
+#: last microsecond, ``D 23:59:59.999999``: the bar keeps its own calendar date, so a date-only
+#: backtest window (which ends at ``23:59:59.999999``) and daily reporting hold it on ``D``
+#: (Nautilus' IB adapter stamps day bars just before midnight for the same reason).
+UTC_DAY_CLOSE = DailyClose("UTC", pd.Timedelta(days=1) - pd.Timedelta(microseconds=1))
 
 
 def _aggregation(spec: str) -> tuple[int, str]:
@@ -121,7 +125,8 @@ def close_stamp(open_: datetime, spec: str, daily: DailyClose) -> datetime:
 
     Scalar arithmetic, no pandas objects: the equity CSV parser calls it once per row.
     """
-    stamp = open_ if open_.tzinfo is not None else open_.replace(tzinfo=timezone.utc)
+    # In UTC first: timedelta arithmetic on a New York datetime would follow the wall clock.
+    stamp = open_.astimezone(timezone.utc) if open_.tzinfo else open_.replace(tzinfo=timezone.utc)
     step = bar_step(spec)
     if step is not None:
         return stamp + step.to_pytimedelta()
@@ -137,4 +142,6 @@ def close_ns(open_ns: int, spec: str, daily: DailyClose) -> int:
         return open_ns + int(step.value)
     seconds, rest = divmod(open_ns, 1_000_000_000)
     opened = datetime.fromtimestamp(seconds, tz=timezone.utc)
-    return int(close_stamp(opened, spec, daily).timestamp()) * 1_000_000_000 + rest
+    elapsed = close_stamp(opened, spec, daily) - _EPOCH  # exact to the microsecond
+    whole = (elapsed.days * 86_400 + elapsed.seconds) * 1_000_000_000
+    return whole + elapsed.microseconds * 1_000 + rest

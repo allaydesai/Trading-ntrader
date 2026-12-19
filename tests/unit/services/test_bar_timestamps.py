@@ -62,11 +62,19 @@ def test_a_daily_bar_closes_at_its_session_close_on_the_new_york_wall_clock(rule
     assert close_stamp(_ny(label).to_pydatetime(), "1-DAY-LAST", rule) == _ny(close)
 
 
-def test_a_crypto_daily_bar_closes_at_the_next_utc_midnight():
+def test_a_crypto_daily_bar_closes_at_the_last_microsecond_of_its_utc_day():
+    """It keeps its own date: a date-only window ends at 23:59:59.999999 and holds it."""
     opened = datetime(2024, 3, 10, tzinfo=timezone.utc)
     assert close_stamp(opened, "1-DAY-LAST", UTC_DAY_CLOSE) == datetime(
-        2024, 3, 11, tzinfo=timezone.utc
+        2024, 3, 10, 23, 59, 59, 999999, tzinfo=timezone.utc
     )
+
+
+def test_a_new_york_aware_open_still_closes_one_step_of_real_time():
+    """01:00 EDT on the fall-back day + 1 hour is 01:00 EST, not 02:00 EST."""
+    opened = pd.Timestamp("2024-11-03 05:00", tz="UTC").tz_convert(NY).to_pydatetime()  # EDT
+    closed = close_stamp(opened, "1-HOUR-LAST", CME_CLOSE)
+    assert closed - opened == pd.Timedelta(hours=1)
 
 
 def test_the_series_form_keeps_missing_stamps_missing():

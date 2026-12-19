@@ -84,9 +84,9 @@ class TestRowShapes:
         )
         assert str(bar.volume) == "12.34560000"
 
-    def test_daily_row_opens_at_utc_midnight_and_is_stored_at_the_next(self, tmp_path):
+    def test_daily_row_opens_at_utc_midnight_and_closes_at_the_end_of_its_day(self, tmp_path):
         _, [bar] = _parse(tmp_path, ["2026-05-01,78000,79000,77000,78500,14000.5"], BTC_DAY)
-        assert bar.ts_event == bar.ts_init == _utc_ns("2026-05-02T00:00:00")
+        assert bar.ts_event == bar.ts_init == _utc_ns("2026-05-02T00:00:00") - 1_000
         assert str(bar.close) == "78500.0000"
 
 

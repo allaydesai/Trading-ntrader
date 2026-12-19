@@ -6,7 +6,8 @@ FirstRate series they are in **UTC** (FirstRate FAQ; confirmed against the data,
 section 0), so stamps are read as UTC with no localisation and no DST rules. The stamps are bar
 opens; a daily row dated ``D`` opens at ``D 00:00 UTC`` (decision C10). Bars are stored at
 their close (``ts_event == ts_init == close``, :mod:`src.services.bar_timestamps`): an
-intraday bar one step after its open, a daily bar dated ``D`` at ``D+1 00:00 UTC``.
+intraday bar one step after its open, a daily bar dated ``D`` at ``D 23:59:59.999999 UTC``
+(the last microsecond of its UTC day).
 
 Every price is emitted at the coin spec's ``price_precision`` (4), padded or rounded
 half-even on the decimal value (the FX :func:`quantize_ties`); rows whose prices moved by more

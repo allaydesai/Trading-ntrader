@@ -158,7 +158,7 @@ class TestFirstImport:
         assert result.ohlc_flags == 0
         bars = _read_all(catalog_dir, SOL_DAY)
         assert str(bars[0].open) == "90.1234"
-        assert bars[0].ts_event == _ns("2026-03-20T00:00:00")  # the 2026-03-19 row's close
+        assert bars[0].ts_event == _ns("2026-03-20T00:00:00") - 1_000  # the end of 2026-03-19
         assert metadata.rows[(CATALOG, "SOL")].nautilus_id == "SOL/USD.KRAKEN"
 
     def test_discovers_only_the_requested_timeframe(self, source, catalog_dir, metadata):

@@ -239,7 +239,7 @@ def test_the_committed_candle_at_last_is_kept_and_the_open_one_dropped():
     assert [b.ts_event // 10**9 for b in bars] == [rows[1][0] + H]  # its close
 
 
-def test_a_daily_candle_is_stamped_at_the_next_utc_midnight():
+def test_a_daily_candle_is_stamped_at_the_end_of_its_utc_day():
     first = int(datetime(2026, 11, 20, tzinfo=timezone.utc).timestamp())
     rows = [[first + i * 86_400, "1", "2", "0.5", "1.5", "1", "1.0", 3] for i in range(3)]
     bars = spot_bars(
@@ -251,7 +251,8 @@ def test_a_daily_candle_is_stamped_at_the_next_utc_midnight():
         end=NOW,
         price_precision=4,
     )
-    assert [b.ts_init // 10**9 for b in bars] == [first + 86_400, first + 2 * 86_400]
+    # Each closes at the last microsecond of its own UTC day.
+    assert [b.ts_init for b in bars] == [(first + k * 86_400) * 10**9 - 1_000 for k in (1, 2)]
 
 
 def test_a_candle_closing_after_the_end_is_not_returned():
