@@ -33,6 +33,7 @@ from nautilus_trader.model.data import Bar, BarType
 
 from src.db.models.catalog_instrument import CatalogInstrument
 from src.models.catalog import AssetClass, ImportResult
+from src.services.bar_timestamps import CME_CLOSE, DailyClose
 from src.services.firstrate.coverage import earliest_start, from_ns, start_field_for_timeframe
 from src.services.firstrate.import_service import (
     _TIMEFRAME_END_FIELD_MAP,
@@ -256,6 +257,8 @@ def discover_futures_files(source_dir: Path) -> list[Path]:
 
 class FuturesImportService(ImportService):
     """Chunked, spec-driven variant of :class:`ImportService` for ``AssetClass.FUTURES``."""
+
+    daily_close: DailyClose = CME_CLOSE
 
     def __init__(
         self,

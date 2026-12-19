@@ -14,6 +14,7 @@ import structlog
 from nautilus_trader.model.data import Bar, BarType
 
 from src.models.catalog import AssetClass, ImportResult
+from src.services.bar_timestamps import US_EQUITY_CLOSE, DailyClose, close_stamp
 from src.services.firstrate.catalog_manager import CatalogManager
 from src.services.firstrate.coverage import (
     earliest_start,
@@ -104,6 +105,9 @@ class ImportService:
             2.4 AC4). ``None`` (the default) disables resolution — the Phase-1
             stocks path and existing call sites pass nothing and are unaffected.
     """
+
+    #: Session close of a daily bar; the parser's (``FirstRateCsvParser.daily_close``).
+    daily_close: DailyClose = US_EQUITY_CLOSE
 
     def __init__(
         self,
@@ -491,9 +495,9 @@ class ImportService:
 
         Looks up the existing :class:`CatalogInstrument` row and compares its
         ``date_range_end`` / ``bar_count_<timeframe>`` fields against the
-        source CSV's max date (via :func:`compute_source_last_date`). Day-
-        granularity comparison avoids hour/minute drift when daily bars are
-        stored with an implicit midnight UTC.
+        close of the source CSV's latest row (its label, via
+        :func:`compute_source_last_date`, is the bar open; the parser stores the bar at
+        its close, :mod:`src.services.bar_timestamps`).
 
         Decisions:
 
@@ -505,11 +509,11 @@ class ImportService:
         - Source probe returns ``None`` (empty / malformed source): ``"new"``
           so the real import path fails loudly with "No bars parsed from file"
           instead of silently skipping.
-        - For ``DAY`` aggregation, comparison is at day-granularity (daily
-          bars store an implicit midnight UTC ``ts_init``). For intraday
-          aggregations (``HOUR`` / ``MINUTE``), comparison is at full
-          datetime precision so an afternoon re-run of a morning import
-          does not silently skip the new bars.
+        - The comparison is at full datetime precision for every timeframe,
+          so an afternoon re-run of a morning import does not silently skip
+          the new bars, and a series imported before bars were close-stamped
+          (its stored end is the last bar's open) never matches and is
+          re-imported at its close.
         - Source < metadata: ``"reimported"`` with a structured warning —
           stale metadata should never mask a source regression.
         - Source == metadata: ``"skipped"``.
@@ -558,7 +562,6 @@ class ImportService:
         # last bar and made every coarser timeframe re-import on each run).
         end_field = _date_range_end_field_for_timeframe(timeframe)
         metadata_end = getattr(existing, end_field, None)
-        aggregation = timeframe.split("-")[1] if "-" in timeframe else "DAY"
         bar_count_field = _bar_count_field_for_timeframe(timeframe)
         bar_count = getattr(existing, bar_count_field, 0) or 0
 
@@ -569,19 +572,17 @@ class ImportService:
             self._log_classification(ticker, "new", metadata_end, None, timeframe)
             return "new"
 
-        source_last = compute_source_last_date(file_path)
+        source_open = compute_source_last_date(file_path)
 
         # Empty / malformed source — let the real import path fail loudly.
-        if source_last is None:
+        if source_open is None:
             self._log_classification(ticker, "new", metadata_end, None, timeframe)
             return "new"
 
-        if aggregation == "DAY":
-            source_ref = source_last.date()
-            metadata_ref = metadata_end.date()
-        else:
-            source_ref = source_last
-            metadata_ref = metadata_end
+        # The stored end is the last bar's close; so is this.
+        source_last = close_stamp(source_open, timeframe, self.daily_close)
+        source_ref = source_last
+        metadata_ref = metadata_end
 
         if source_ref == metadata_ref:
             self._log_classification(ticker, "skipped", metadata_end, source_last, timeframe)

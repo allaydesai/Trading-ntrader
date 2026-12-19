@@ -31,6 +31,7 @@ from nautilus_trader.model.data import BarType
 
 from src.db.models.catalog_instrument import CatalogInstrument
 from src.models.catalog import AssetClass, ImportResult
+from src.services.bar_timestamps import UTC_DAY_CLOSE, DailyClose, close_stamp
 from src.services.crypto.coin_specs import CoinSpec, get_coin_spec
 from src.services.crypto.instrument_builder import (
     CRYPTO_ASSET_CLASS,
@@ -129,6 +130,7 @@ class CryptoImportService(FuturesImportService):
     """
 
     parser_class: type[FirstRateCryptoParser] = FirstRateCryptoParser
+    daily_close: DailyClose = UTC_DAY_CLOSE
 
     @staticmethod
     def _source_last(file_path: Path) -> datetime | None:
@@ -164,7 +166,7 @@ class CryptoImportService(FuturesImportService):
                 f"{file_path.name} has no readable bars; kept the {recorded} imported "
                 f"{timeframe} bars"
             )
-        if source_last != _as_utc(end):
+        if close_stamp(source_last, timeframe, self.daily_close) != _as_utc(end):
             logger.info("crypto_source_changed", ticker=ticker, timeframe=timeframe)
             return "reimported"
         catalog = self._catalog_manager.resolve_catalog(catalog_name)
