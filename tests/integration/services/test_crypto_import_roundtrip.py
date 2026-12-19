@@ -62,6 +62,11 @@ def _utc_ns(stamp: str) -> int:
     return int(datetime.strptime(stamp, fmt).replace(tzinfo=timezone.utc).timestamp()) * 10**9
 
 
+HOUR_NS = 3600 * 10**9
+#: Bar length per timeframe: a bar is stored at its close, open + this (a UTC day for daily).
+STEP_NS = {"1-HOUR-LAST": HOUR_NS, "1-DAY-LAST": 24 * HOUR_NS}
+
+
 def _run_engine(instrument, bars) -> None:
     engine = BacktestEngine(BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
     try:
@@ -102,7 +107,7 @@ def test_import_round_trip_and_engine_accepts_bars(tmp_path, case):
     bars = catalog.bars(bar_types=[f"{nautilus_id}-{timeframe}-EXTERNAL"])
     assert len(bars) == len(source)
     for bar, row in zip(bars, source):
-        assert bar.ts_init == bar.ts_event == _utc_ns(row[0])
+        assert bar.ts_init == bar.ts_event == _utc_ns(row[0]) + STEP_NS[timeframe]
         for price, raw in zip((bar.open, bar.high, bar.low, bar.close), row[1:5]):
             assert price.precision == 4
             assert price.as_decimal() == Decimal(raw).quantize(GRID, rounding=ROUND_HALF_EVEN)
@@ -124,8 +129,11 @@ def test_dst_sunday_keeps_24_utc_hours_and_anomalies_are_reported(tmp_path):
     _, _, results = _import(tmp_path, "1-HOUR-LAST")
     catalog = ParquetDataCatalog(str(tmp_path / "catalogs" / CATALOG))
     bars = catalog.bars(bar_types=["BTC/USD.KRAKEN-1-HOUR-LAST-EXTERNAL"])
-    sunday = [b for b in bars if _utc_ns("2024-03-10") <= b.ts_event < _utc_ns("2024-03-11")]
-    assert [b.ts_event for b in sunday] == [_utc_ns(f"2024-03-10 {h:02d}:00:00") for h in range(24)]
+    # The 24 hours that open on the Sunday close in (Sunday 00:00, Monday 00:00] UTC.
+    sunday = [b for b in bars if _utc_ns("2024-03-10") < b.ts_event <= _utc_ns("2024-03-11")]
+    assert [b.ts_event - HOUR_NS for b in sunday] == [
+        _utc_ns(f"2024-03-10 {h:02d}:00:00") for h in range(24)
+    ]
     warnings = results["BTC"].warnings
     assert "volume is whole-coin from 2026-03-21 00:00 UTC (FirstRate rounding)" in warnings
     # the four jumps between excerpt windows; the real 3- and 8-hour gaps stay under 10 bars

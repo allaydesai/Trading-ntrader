@@ -58,12 +58,13 @@ def _source_rows(name: str) -> list[list[str]]:
 
 
 def _expected_ns(row: list[str]) -> int:
-    """Bar open in UTC ns: intraday at the wall clock, daily at ``D-1 17:00`` New York."""
-    day = datetime.strptime(row[0], "%Y%m%d")
+    """Bar close in UTC ns: an hourly row an hour after its wall clock (in absolute time),
+    a daily row dated ``D`` at its session close, ``D 17:00`` New York."""
     if len(row) == 7:
         local = datetime.strptime(f"{row[0]} {row[1]}", "%Y%m%d %H:%M:%S")
-    else:
-        local = day - timedelta(days=1) + timedelta(hours=17)
+        opened = int(local.replace(tzinfo=NEW_YORK).timestamp())
+        return (opened + 3600) * 1_000_000_000
+    local = datetime.strptime(row[0], "%Y%m%d") + timedelta(hours=17)
     return int(local.replace(tzinfo=NEW_YORK).timestamp()) * 1_000_000_000
 
 
