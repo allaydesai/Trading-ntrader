@@ -511,3 +511,33 @@ class TestCoincidentTimeframes:
         model.register_bars([minute])
         model.register_bars([daily])
         assert model.open_at(equity.id, self.CLOSE) == Decimal("110.0")
+
+
+@pytest.mark.component
+class TestIbkrDailyStamp:
+    """IBKR daily bars close at ``D 23:59:59.999999999`` UTC: an equity one opened no earlier
+    than ``D 00:00`` UTC (its 09:30 New York open is later); other classes keep a full day."""
+
+    @staticmethod
+    def _opened(instrument, ts: int) -> int:
+        from nautilus_trader.model.data import BarType
+
+        bar_type = BarType.from_str(f"{instrument.id}-1-DAY-LAST-EXTERNAL")
+        model = GapAwareFillModel()
+        model.register_bars([SimpleNamespace(**{**vars(_bar(ts, 100.0)), "bar_type": bar_type})])
+        return model.opened_by(instrument, ts)
+
+    IB_CLOSE = pd.Timestamp("2024-03-11", tz="UTC").value + 86_400_000_000_000 - 1  # Mon
+
+    def test_an_ibkr_equity_daily_bar_opened_by_utc_midnight(self):
+        monday = pd.Timestamp("2024-03-11", tz="UTC").value
+        assert self._opened(_equity("0.01"), self.IB_CLOSE) == monday
+        # still no later than the real 09:30 New York open (13:30 UTC, EDT)
+        assert monday <= pd.Timestamp("2024-03-11 13:30", tz="UTC").value
+
+    def test_an_ibkr_futures_daily_bar_keeps_the_full_day(self):
+        """A CME trade date opened the evening before: UTC midnight is not a safe bound."""
+        from nautilus_trader.test_kit.providers import TestInstrumentProvider
+
+        future = TestInstrumentProvider.es_future(2024, 3)
+        assert self._opened(future, self.IB_CLOSE) == self.IB_CLOSE - 24 * HOUR

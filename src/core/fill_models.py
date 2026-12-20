@@ -359,11 +359,16 @@ def _daily_lead(instrument: Instrument, ts: int) -> int:
     """Close minus open of a daily bar stamped ``ts`` (see ``opened_by``).
 
     The session length applies only to a bar stamped at its session close (how the importers
-    stamp it); any other stamp takes a full day, the longest a daily bar runs.
+    stamp it). A US equity bar stamped one nanosecond before UTC midnight (the Nautilus IB
+    adapter's daily ``ts_init``) opened no earlier than that UTC day's 00:00: its 09:30 New
+    York open is later. Any other stamp takes a full day, the longest a daily bar runs (a CME
+    or FX trade date opens the evening before, so UTC midnight is no bound for them).
     """
     rule = _daily_rule(instrument)
     if rule is not None and at_session_close(ts, rule):
         return int(rule.session.value)
+    if rule is US_EQUITY_CLOSE and (ts + 1) % _DAY_NS == 0:
+        return _DAY_NS - 1
     return _DAY_NS
 
 

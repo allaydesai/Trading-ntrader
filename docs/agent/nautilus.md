@@ -195,8 +195,10 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
 - **Sent after the next bar opened:** bars are stamped at their close, so a bar opens before
   the engine reaches it. `GapAwareFillModel.opened_by` takes the open as one step before the
   close (intraday) or, for a daily bar stamped at its session close as the importers stamp
-  it, one session before (US equity 6h30m, CME 23h, FX 24h, crypto a UTC day). Any other
-  daily stamp (a generic CSV's end of UTC day, an open stamp) or instrument takes 24h. A next-open entry or cancel counts only when sent at or
+  it, one session before (US equity 6h30m, CME 23h, FX 24h, crypto a UTC day). A US equity
+  bar stamped like IBKR's daily bars (`D 23:59:59.999999999` UTC) opened by `D 00:00` UTC, so
+  a weekly entry at Monday 00:00 UTC fills at Monday's open. Any other daily stamp (a generic
+  CSV's end of UTC day, an open stamp) or instrument takes 24h. A next-open entry or cancel counts only when sent at or
   before that open: one a timer sends while the bar trades (a noon alert on a daily equity
   bar) is rejected, never filled at the bar's earlier open
   (`tests/integration/core/test_next_open_close_stamped.py`).

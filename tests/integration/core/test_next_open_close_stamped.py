@@ -190,3 +190,67 @@ def test_an_intraday_timer_entry_at_a_bar_open_fills_at_that_open(equity, half_h
     [fill] = strategy.fills
     assert fill.last_px == half_hours[1].open  # 110.00
     assert fill.ts_event == half_hours[1].ts_init == _ny_ns("2024-03-06 10:30")
+
+
+# --- IBKR-fetched daily bars: stamped one nanosecond before UTC midnight -----------------
+
+IB_DAY_END = pd.Timedelta(days=1) - pd.Timedelta(1, unit="ns")
+
+
+def _ib_daily(equity: Instrument, ohlc: list[tuple[float, float]], start: str) -> list[Bar]:
+    """Weekday daily bars stamped like the Nautilus IB adapter: ``D 23:59:59.999999999`` UTC."""
+    from nautilus_trader.model.objects import Price
+
+    bar_type = BarType.from_str(f"{equity.id}-1-DAY-LAST-EXTERNAL")
+    bars = []
+    for day, (o, c) in zip(pd.bdate_range(start, periods=len(ohlc), tz="UTC"), ohlc):
+        ts = int((day + IB_DAY_END).value)
+        bars.append(
+            Bar(
+                bar_type,
+                Price.from_str(f"{o:.2f}"),
+                Price.from_str(f"{max(o, c) + 0.5:.2f}"),
+                Price.from_str(f"{min(o, c) - 0.5:.2f}"),
+                Price.from_str(f"{c:.2f}"),
+                Quantity.from_int(1000),
+                ts,
+                ts,
+            )
+        )
+    return bars
+
+
+IB_WEEK_1 = [(100, 100.5), (101, 101.5), (102, 102.5), (103, 103.5), (104, 104.5)]
+IB_WEEK_2 = [(120, 120.5), (121, 121.5), (122, 122.5)]
+
+
+@pytest.mark.integration
+def test_a_weekly_entry_on_ibkr_daily_bars_fills_at_mondays_open(equity):
+    """Week 1 is Mon 4 - Fri 8 Mar 2024; the weekly bar fires Mon 11 Mar 00:00 UTC, before
+    Monday's session: its NEXT_OPEN entry fills at Monday's open (120.00), as on main."""
+    from tests.integration.core.test_next_open_entries import ProbeConfig
+    from tests.integration.core.test_next_open_entries import _run as run_probe
+
+    bars = _ib_daily(equity, IB_WEEK_1 + IB_WEEK_2, "2024-03-04")
+    weekly = f"{equity.id}-1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL"
+    engine, probe = run_probe(equity, bars, ProbeConfig(bar_type=weekly, signal_index=0))
+
+    assert probe.signal_bar is not None and probe.signal_bar.close == bars[4].close
+    monday = bars[5]
+    assert probe.entry_fill is not None
+    assert probe.entry_fill.last_px == monday.open
+    assert probe.entry_fill.ts_event == monday.ts_init
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_a_midday_timer_entry_on_ibkr_daily_bars_is_still_rejected(equity):
+    """Sent Wed 6 Mar 12:00 New York, while Wednesday trades: never Wednesday's 09:30 open."""
+    bars = _ib_daily(equity, IB_WEEK_1, "2024-03-04")
+    config = TimerEntryConfig(
+        bar_type=str(bars[0].bar_type), arm_index=1, alert_ns=_ny_ns("2024-03-06 12:00")
+    )
+    strategy = _run(equity, bars, config)
+
+    assert strategy.fills == []
+    assert len(strategy.rejections) == 1
