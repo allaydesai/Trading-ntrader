@@ -68,7 +68,14 @@ the weekly bar SHALL fill at the open of the following Monday's daily bar.
 On the gap-aware backtest venue, a `NEXT_OPEN` order SHALL fill at a bar's open only when it
 was sent at or before that open: one step before the bar's close stamp intraday; for a daily
 bar stamped at its session close, one session before it (US equity 6h30m, CME 23h, spot FX
-24h, crypto a UTC day); 24h for any other daily stamp or instrument. An order sent later SHALL be rejected, never filled at that open.
+24h, crypto a UTC day); `D 00:00` UTC for a US equity daily bar stamped like IBKR's
+(`D 23:59:59.999999999` UTC); 24h for any other daily stamp or instrument. An order sent
+later SHALL be rejected, never filled at that open.
+
+#### Scenario: weekly entry on IBKR-stamped equity daily bars
+- **WHEN** a weekly bar aggregated from IBKR-stamped equity daily bars fires at Monday 00:00
+  UTC and its strategy sends a `NEXT_OPEN` buy
+- **THEN** the buy fills at Monday's open, while one sent by a midday timer is rejected
 
 #### Scenario: noon timer on a daily equity bar
 - **WHEN** a time alert at 12:00 New York sends a `NEXT_OPEN` buy while that day's bar trades
