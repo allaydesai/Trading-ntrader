@@ -192,6 +192,13 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   next-open order released that way has no bar at the clock: it is **rejected** (never filled
   at N's close). Strategies using next-open orders should not run time alerts or
   internally aggregated bars that fire between their signal bar and the next bar.
+- **Sent after the next bar opened:** bars are stamped at their close, so a bar opens before
+  the engine reaches it. `GapAwareFillModel.opened_by` takes the open as one step before the
+  close (intraday) or one session before (daily: US equity 6h30m, CME 23h, FX 24h, crypto a
+  UTC day; any other instrument 24h). A next-open entry or cancel counts only when sent at or
+  before that open: one a timer sends while the bar trades (a noon alert on a daily equity
+  bar) is rejected, never filled at the bar's earlier open
+  (`tests/integration/core/test_next_open_close_stamped.py`).
 - **Cancelled signal:** `cancel_order` before N+1 is processed (on bar N, or from any handler
   at N's timestamp) ends the order `CANCELED` with no fill, whichever venue's bar drains the
   queue first. A cancel requested after N+1 has started (for example from another next-open
@@ -217,6 +224,8 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   (`docs/agent/data-pipeline.md`, "Bar timestamps"); a bar stamped at Monday 00:00 UTC (a
   crypto daily open in a catalog not yet rebuilt) is folded into the week that just closed,
   because Nautilus processes data before a timer at the same timestamp.
+  The weekly bar fires at Monday 00:00 UTC: an equity entry fills at Monday's 09:30 open; a
+  CME or FX entry is rejected (Monday's session opened on Sunday evening, before the order).
 
 Backtest only: IBKR does not read the tag. A live next-open entry needs a market-on-open time
 in force (not built).

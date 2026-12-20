@@ -54,26 +54,33 @@ class DailyClose:
         offset: Added to the row's wall-clock stamp to reach the session close. A FirstRate
             daily row reads as 00:00 of its date (the FX parser reads it as the session open,
             17:00 the day before), so the offset is that session's close from there.
+        session: How long the session runs to that close; ``close - session`` is the bar's
+            open. The gap-aware fill model uses it: a next-open order sent after the open
+            cannot fill at it.
     """
 
     timezone: str
     offset: pd.Timedelta
+    session: pd.Timedelta
 
 
 #: US stocks and ETFs: the regular session closes 16:00 New York (FirstRate daily bars are
 #: the 09:30-16:00 session). Early-close days still stamp 16:00: later than the close, never
 #: earlier.
-US_EQUITY_CLOSE = DailyClose("America/New_York", pd.Timedelta(hours=16))
+US_EQUITY_CLOSE = DailyClose(
+    "America/New_York", pd.Timedelta(hours=16), session=pd.Timedelta(hours=6, minutes=30)
+)
 #: CME futures: trade date ``D`` runs ``D-1 18:00`` to ``D 17:00`` New York.
-CME_CLOSE = DailyClose("America/New_York", pd.Timedelta(hours=17))
+CME_CLOSE = DailyClose("America/New_York", pd.Timedelta(hours=17), session=pd.Timedelta(hours=23))
 #: Spot FX: the FX parser reads a daily row dated ``D`` as its session open ``D-1 17:00``
 #: New York; the session closes 24 wall-clock hours later, ``D 17:00``.
-FX_CLOSE = DailyClose("America/New_York", pd.Timedelta(days=1))
+FX_CLOSE = DailyClose("America/New_York", pd.Timedelta(days=1), session=pd.Timedelta(days=1))
 #: Crypto (FirstRate and Kraken): a UTC day, ``D 00:00`` to ``D+1 00:00`` UTC, stamped at its
 #: last microsecond, ``D 23:59:59.999999``: the bar keeps its own calendar date, so a date-only
 #: backtest window (which ends at ``23:59:59.999999``) and daily reporting hold it on ``D``
 #: (Nautilus' IB adapter stamps day bars just before midnight for the same reason).
-UTC_DAY_CLOSE = DailyClose("UTC", pd.Timedelta(days=1) - pd.Timedelta(microseconds=1))
+_UTC_DAY = pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
+UTC_DAY_CLOSE = DailyClose("UTC", _UTC_DAY, session=_UTC_DAY)
 
 
 def _aggregation(spec: str) -> tuple[int, str]:
@@ -142,6 +149,18 @@ def close_ns(open_ns: int, spec: str, daily: DailyClose) -> int:
         return open_ns + int(step.value)
     seconds, rest = divmod(open_ns, 1_000_000_000)
     opened = datetime.fromtimestamp(seconds, tz=timezone.utc)
-    elapsed = close_stamp(opened, spec, daily) - _EPOCH  # exact to the microsecond
-    whole = (elapsed.days * 86_400 + elapsed.seconds) * 1_000_000_000
-    return whole + elapsed.microseconds * 1_000 + rest
+    return datetime_ns(close_stamp(opened, spec, daily)) + rest
+
+
+def datetime_ns(moment: datetime) -> int:
+    """UTC nanoseconds of ``moment``, exact (a naive one is read as UTC).
+
+    ``int(moment.timestamp() * 1e9)`` goes through a float and lands a few ns off, which
+    moves a bound past a close stamped at a microsecond (a crypto daily ``23:59:59.999999``).
+    """
+    if isinstance(moment, pd.Timestamp):
+        stamp = moment if moment.tzinfo is not None else moment.tz_localize("UTC")
+        return int(stamp.value)
+    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+    elapsed = aware - _EPOCH
+    return (elapsed.days * 86_400 + elapsed.seconds) * 1_000_000_000 + elapsed.microseconds * 1_000

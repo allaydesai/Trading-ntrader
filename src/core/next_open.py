@@ -75,12 +75,20 @@ Edge cases:
 - **Timers between bars:** a time alert or internally aggregated bar firing between the
   signal bar and the next bar releases the order early; it is rejected, never filled at the
   signal close.
+- **Sent after the next bar opened:** bars are stamped at their close, so the next bar opens
+  before the engine reaches it (one step earlier intraday, one session earlier for a daily
+  bar: US equities 09:30 New York, CME the previous 18:00, FX and crypto a full day). An entry
+  sent from a timer after that open (a noon alert during the session) is rejected, never
+  filled at the earlier open; one sent before it (from ``on_bar`` at the previous close, or a
+  timer before the session) fills at the open. A cancel counts the same way.
 - **Spot FX and spot crypto:** on a gap-aware venue the margin gate refuses ``NEXT_OPEN``
   entries (their margin moves with a price unknown at submit).
 - **Weekly bars from daily bars:** a strategy subscribed to Nautilus' internal aggregation
   (``<id>-1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL``) fills at the first daily open after the
   week. The daily bars must be stamped at their close; stamped at the open, the aggregator
-  folds the next week's first day into the closing week.
+  folds the next week's first day into the closing week. The weekly bar is emitted at Monday
+  00:00 UTC: US equities (Monday opens 09:30 New York) fill at Monday's open, while CME
+  futures and spot FX, whose Monday session opened on Sunday evening, are rejected.
 
 Backtest only: a live venue does not read the tag. Exits can use the same tag. Orders tagged
 only with the older ``MOO_EXIT_TAG`` fill at the next open as before, without any of the

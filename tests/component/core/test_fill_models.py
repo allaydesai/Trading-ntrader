@@ -292,6 +292,11 @@ class TestSimulatedBookOnTheTick:
         assert self._level(OrderSide.BUY, 110.0, "0.01") == Price.from_str("110.00")
 
 
+#: Daily closes a day apart: an order sent at one close is sent before the next bar's open
+#: (``GapAwareFillModel.opened_by``: a US equity daily bar opens 6h30m before its close).
+DAY_CLOSE = 86_400_000_000_000
+
+
 @pytest.mark.component
 class TestOnlyNextOpenFillsAreSnapped:
     """Snapping belongs to the new ``NEXT_OPEN`` opt-in; existing consumers keep their fills.
@@ -304,15 +309,15 @@ class TestOnlyNextOpenFillsAreSnapped:
     @staticmethod
     def _price(tags: list[str]) -> Price:
         model = GapAwareFillModel()
-        model.register_clock(_Clock(200))
-        model.register_bars([_bar(100, 101.5), _bar(200, 101.03)])
-        order = SimpleNamespace(  # sent on the bar at 100, released on the bar at 200
+        model.register_clock(_Clock(2 * DAY_CLOSE))
+        model.register_bars([_bar(DAY_CLOSE, 101.5), _bar(2 * DAY_CLOSE, 101.03)])
+        order = SimpleNamespace(  # sent on one daily close, released on the next
             **vars(_market(tags)),
             is_closed=False,
             side=OrderSide.BUY,
             status=None,
             events=[],
-            ts_init=100,
+            ts_init=DAY_CLOSE,
         )
         book = model.get_orderbook_for_fill_simulation(_equity("0.05"), order, None, None)
         assert book is not None
@@ -328,15 +333,15 @@ class TestOnlyNextOpenFillsAreSnapped:
         # Price("7379.125").as_double() is 7379.124999999999: a buy on a 0.250 tick must
         # still round the exact half tick up, to 7379.250.
         model = GapAwareFillModel()
-        model.register_clock(_Clock(200))
-        model.register_bars([_bar(100, "7379.000"), _bar(200, "7379.125")])
+        model.register_clock(_Clock(2 * DAY_CLOSE))
+        model.register_bars([_bar(DAY_CLOSE, "7379.000"), _bar(2 * DAY_CLOSE, "7379.125")])
         order = SimpleNamespace(
             **vars(_market([NEXT_OPEN_TAG])),
             is_closed=False,
             side=OrderSide.BUY,
             status=None,
             events=[],
-            ts_init=100,
+            ts_init=DAY_CLOSE,
         )
         book = model.get_orderbook_for_fill_simulation(_equity("0.250"), order, None, None)
         assert book is not None
@@ -348,8 +353,8 @@ class TestOnlyNextOpenFillsAreSnapped:
     def test_a_next_open_tagged_gapped_stop_keeps_its_previous_price(self):
         # Only next-open *market* orders are snapped; a stop carrying the tag is a stop.
         model = GapAwareFillModel()
-        model.register_clock(_Clock(200))
-        model.register_bars([_bar(100, 102.0), _bar(200, 101.03)])
+        model.register_clock(_Clock(2 * DAY_CLOSE))
+        model.register_bars([_bar(DAY_CLOSE, 102.0), _bar(2 * DAY_CLOSE, 101.03)])
         stop = SimpleNamespace(
             order_type=OrderType.STOP_MARKET,
             tags=[NEXT_OPEN_TAG],
@@ -359,7 +364,7 @@ class TestOnlyNextOpenFillsAreSnapped:
             side=OrderSide.SELL,
             status=None,
             events=[],
-            ts_init=100,
+            ts_init=DAY_CLOSE,
         )
         book = model.get_orderbook_for_fill_simulation(_equity("0.05"), stop, None, None)
         assert book is not None
@@ -380,3 +385,57 @@ def test_a_closed_order_gets_an_empty_book():
     book = model.get_orderbook_for_fill_simulation(_equity("0.01"), order, None, None)
     assert book is not None
     assert book.best_ask_price() is None and book.best_bid_price() is None
+
+
+HOUR = 3_600_000_000_000
+
+
+@pytest.mark.component
+class TestBarOpenTime:
+    """``opened_by``: a bar stamped at its close opened one step (intraday) or one session
+    (daily, by asset class) earlier; a NEXT_OPEN order sent later cannot fill at that open."""
+
+    HOUR = HOUR
+
+    @staticmethod
+    def _model_with(spec: str, instrument, ts: int) -> GapAwareFillModel:
+        from nautilus_trader.model.data import BarType
+
+        bar_type = BarType.from_str(f"{instrument.id}-{spec}-EXTERNAL")
+        model = GapAwareFillModel()
+        model.register_bars([SimpleNamespace(**{**vars(_bar(ts, 100.0)), "bar_type": bar_type})])
+        return model
+
+    def test_an_intraday_bar_opened_one_step_before_its_close(self):
+        equity = _equity("0.01")
+        model = self._model_with("30-MINUTE-LAST", equity, 10 * self.HOUR)
+        assert model.opened_by(equity, 10 * self.HOUR) == 10 * self.HOUR - self.HOUR // 2
+
+    @pytest.mark.parametrize(
+        ("info", "session_ns"),
+        [({"asset_class": "CRYPTO"}, 24 * HOUR - 1_000), ({"asset_class": "FX"}, 24 * HOUR)],
+        ids=["crypto-utc-day", "fx-24h"],
+    )
+    def test_a_daily_bar_session_by_asset_class(self, info, session_ns):
+        from src.core.fill_models import _session_ns
+
+        assert _session_ns(SimpleNamespace(info=info)) == session_ns
+
+    def test_equity_and_futures_daily_sessions(self):
+        from nautilus_trader.test_kit.providers import TestInstrumentProvider
+
+        from src.core.fill_models import _session_ns
+
+        assert _session_ns(_equity("0.01")) == 6.5 * self.HOUR
+        assert _session_ns(TestInstrumentProvider.es_future(2024, 3)) == 23 * self.HOUR
+
+    def test_an_unknown_instrument_takes_the_longest_session(self):
+        from src.core.fill_models import _session_ns
+
+        assert _session_ns(SimpleNamespace(info={})) == 24 * self.HOUR
+
+    def test_a_daily_equity_bar_opened_at_09_30(self):
+        equity = _equity("0.01")
+        close = 20 * self.HOUR  # 16:00 New York in winter
+        model = self._model_with("1-DAY-LAST", equity, close)
+        assert model.opened_by(equity, close) == close - int(6.5 * self.HOUR)
