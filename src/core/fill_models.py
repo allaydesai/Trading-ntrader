@@ -174,7 +174,12 @@ class GapAwareFillModel(FillModel):
             key = str(bar.bar_type.instrument_id)
             # Keyed by ts_init: the engine sets its clock to each bar's ts_init (the bar's
             # close). Exact (Decimal): a float can move an exact half tick across the tie.
-            opens_by_ts[key][bar.ts_init] = (bar.open.as_decimal(), _open_lead(bar))
+            # Bars of two timeframes closing together (a 16:00 daily close, the 15:59 minute
+            # bar): the finer one is the bar orders execute on, so it keeps the stamp.
+            entry = (bar.open.as_decimal(), _open_lead(bar))
+            held = opens_by_ts[key].get(bar.ts_init)
+            if held is None or _finer(entry[1], held[1]):
+                opens_by_ts[key][bar.ts_init] = entry
         for key, by_ts in opens_by_ts.items():
             ordered = sorted(by_ts.items())
             self._bar_ts[key] = [ts for ts, _ in ordered]
@@ -320,6 +325,11 @@ def _by(order: Order, event_type: type[Any], opened: int) -> bool:
     if not stamps:
         return event_type is _SUBMIT and order.ts_init <= opened
     return bool(stamps[-1] <= opened)
+
+
+def _finer(lead: int | None, held: int | None) -> bool:
+    """Whether a bar with close-minus-open ``lead`` is finer than ``held`` (daily: ``None``)."""
+    return lead is not None and (held is None or lead < held)
 
 
 def _open_lead(bar: Bar) -> int | None:

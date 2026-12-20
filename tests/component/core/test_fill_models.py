@@ -470,3 +470,44 @@ class TestDailyOpenFollowsTheStampConvention:
         assert opened == close - 24 * HOUR
         # never after the real 09:30 New York open (14:30 UTC in winter)
         assert opened <= pd.Timestamp("2024-01-08 14:30", tz="UTC").value
+
+
+@pytest.mark.component
+class TestCoincidentTimeframes:
+    """A 16:00 daily close and the 15:59 minute bar share a stamp: the finer bar executes."""
+
+    CLOSE = pd.Timestamp("2024-01-08 16:00", tz="America/New_York").value
+
+    @classmethod
+    def _bars(cls):
+        from nautilus_trader.model.data import BarType
+
+        equity = _equity("0.01")
+        minute = SimpleNamespace(
+            **{
+                **vars(_bar(cls.CLOSE, 110.0)),
+                "bar_type": BarType.from_str(f"{equity.id}-1-MINUTE-LAST-EXTERNAL"),
+            }
+        )
+        daily = SimpleNamespace(
+            **{
+                **vars(_bar(cls.CLOSE, 100.0)),
+                "bar_type": BarType.from_str(f"{equity.id}-1-DAY-LAST-EXTERNAL"),
+            }
+        )
+        return equity, minute, daily
+
+    @pytest.mark.parametrize("daily_last", [True, False], ids=["daily-last", "daily-first"])
+    def test_the_minute_bar_keeps_its_open_and_step(self, daily_last):
+        equity, minute, daily = self._bars()
+        model = GapAwareFillModel()
+        model.register_bars([minute, daily] if daily_last else [daily, minute])
+        assert model.open_at(equity.id, self.CLOSE) == Decimal("110.0")
+        assert model.opened_by(equity, self.CLOSE) == self.CLOSE - 60_000_000_000
+
+    def test_registering_the_series_separately_keeps_the_finer_one(self):
+        equity, minute, daily = self._bars()
+        model = GapAwareFillModel()
+        model.register_bars([minute])
+        model.register_bars([daily])
+        assert model.open_at(equity.id, self.CLOSE) == Decimal("110.0")
