@@ -527,3 +527,46 @@ async def test_a_partial_overwrite_keeps_the_close_stamped_bar_before_it(tmp_pat
     stored = service.catalog.bars(bar_types=[bar_type])
     assert [b.ts_init for b in stored] == [t + MINUTE for t in OPENS]
     assert [b.close.as_double() for b in stored] == [100.0, 100.0, 100.5, 100.5]
+
+
+@pytest.mark.component
+async def test_replace_stops_when_the_old_series_cannot_be_deleted(tmp_path):
+    """Writing anyway would leave open-stamped bars beside close-stamped ones."""
+    service, bar_type = _catalog_with(tmp_path, OPENS[:3])
+    loader = CSVLoader(catalog_service=service, conflict_mode="replace")
+    service.write_bars = MagicMock()  # type: ignore[method-assign]
+    with patch.object(service.catalog, "delete_data_range", side_effect=OSError("read-only")):
+        with pytest.raises(OSError, match="read-only"):
+            await loader.load_file(
+                _minute_csv(tmp_path, range(3)), "AAPL", "NASDAQ", "1-MINUTE-LAST"
+            )
+    service.write_bars.assert_not_called()
+    assert [b.ts_init for b in service.catalog.bars(bar_types=[bar_type])] == OPENS[:3]
+
+
+@pytest.mark.component
+async def test_replace_writes_a_reverse_ordered_file_in_time_order(tmp_path):
+    """Rows newest-first: the series is replaced (sorted), never deleted and then refused."""
+    service, bar_type = _catalog_with(tmp_path, OPENS[:3])
+    csv = tmp_path / "aapl.csv"
+    rows = [f"2024-01-02 14:3{m}:00,100,101,99,100.5,1000" for m in (2, 1, 0)]
+    csv.write_text("timestamp,open,high,low,close,volume\n" + "\n".join(rows) + "\n")
+    loader = CSVLoader(catalog_service=service, conflict_mode="replace")
+
+    result = await loader.load_file(csv, "AAPL", "NASDAQ", "1-MINUTE-LAST")
+
+    assert result["bars_written"] == 3
+    stored = service.catalog.bars(bar_types=[bar_type])
+    assert [b.ts_init for b in stored] == [t + MINUTE for t in OPENS[:3]]
+
+
+@pytest.mark.component
+async def test_replace_into_an_empty_catalog_writes_the_series(tmp_path):
+    from src.services.data_catalog import DataCatalogService
+
+    service = DataCatalogService(catalog_path=tmp_path / "catalog")
+    loader = CSVLoader(catalog_service=service, conflict_mode="replace")
+    result = await loader.load_file(
+        _minute_csv(tmp_path, range(2)), "AAPL", "NASDAQ", "1-MINUTE-LAST"
+    )
+    assert result["bars_written"] == 2

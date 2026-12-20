@@ -61,6 +61,26 @@ def overwrite_window(bars: List[Bar], conflict_mode: str) -> tuple[int | None, i
     return min(b.ts_init for b in bars), max(b.ts_init for b in bars)
 
 
+def delete_before_write(catalog: Any, identifier: str, bars: List[Bar], mode: str) -> List[Bar]:
+    """Delete the stored bars an ``overwrite``/``replace`` import replaces; ``bars`` in order.
+
+    Sorted first: Nautilus refuses an unordered write, and a ``replace`` must never delete a
+    series for a file whose bars are then refused. A failed delete stops a ``replace``
+    (raised): writing anyway would leave the old open-stamped bars beside the new
+    close-stamped ones. ``overwrite`` logs it and writes, as before.
+    """
+    ordered = sorted(bars, key=lambda bar: bar.ts_init)
+    start_ts, end_ts = overwrite_window(ordered, mode)
+    try:
+        catalog.delete_data_range(data_cls=Bar, identifier=identifier, start=start_ts, end=end_ts)
+        logger.info("deleted_existing_data_range", identifier=identifier, start_ns=start_ts)
+    except Exception as e:
+        if mode == "replace":
+            raise
+        logger.warning("failed_to_delete_existing_data", error=str(e))
+    return ordered
+
+
 def _date_range(bars: List[Bar]) -> str:
     """``"YYYY-MM-DD HH:MM to YYYY-MM-DD HH:MM"`` (UTC) of ``bars``; ``"N/A"`` when empty."""
     if not bars:
@@ -473,28 +493,10 @@ class CSVLoader:
         elif self.conflict_mode in ("overwrite", "replace"):
             # Reason: Delete existing data (range, or the whole series) before writing
             if bars:
-                start_ts, end_ts = overwrite_window(bars, self.conflict_mode)
-
-                # Delete existing data of this bar type in this range
-                try:
-                    self.catalog_service.catalog.delete_data_range(
-                        data_cls=Bar,
-                        identifier=f"{instrument_id}-{bar_type_spec}-EXTERNAL",
-                        start=start_ts,
-                        end=end_ts,
-                    )
-                    logger.info(
-                        "deleted_existing_data_range",
-                        instrument_id=instrument_id,
-                        start_ns=start_ts,
-                        end_ns=end_ts,
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "failed_to_delete_existing_data",
-                        error=str(e),
-                    )
-
+                identifier = f"{instrument_id}-{bar_type_spec}-EXTERNAL"
+                bars = delete_before_write(
+                    self.catalog_service.catalog, identifier, bars, self.conflict_mode
+                )
             return bars, 0
 
         elif self.conflict_mode == "merge":
