@@ -63,3 +63,14 @@ the weekly bar SHALL fill at the open of the following Monday's daily bar.
 - **WHEN** ten weekday daily rows are imported and aggregated weekly
 - **THEN** the first weekly bar's close is the first Friday's close and an entry on it fills
   at the second Monday's open
+
+### Requirement: A next-open order fills only at an open after it was sent
+On the gap-aware backtest venue, a `NEXT_OPEN` order SHALL fill at a bar's open only when it
+was sent at or before that open: one step before the bar's close stamp intraday, one session
+before it for a daily bar (US equity 6h30m, CME 23h, spot FX 24h, crypto a UTC day; 24h for
+any other instrument). An order sent later SHALL be rejected, never filled at that open.
+
+#### Scenario: noon timer on a daily equity bar
+- **WHEN** a time alert at 12:00 New York sends a `NEXT_OPEN` buy while that day's bar trades
+- **THEN** it is rejected and no position opens; an alert at 08:00 the same day fills at the
+  09:30 open

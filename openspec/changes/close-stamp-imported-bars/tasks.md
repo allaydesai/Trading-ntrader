@@ -33,3 +33,13 @@
 ## 6. Docs
 - [x] 6.1 `docs/agent/data-pipeline.md`, `docs/agent/nautilus.md`, parser docstrings: the
       convention and the rebuild.
+
+## 7. Review round 3 (Codex, gpt-6.2-sol high)
+- [x] 7.1 Integration, forked (failing first): `tests/integration/core/test_next_open_close_stamped.py`
+      — a `NEXT_OPEN` entry a timer sends while the next close-stamped bar trades (noon on a
+      daily equity bar; inside a 30-minute bar) is rejected, not filled at that bar's earlier
+      open; one sent before the open (08:00; at the 10:00 bar open) fills there. Component:
+      `opened_by` per asset class. Implement the open-time rule in `GapAwareFillModel`.
+- [x] 7.2 Component (failing first): Kraken REST `spot_bars` keeps the last daily candle of a
+      date-only window and excludes a close before a fractional start; `query_bars` keeps a
+      `23:59:59.999999` daily close. Implement exact `datetime_ns` bounds.

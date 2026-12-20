@@ -81,7 +81,12 @@ for timers, time-of-day cutoffs, session windows and mixed timeframes).
 - **Applied once.** Only a parser shifts, and only a vendor label; nothing re-stamps bars
   already in a catalog, so a re-import never shifts twice.
 - **Windows.** A catalog query `[start, end]` filters on `ts_init`, so it holds the bars that
-  *close* inside the window.
+  *close* inside the window. Convert bounds with `bar_timestamps.datetime_ns` (exact), never
+  `int(ts.timestamp() * 1e9)`: the float lands a few ns below a close stamped at a
+  microsecond (`23:59:59.999999`) and drops it (`DataCatalogService.query_bars`, Kraken REST).
+- **Next-open fills.** The gap-aware fill model takes a bar's open as one step (intraday) or
+  one session (daily) before its close stamp, and fills a `NEXT_OPEN` order only if it was
+  sent by then (`docs/agent/nautilus.md`).
 - **Weekly from daily.** Close-stamped daily bars aggregate into
   `1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL` as Monday-Friday weeks (Monday-Sunday for crypto: the
   Sunday bar closes a microsecond before the Monday 00:00 UTC boundary). Nautilus processes
