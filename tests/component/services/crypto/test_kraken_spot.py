@@ -269,3 +269,35 @@ def test_a_candle_closing_after_the_end_is_not_returned():
         price_precision=4,
     )
     assert [b.ts_init // 10**9 for b in bars] == [first + H, first + 2 * H]
+
+
+def test_a_date_only_window_keeps_its_last_daily_candle():
+    """End 23:59:59.999999 (a date-only end) holds the candle closing at that microsecond."""
+    first = int(datetime(2026, 11, 20, tzinfo=timezone.utc).timestamp())
+    rows = [[first + i * 86_400, "1", "2", "0.5", "1.5", "1", "1.0", 3] for i in range(3)]
+    bars = spot_bars(
+        rows,
+        last=rows[1][0],
+        instrument_id="BTC/USD.KRAKEN",
+        bar_type_spec="1-DAY-LAST",
+        start=datetime(2026, 11, 21, tzinfo=timezone.utc),
+        end=datetime(2026, 11, 21, 23, 59, 59, 999999, tzinfo=timezone.utc),
+        price_precision=4,
+    )
+    assert [b.ts_init for b in bars] == [(first + 2 * 86_400) * 10**9 - 1_000]  # 21 Nov's
+
+
+def test_a_fractional_start_does_not_admit_an_earlier_close():
+    """A start half a second after an hourly close (01:00) excludes that close."""
+    first = int(datetime(2026, 11, 24, tzinfo=timezone.utc).timestamp())
+    rows = _rows(first, 4)
+    bars = spot_bars(
+        rows,
+        last=rows[-2][0],
+        instrument_id="BTC/USD.KRAKEN",
+        bar_type_spec="1-HOUR-LAST",
+        start=datetime(2026, 11, 24, 1, 0, 0, 500000, tzinfo=timezone.utc),
+        end=NOW,
+        price_precision=4,
+    )
+    assert [b.ts_init // 10**9 for b in bars] == [first + 2 * H, first + 3 * H]

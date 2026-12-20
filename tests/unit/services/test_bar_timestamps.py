@@ -18,6 +18,7 @@ from src.services.bar_timestamps import (
     close_ns,
     close_stamp,
     close_stamps,
+    datetime_ns,
 )
 
 NY = "America/New_York"
@@ -136,3 +137,23 @@ def test_the_scalar_forms_match_the_vectorised_one_across_dst(rule, spec):
     for opened, expected in zip(opens, vectorised):
         assert close_stamp(opened.to_pydatetime(), spec, rule) == expected
         assert close_ns(opened.value, spec, rule) == expected.value
+
+
+@pytest.mark.parametrize(
+    "moment",
+    [
+        datetime(2024, 1, 1, 23, 59, 59, 999999, tzinfo=timezone.utc),  # a crypto daily close
+        datetime(2024, 1, 1, 23, 59, 59, 999999),  # naive: UTC
+        pd.Timestamp("2024-01-01 18:59:59.999999", tz=NY),  # the same instant, New York
+        datetime(1999, 12, 31, 12, 0, 0, 1, tzinfo=timezone.utc),
+    ],
+)
+def test_datetime_ns_is_exact_where_float_seconds_are_not(moment):
+    expected = pd.Timestamp(moment).tz_localize("UTC") if moment.tzinfo is None else moment
+    assert datetime_ns(moment) == pd.Timestamp(expected).value
+
+
+def test_float_seconds_miss_a_microsecond_close():
+    """Why ``datetime_ns`` exists: ``timestamp() * 1e9`` lands below the stored close."""
+    close = datetime(2024, 1, 1, 23, 59, 59, 999999, tzinfo=timezone.utc)
+    assert int(close.timestamp() * 1e9) < datetime_ns(close) == 1704153599999999000

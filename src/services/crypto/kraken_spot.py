@@ -26,7 +26,7 @@ from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.instruments import CurrencyPair
 from nautilus_trader.model.objects import Price, Quantity
 
-from src.services.bar_timestamps import UTC_DAY_CLOSE, close_ns
+from src.services.bar_timestamps import UTC_DAY_CLOSE, close_ns, datetime_ns
 from src.services.crypto.coin_specs import QUOTE_CURRENCY, CoinSpec, coin_names, get_coin_spec
 from src.services.crypto.instrument_builder import build_crypto_pair
 from src.services.exceptions import DataNotFoundError, KrakenSpotRequestError
@@ -144,7 +144,9 @@ def spot_bars(
     """
     step = "-".join(bar_type_spec.upper().split("-")[:2])
     bar_type = BarType.from_str(f"{instrument_id}-{step}-LAST-EXTERNAL")
-    lo, hi = int(start.timestamp()) * 10**9, int(end.timestamp()) * 10**9
+    # Exact nanoseconds: whole seconds would drop a daily close at 23:59:59.999999 from a
+    # date-only window and admit a close just before a fractional start.
+    lo, hi = datetime_ns(start), datetime_ns(end)
     bars = []
     for t, o, h, low, c, _vwap, volume, _count in rows:
         ts = close_ns(int(t) * 1_000_000_000, step, UTC_DAY_CLOSE)
