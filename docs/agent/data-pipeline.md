@@ -102,7 +102,8 @@ for timers, time-of-day cutoffs, session windows and mixed timeframes).
   series are skipped. Intraday and mixed-timeframe results from before and after a rebuild
   are not comparable.
   - A generic CSV series is rebuilt with `data import ... --conflict-mode replace` from the
-    same file: it deletes the whole series of that bar type, then writes. `overwrite` deletes
+    same file: it deletes the whole series of that bar type, then writes (sorted; a failed
+    delete stops the import instead of writing beside the old bars). `overwrite` deletes
     only the span the new bars cover (their first to last close), so it suits a partial update
     of a close-stamped series, not a rebuild; `skip` (the default) keeps the old series and
     `merge` would mix conventions.

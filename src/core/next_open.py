@@ -77,7 +77,8 @@ Edge cases:
   signal close.
 - **Sent after the next bar opened:** bars are stamped at their close, so the next bar opens
   before the engine reaches it (one step earlier intraday, one session earlier for a daily
-  bar: US equities 09:30 New York, CME the previous 18:00, FX and crypto a full day). An entry
+  bar stamped at its session close: US equities 09:30 New York, CME the previous 18:00, FX
+  and crypto a full day; a full day for any other daily stamp). An entry
   sent from a timer after that open (a noon alert during the session) is rejected, never
   filled at the earlier open; one sent before it (from ``on_bar`` at the previous close, or a
   timer before the session) fills at the open. A cancel counts the same way.

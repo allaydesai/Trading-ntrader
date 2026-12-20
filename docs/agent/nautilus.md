@@ -194,8 +194,9 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   internally aggregated bars that fire between their signal bar and the next bar.
 - **Sent after the next bar opened:** bars are stamped at their close, so a bar opens before
   the engine reaches it. `GapAwareFillModel.opened_by` takes the open as one step before the
-  close (intraday) or one session before (daily: US equity 6h30m, CME 23h, FX 24h, crypto a
-  UTC day; any other instrument 24h). A next-open entry or cancel counts only when sent at or
+  close (intraday) or, for a daily bar stamped at its session close as the importers stamp
+  it, one session before (US equity 6h30m, CME 23h, FX 24h, crypto a UTC day). Any other
+  daily stamp (a generic CSV's end of UTC day, an open stamp) or instrument takes 24h. A next-open entry or cancel counts only when sent at or
   before that open: one a timer sends while the bar trades (a noon alert on a daily equity
   bar) is rejected, never filled at the bar's earlier open
   (`tests/integration/core/test_next_open_close_stamped.py`).
