@@ -16,6 +16,7 @@ These tests exercise the decision helpers without running the Nautilus engine.
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 from nautilus_trader.backtest.models import FillModel
 from nautilus_trader.model.enums import OrderSide, OrderType
@@ -417,25 +418,55 @@ class TestBarOpenTime:
         ids=["crypto-utc-day", "fx-24h"],
     )
     def test_a_daily_bar_session_by_asset_class(self, info, session_ns):
-        from src.core.fill_models import _session_ns
+        from src.core.fill_models import _daily_rule
 
-        assert _session_ns(SimpleNamespace(info=info)) == session_ns
+        assert _daily_rule(SimpleNamespace(info=info)).session.value == session_ns
 
     def test_equity_and_futures_daily_sessions(self):
         from nautilus_trader.test_kit.providers import TestInstrumentProvider
 
-        from src.core.fill_models import _session_ns
+        from src.core.fill_models import _daily_rule
 
-        assert _session_ns(_equity("0.01")) == 6.5 * self.HOUR
-        assert _session_ns(TestInstrumentProvider.es_future(2024, 3)) == 23 * self.HOUR
+        assert _daily_rule(_equity("0.01")).session.value == 6.5 * self.HOUR
+        assert (
+            _daily_rule(TestInstrumentProvider.es_future(2024, 3)).session.value == 23 * self.HOUR
+        )
 
     def test_an_unknown_instrument_takes_the_longest_session(self):
-        from src.core.fill_models import _session_ns
+        from src.core.fill_models import _daily_lead
 
-        assert _session_ns(SimpleNamespace(info={})) == 24 * self.HOUR
+        assert _daily_lead(SimpleNamespace(info={}), 20 * self.HOUR) == 24 * self.HOUR
 
     def test_a_daily_equity_bar_opened_at_09_30(self):
         equity = _equity("0.01")
-        close = 20 * self.HOUR  # 16:00 New York in winter
+        close = 21 * self.HOUR + 86_400_000_000_000  # 1970-01-02 16:00 New York (EST)
         model = self._model_with("1-DAY-LAST", equity, close)
         assert model.opened_by(equity, close) == close - int(6.5 * self.HOUR)
+
+
+@pytest.mark.component
+class TestDailyOpenFollowsTheStampConvention:
+    """The session rule applies only to a bar stamped at its session close (importers); any
+    other daily stamp (a generic CSV's end of UTC day, a legacy open stamp) takes a full day,
+    so no inferred open can fall after the real one."""
+
+    @staticmethod
+    def _opened(ts: int) -> int:
+        from nautilus_trader.model.data import BarType
+
+        equity = _equity("0.01")
+        bar_type = BarType.from_str(f"{equity.id}-1-DAY-LAST-EXTERNAL")
+        model = GapAwareFillModel()
+        model.register_bars([SimpleNamespace(**{**vars(_bar(ts, 100.0)), "bar_type": bar_type})])
+        return model.opened_by(equity, ts)
+
+    def test_an_importer_stamp_at_16_00_new_york_opened_at_09_30(self):
+        close = pd.Timestamp("2024-01-08 16:00", tz="America/New_York").value
+        assert self._opened(close) == pd.Timestamp("2024-01-08 09:30", tz="America/New_York").value
+
+    def test_a_csv_stamp_at_the_end_of_the_utc_day_takes_a_full_day(self):
+        close = pd.Timestamp("2024-01-08 23:59:59.999999", tz="UTC").value
+        opened = self._opened(close)
+        assert opened == close - 24 * HOUR
+        # never after the real 09:30 New York open (14:30 UTC in winter)
+        assert opened <= pd.Timestamp("2024-01-08 14:30", tz="UTC").value

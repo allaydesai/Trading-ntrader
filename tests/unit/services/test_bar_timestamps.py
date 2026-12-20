@@ -14,6 +14,7 @@ from src.services.bar_timestamps import (
     FX_CLOSE,
     US_EQUITY_CLOSE,
     UTC_DAY_CLOSE,
+    at_session_close,
     bar_step,
     close_ns,
     close_stamp,
@@ -157,3 +158,25 @@ def test_float_seconds_miss_a_microsecond_close():
     """Why ``datetime_ns`` exists: ``timestamp() * 1e9`` lands below the stored close."""
     close = datetime(2024, 1, 1, 23, 59, 59, 999999, tzinfo=timezone.utc)
     assert int(close.timestamp() * 1e9) < datetime_ns(close) == 1704153599999999000
+
+
+@pytest.mark.parametrize(
+    ("rule", "stamp", "expected"),
+    [
+        (US_EQUITY_CLOSE, "2024-01-08 16:00", True),  # EST
+        (US_EQUITY_CLOSE, "2024-07-08 16:00", True),  # EDT: the wall clock decides
+        (US_EQUITY_CLOSE, "2024-01-08 18:59:59.999999", False),  # a CSV: end of UTC day
+        (US_EQUITY_CLOSE, "2024-01-08 00:00", False),  # an open stamp from before
+        (CME_CLOSE, "2024-01-08 17:00", True),
+        (FX_CLOSE, "2024-01-08 17:00", True),
+    ],
+)
+def test_a_daily_stamp_is_recognised_at_its_session_close(rule, stamp, expected):
+    assert at_session_close(_ny(stamp).value, rule) is expected
+
+
+def test_a_crypto_daily_close_is_the_last_microsecond_of_the_utc_day():
+    close = pd.Timestamp("2024-01-08 23:59:59.999999", tz="UTC").value
+    assert at_session_close(close, UTC_DAY_CLOSE)
+    assert not at_session_close(close + 1, UTC_DAY_CLOSE)  # a stray nanosecond
+    assert not at_session_close(pd.Timestamp("2024-01-09", tz="UTC").value, UTC_DAY_CLOSE)

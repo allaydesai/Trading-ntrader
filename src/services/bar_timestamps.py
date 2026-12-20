@@ -29,7 +29,7 @@ Pure pandas and stdlib: the import re-run classifier uses it without loading Nau
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
@@ -57,30 +57,40 @@ class DailyClose:
         session: How long the session runs to that close; ``close - session`` is the bar's
             open. The gap-aware fill model uses it: a next-open order sent after the open
             cannot fill at it.
+        close_time: The close on the session's wall clock: where the importers stamp a daily
+            bar (:func:`at_session_close`).
     """
 
     timezone: str
     offset: pd.Timedelta
     session: pd.Timedelta
+    close_time: time
 
 
 #: US stocks and ETFs: the regular session closes 16:00 New York (FirstRate daily bars are
 #: the 09:30-16:00 session). Early-close days still stamp 16:00: later than the close, never
 #: earlier.
 US_EQUITY_CLOSE = DailyClose(
-    "America/New_York", pd.Timedelta(hours=16), session=pd.Timedelta(hours=6, minutes=30)
+    "America/New_York",
+    pd.Timedelta(hours=16),
+    session=pd.Timedelta(hours=6, minutes=30),
+    close_time=time(16),
 )
 #: CME futures: trade date ``D`` runs ``D-1 18:00`` to ``D 17:00`` New York.
-CME_CLOSE = DailyClose("America/New_York", pd.Timedelta(hours=17), session=pd.Timedelta(hours=23))
+CME_CLOSE = DailyClose(
+    "America/New_York", pd.Timedelta(hours=17), session=pd.Timedelta(hours=23), close_time=time(17)
+)
 #: Spot FX: the FX parser reads a daily row dated ``D`` as its session open ``D-1 17:00``
 #: New York; the session closes 24 wall-clock hours later, ``D 17:00``.
-FX_CLOSE = DailyClose("America/New_York", pd.Timedelta(days=1), session=pd.Timedelta(days=1))
+FX_CLOSE = DailyClose(
+    "America/New_York", pd.Timedelta(days=1), session=pd.Timedelta(days=1), close_time=time(17)
+)
 #: Crypto (FirstRate and Kraken): a UTC day, ``D 00:00`` to ``D+1 00:00`` UTC, stamped at its
 #: last microsecond, ``D 23:59:59.999999``: the bar keeps its own calendar date, so a date-only
 #: backtest window (which ends at ``23:59:59.999999``) and daily reporting hold it on ``D``
 #: (Nautilus' IB adapter stamps day bars just before midnight for the same reason).
 _UTC_DAY = pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
-UTC_DAY_CLOSE = DailyClose("UTC", _UTC_DAY, session=_UTC_DAY)
+UTC_DAY_CLOSE = DailyClose("UTC", _UTC_DAY, session=_UTC_DAY, close_time=time(23, 59, 59, 999999))
 
 
 def _aggregation(spec: str) -> tuple[int, str]:
@@ -164,3 +174,16 @@ def datetime_ns(moment: datetime) -> int:
     aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
     elapsed = aware - _EPOCH
     return (elapsed.days * 86_400 + elapsed.seconds) * 1_000_000_000 + elapsed.microseconds * 1_000
+
+
+def at_session_close(ts_ns: int, daily: DailyClose) -> bool:
+    """Whether the UTC-ns stamp ``ts_ns`` is ``daily``'s session close on its wall clock.
+
+    The importers stamp a daily bar there; a bar stamped anywhere else (a generic CSV's end of
+    UTC day, an open stamp from before close stamps) follows another convention.
+    """
+    seconds, rest = divmod(ts_ns, 1_000_000_000)
+    if rest % 1_000:
+        return False
+    wall = datetime.fromtimestamp(seconds, tz=_zone(daily.timezone))
+    return wall.time().replace(microsecond=rest // 1_000) == daily.close_time

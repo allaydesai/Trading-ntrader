@@ -81,6 +81,8 @@ from src.services.bar_timestamps import (
     FX_CLOSE,
     US_EQUITY_CLOSE,
     UTC_DAY_CLOSE,
+    DailyClose,
+    at_session_close,
     bar_step,
 )
 
@@ -222,14 +224,15 @@ class GapAwareFillModel(FillModel):
     def opened_by(self, instrument: Instrument, ts: int) -> int:
         """When the bar stamped ``ts`` (its close) opened, at the latest-known lower bound.
 
-        Intraday: one step before its close. Daily: its session length before (US equity
-        6h30m, CME 23h, FX 24h, crypto a UTC day; anything else a full day, the longest).
+        Intraday: one step before its close. Daily, stamped at its session close (as the
+        importers stamp it): its session length before (US equity 6h30m, CME 23h, FX 24h,
+        crypto a UTC day). Any other daily stamp or instrument: a full day, the longest.
         """
         key = str(instrument.id)
         ts_list = self._bar_ts.get(key, [])
         i = bisect_left(ts_list, ts)
         lead = self._bar_leads[key][i] if i < len(ts_list) and ts_list[i] == ts else None
-        return ts - (lead if lead is not None else _session_ns(instrument))
+        return ts - (lead if lead is not None else _daily_lead(instrument, ts))
 
     def open_at(self, instrument_id: Any, ts: int) -> Decimal | None:
         """The open of ``instrument_id``'s bar stamped ``ts``, or None."""
@@ -329,19 +332,29 @@ def _open_lead(bar: Bar) -> int | None:
     return None if step is None else int(step.value)
 
 
-def _session_ns(instrument: Instrument) -> int:
-    """A daily bar's session length for ``instrument``'s asset class (see ``opened_by``)."""
+def _daily_rule(instrument: Instrument) -> DailyClose | None:
+    """The importers' daily session rule for ``instrument``'s asset class, if it has one."""
     if is_crypto(instrument):
-        rule = UTC_DAY_CLOSE
-    elif is_fx_pair(instrument):
-        rule = FX_CLOSE
-    elif isinstance(instrument, FuturesContract):
-        rule = CME_CLOSE
-    elif isinstance(instrument, Equity):
-        rule = US_EQUITY_CLOSE
-    else:
-        return _DAY_NS
-    return int(rule.session.value)
+        return UTC_DAY_CLOSE
+    if is_fx_pair(instrument):
+        return FX_CLOSE
+    if isinstance(instrument, FuturesContract):
+        return CME_CLOSE
+    if isinstance(instrument, Equity):
+        return US_EQUITY_CLOSE
+    return None
+
+
+def _daily_lead(instrument: Instrument, ts: int) -> int:
+    """Close minus open of a daily bar stamped ``ts`` (see ``opened_by``).
+
+    The session length applies only to a bar stamped at its session close (how the importers
+    stamp it); any other stamp takes a full day, the longest a daily bar runs.
+    """
+    rule = _daily_rule(instrument)
+    if rule is not None and at_session_close(ts, rule):
+        return int(rule.session.value)
+    return _DAY_NS
 
 
 def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Instrument) -> bool:
