@@ -198,11 +198,15 @@ class GapAwareFillModel(FillModel):
         For a ``NEXT_OPEN`` order an empty book (no fill) goes to one already closed, to one
         whose cancel was requested before its bar opened (cancelled at its venue here, so the
         run sees ``OrderCanceled``), and to one released with no bar at the clock or sent
-        after its bar opened: the engine rejects it rather than fill it at a stale price.
+        after its bar opened: the engine rejects it rather than fill it at a stale price. An
+        order tagged only ``MOO_EXIT`` sent after the bar at the clock opened (a mixed-timeframe
+        run releasing it on a coarser bar) is not repriced to that open: the default fill.
         """
         now = self._clock.timestamp_ns() if self._clock is not None else None
         if now is not None and _withheld(self, order, now, instrument):
             return _empty_book(instrument)
+        if now is not None and _stale_open(self, order, now, instrument):
+            return None
         fill_price = self._fill_price_for(order)
         if fill_price is None:
             return None
@@ -233,10 +237,7 @@ class GapAwareFillModel(FillModel):
         importers stamp it): its session length before (US equity 6h30m, CME 23h, FX 24h,
         crypto a UTC day). Any other daily stamp or instrument: a full day, the longest.
         """
-        key = str(instrument.id)
-        ts_list = self._bar_ts.get(key, [])
-        i = bisect_left(ts_list, ts)
-        lead = self._bar_leads[key][i] if i < len(ts_list) and ts_list[i] == ts else None
+        lead = _lead_at(self._bar_ts.get(str(instrument.id), []), self._bar_leads, instrument, ts)
         return ts - (lead if lead is not None else _daily_lead(instrument, ts))
 
     def open_at(self, instrument_id: Any, ts: int) -> Decimal | None:
@@ -342,6 +343,14 @@ def _open_lead(bar: Bar) -> int | None:
     return None if step is None else int(step.value)
 
 
+def _lead_at(
+    ts_list: Sequence[int], leads: dict[str, list[int | None]], instrument: Instrument, ts: int
+) -> int | None:
+    """The registered close-minus-open of ``instrument``'s bar stamped ``ts`` (intraday)."""
+    i = bisect_left(ts_list, ts)
+    return leads[str(instrument.id)][i] if i < len(ts_list) and ts_list[i] == ts else None
+
+
 def _daily_rule(instrument: Instrument) -> DailyClose | None:
     """The importers' daily session rule for ``instrument``'s asset class, if it has one."""
     if is_crypto(instrument):
@@ -370,6 +379,13 @@ def _daily_lead(instrument: Instrument, ts: int) -> int:
     if rule is US_EQUITY_CLOSE and (ts + 1) % _DAY_NS == 0:
         return _DAY_NS - 1
     return _DAY_NS
+
+
+def _stale_open(model: GapAwareFillModel, order: Order, now: int, instrument: Instrument) -> bool:
+    """A next-open order sent after the bar at the clock opened: that open predates it."""
+    if not is_next_open(order) or not model._knows(order):
+        return False
+    return not _by(order, _SUBMIT, model.opened_by(instrument, now))
 
 
 def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Instrument) -> bool:

@@ -202,6 +202,8 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   before that open: one a timer sends while the bar trades (a noon alert on a daily equity
   bar) is rejected, never filled at the bar's earlier open
   (`tests/integration/core/test_next_open_close_stamped.py`).
+  An order tagged only `MOO_EXIT` sent after its release bar opened (a coarser bar in a
+  mixed-timeframe run) is not repriced to that open either: it takes the default fill.
 - **Cancelled signal:** `cancel_order` before N+1 is processed (on bar N, or from any handler
   at N's timestamp) ends the order `CANCELED` with no fill, whichever venue's bar drains the
   queue first. A cancel requested after N+1 has started (for example from another next-open

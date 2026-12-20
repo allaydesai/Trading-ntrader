@@ -541,3 +541,52 @@ class TestIbkrDailyStamp:
 
         future = TestInstrumentProvider.es_future(2024, 3)
         assert self._opened(future, self.IB_CLOSE) == self.IB_CLOSE - 24 * HOUR
+
+
+@pytest.mark.component
+class TestAMooExitSentAfterItsBarOpened:
+    """A crypto hourly + daily run: the daily bar closes at 23:59:59.999999 UTC, before the
+    hourly close at midnight. An ``MOO_EXIT`` sent at 23:00 and released on that daily bar must
+    not fill at the daily open (00:00 that day, 23 hours before it was sent)."""
+
+    DAY_OPEN = pd.Timestamp("2024-03-10", tz="UTC").value
+    DAILY_CLOSE = DAY_OPEN + 24 * HOUR - 1_000  # 23:59:59.999999
+
+    def _book(self, sent_at: int, tags: list[str]):
+        from nautilus_trader.model.data import BarType
+
+        daily = SimpleNamespace(
+            **{
+                **vars(_bar(self.DAILY_CLOSE, 100.0)),
+                "bar_type": BarType.from_str("AAPL.NASDAQ-1-DAY-LAST-EXTERNAL"),
+            }
+        )
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(self.DAILY_CLOSE))
+        model.register_bars([daily])
+        order = SimpleNamespace(
+            **vars(_market(tags)), is_closed=False, side=OrderSide.SELL, status=None,
+            events=[], ts_init=sent_at,
+        )  # fmt: skip
+        pair = _crypto_like()
+        return model.get_orderbook_for_fill_simulation(pair, order, None, None)
+
+    def test_it_is_not_repriced_to_that_earlier_open(self):
+        assert self._book(self.DAY_OPEN + 23 * HOUR, [MOO_EXIT_TAG]) is None  # default fill
+
+    def test_one_sent_before_the_bar_opened_still_fills_at_its_open(self):
+        book = self._book(self.DAY_OPEN - HOUR, [MOO_EXIT_TAG])
+        assert book is not None and book.best_bid_price() == Price.from_str("100.00")
+
+    def test_a_next_open_entry_sent_then_is_still_refused(self):
+        book = self._book(self.DAY_OPEN + 23 * HOUR, [NEXT_OPEN_TAG])
+        assert book is not None and book.best_bid_price() is None  # empty book: rejected
+
+
+def _crypto_like() -> SimpleNamespace:
+    """``_equity``'s fields with crypto ``info`` (a duck-typed pair for ``is_crypto``)."""
+    instrument = _equity("0.01")
+    fields = ("id", "price_increment", "price_precision", "size_precision")
+    return SimpleNamespace(
+        **{name: getattr(instrument, name) for name in fields}, info={"asset_class": "CRYPTO"}
+    )

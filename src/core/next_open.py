@@ -93,7 +93,10 @@ Edge cases:
 
 Backtest only: a live venue does not read the tag. Exits can use the same tag. Orders tagged
 only with the older ``MOO_EXIT_TAG`` fill at the next open as before, without any of the
-opt-in behaviour above (no tick snapping, cancel, timer or margin rules).
+opt-in behaviour above (no tick snapping, cancel, timer or margin rules). One exception: such
+an order sent after the bar it is released on opened (a mixed-timeframe run releasing it on a
+coarser bar, such as a crypto daily bar closing before the hourly one) is not repriced to that
+earlier open; it takes the venue's default fill.
 """
 
 from __future__ import annotations
