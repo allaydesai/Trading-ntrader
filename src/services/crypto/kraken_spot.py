@@ -26,6 +26,7 @@ from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.instruments import CurrencyPair
 from nautilus_trader.model.objects import Price, Quantity
 
+from src.services.bar_timestamps import UTC_DAY_CLOSE, close_ns, datetime_ns
 from src.services.crypto.coin_specs import QUOTE_CURRENCY, CoinSpec, coin_names, get_coin_spec
 from src.services.crypto.instrument_builder import build_crypto_pair
 from src.services.exceptions import DataNotFoundError, KrakenSpotRequestError
@@ -134,15 +135,23 @@ def spot_bars(
     price_precision: int,
     size_precision: int = SIZE_PRECISION,
 ) -> list[Bar]:
-    """Committed rows ``[time, o, h, l, c, vwap, volume, count]`` inside ``[start, end]``."""
+    """Committed rows ``[time, o, h, l, c, vwap, volume, count]`` inside ``[start, end]``.
+
+    A row's ``time`` is its candle's open; the bar is stamped at its close,
+    ``ts_event == ts_init == open + interval`` (:mod:`src.services.bar_timestamps`), and a
+    row is kept when that close is inside ``[start, end]`` (a backtest never sees a bar that
+    closes after its end), like a catalog query on ``ts_init``.
+    """
     step = "-".join(bar_type_spec.upper().split("-")[:2])
     bar_type = BarType.from_str(f"{instrument_id}-{step}-LAST-EXTERNAL")
-    lo, hi = int(start.timestamp()), int(end.timestamp())
+    # Exact nanoseconds: whole seconds would drop a daily close at 23:59:59.999999 from a
+    # date-only window and admit a close just before a fractional start.
+    lo, hi = datetime_ns(start), datetime_ns(end)
     bars = []
     for t, o, h, low, c, _vwap, volume, _count in rows:
-        if int(t) > last or not lo <= int(t) <= hi:  # `last` is the newest committed candle
+        ts = close_ns(int(t) * 1_000_000_000, step, UTC_DAY_CLOSE)
+        if int(t) > last or not lo <= ts <= hi:  # `last` is the newest committed candle
             continue
-        ts = int(t) * 1_000_000_000
         o, h, low, c = (Price.from_str(_quantized(v, price_precision)) for v in (o, h, low, c))
         size = Quantity.from_str(_quantized(volume, size_precision))
         bars.append(Bar(bar_type, o, h, low, c, size, ts, ts))

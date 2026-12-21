@@ -497,6 +497,14 @@ uv run python -m src.cli.main data import \
 uv run python -m src.cli.main data list
 ```
 
+Bars are stored at their **close** (`ts_event == ts_init == close`, Nautilus' convention). CSV
+timestamps are read as bar opens by default and shifted by one bar (a daily row to the end of
+its UTC day); pass `--bar-timestamp close` for a file already labelled at the close. Every
+importer follows the same rule; catalogs imported before it are open-stamped. A FirstRate or
+Kraken catalog is rebuilt by re-running its `import` command; a CSV series by re-importing the
+same file with `--conflict-mode replace` (the default `skip` keeps the old bars). See
+`docs/agent/data-pipeline.md`, "Bar timestamps".
+
 ### 3. Bulk Import FirstRate Data
 
 FirstRate ships per-asset-class bundles laid out by timeframe (e.g.

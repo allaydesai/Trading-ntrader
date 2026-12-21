@@ -25,6 +25,7 @@ from nautilus_trader.model.data import BarType
 
 from src.db.models.catalog_instrument import CatalogInstrument
 from src.models.catalog import AssetClass, ImportResult
+from src.services.bar_timestamps import FX_CLOSE, DailyClose
 from src.services.firstrate.coverage import timeframe_key
 from src.services.firstrate.dry_run import _infer_timeframe
 from src.services.firstrate.futures_import_service import (
@@ -95,6 +96,8 @@ class FxImportService(FuturesImportService):
 
     Timeframes are ``MID`` specs (``1-HOUR-MID``); a ``LAST`` spec is accepted and mapped.
     """
+
+    daily_close: DailyClose = FX_CLOSE
 
     @staticmethod
     def _matches_timeframe(filename: str, timeframe: str | None) -> bool:

@@ -1,18 +1,95 @@
-"""CSV data loading service for Parquet catalog."""
+"""CSV data loading service for Parquet catalog.
+
+Bars are stored at their close (``ts_event == ts_init == close``,
+:mod:`src.services.bar_timestamps`). By default a row's ``timestamp`` is read as the bar's
+open, the usual vendor label, and shifted to the close: an intraday bar by its step, a daily
+bar to the last microsecond of its labelled UTC day (``D 23:59:59.999999 UTC``; a naive
+timestamp is UTC). A file
+whose timestamps already are bar closes is loaded with ``bar_timestamp="close"`` and stored
+unshifted, so it is never shifted twice.
+"""
 
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
 
 import pandas as pd
 import structlog
 from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.objects import Price, Quantity
 
+from src.services.bar_timestamps import UTC_DAY_CLOSE, bar_step, close_ns
 from src.services.data_catalog import DataCatalogService
 
+#: What a CSV row's ``timestamp`` labels: the bar's open (shifted to its close) or its close.
+BarTimestamp = Literal["open", "close"]
+
 logger = structlog.get_logger(__name__)
+
+
+def checked_bar_timestamp(value: str, bar_type_spec: str | None = None) -> BarTimestamp:
+    """``value`` as a :data:`BarTimestamp`; an ``"open"`` label needs a spec with a close rule.
+
+    Raises:
+        ValueError: ``value`` is neither ``"open"`` nor ``"close"``, or the spec has no rule.
+    """
+    label = value.lower()
+    if label not in ("open", "close"):
+        raise ValueError(f"bar_timestamp must be 'open' or 'close', got {value!r}")
+    if label == "open" and bar_type_spec is not None:
+        bar_step(bar_type_spec)  # refuse a spec with no close rule before any row
+    return "open" if label == "open" else "close"
+
+
+def stored_ns(timestamp: datetime, bar_type_spec: str, bar_timestamp: BarTimestamp) -> int:
+    """The UTC nanoseconds a row is stored at: its bar's close (module docstring)."""
+    ns = int(pd.Timestamp(timestamp).value)
+    return close_ns(ns, bar_type_spec, UTC_DAY_CLOSE) if bar_timestamp == "open" else ns
+
+
+def overwrite_window(bars: List[Bar], conflict_mode: str) -> tuple[int | None, int | None]:
+    """``(start_ns, end_ns)`` of the stored bars an import deletes before it writes.
+
+    ``overwrite`` deletes the span the new bars cover, ``[first close, last close]``, and keeps
+    every bar outside it. ``replace`` deletes the whole series (``None`` bounds): the way to
+    rebuild a series stored at its opens before close stamps, whose bars no range can tell
+    apart from close-stamped ones (a previous bar's close is the next bar's open).
+    """
+    if conflict_mode == "replace":
+        return None, None
+    return min(b.ts_init for b in bars), max(b.ts_init for b in bars)
+
+
+def delete_before_write(catalog: Any, identifier: str, bars: List[Bar], mode: str) -> List[Bar]:
+    """Delete the stored bars an ``overwrite``/``replace`` import replaces; ``bars`` in order.
+
+    Sorted first: Nautilus refuses an unordered write, and a ``replace`` must never delete a
+    series for a file whose bars are then refused. A failed delete stops a ``replace``
+    (raised): writing anyway would leave the old open-stamped bars beside the new
+    close-stamped ones. ``overwrite`` logs it and writes, as before.
+    """
+    ordered = sorted(bars, key=lambda bar: bar.ts_init)
+    start_ts, end_ts = overwrite_window(ordered, mode)
+    try:
+        catalog.delete_data_range(data_cls=Bar, identifier=identifier, start=start_ts, end=end_ts)
+        logger.info("deleted_existing_data_range", identifier=identifier, start_ns=start_ts)
+    except Exception as e:
+        if mode == "replace":
+            raise
+        logger.warning("failed_to_delete_existing_data", error=str(e))
+    return ordered
+
+
+def _date_range(bars: List[Bar]) -> str:
+    """``"YYYY-MM-DD HH:MM to YYYY-MM-DD HH:MM"`` (UTC) of ``bars``; ``"N/A"`` when empty."""
+    if not bars:
+        return "N/A"
+    start_ts = min(bar.ts_event for bar in bars)
+    end_ts = max(bar.ts_event for bar in bars)
+    start_dt = datetime.fromtimestamp(start_ts / 1e9, tz=timezone.utc)
+    end_dt = datetime.fromtimestamp(end_ts / 1e9, tz=timezone.utc)
+    return f"{start_dt.strftime('%Y-%m-%d %H:%M')} to {end_dt.strftime('%Y-%m-%d %H:%M')}"
 
 
 class ValidationError(Exception):
@@ -44,6 +121,7 @@ class CSVLoader:
         self,
         catalog_service: DataCatalogService | None = None,
         conflict_mode: str = "skip",
+        bar_timestamp: str = "open",
     ):
         """
         Initialize CSV loader.
@@ -54,6 +132,10 @@ class CSVLoader:
                 - 'skip': Skip existing data (default)
                 - 'overwrite': Delete existing data and rewrite
                 - 'merge': Merge with existing data
+                - 'replace': Delete the whole existing series of this bar type, then write
+            bar_timestamp: What the file's timestamps label: ``"open"`` (default; each bar
+                is stored at open + its step, a daily bar at the end of its UTC day) or
+                ``"close"`` (stored as written).
 
         Example:
             >>> loader = CSVLoader()
@@ -66,9 +148,11 @@ class CSVLoader:
         """
         self.catalog_service = catalog_service or DataCatalogService()
         self.conflict_mode = conflict_mode
+        self.bar_timestamp = checked_bar_timestamp(bar_timestamp)
         logger.info(
             "csv_loader_initialized",
             conflict_mode=conflict_mode,
+            bar_timestamp=bar_timestamp,
         )
 
     async def load_file(
@@ -157,16 +241,7 @@ class CSVLoader:
         )
         total_size_kb = sum(f.stat().st_size for f in files) / 1024 if files else 0
 
-        # Get date range
-        date_range = "N/A"
-        if bars:
-            start_ts = min(bar.ts_event for bar in bars)
-            end_ts = max(bar.ts_event for bar in bars)
-            start_dt = datetime.fromtimestamp(start_ts / 1e9, tz=timezone.utc)
-            end_dt = datetime.fromtimestamp(end_ts / 1e9, tz=timezone.utc)
-            date_range = (
-                f"{start_dt.strftime('%Y-%m-%d %H:%M')} to {end_dt.strftime('%Y-%m-%d %H:%M')}"
-            )
+        date_range = _date_range(bars)
 
         result = {
             "file": str(file_path),
@@ -224,6 +299,7 @@ class CSVLoader:
         """
         bars: List[Bar] = []
         validation_errors: List[str] = []
+        checked_bar_timestamp(self.bar_timestamp, bar_type_spec)
 
         # Reason: Create bar_type once for all rows
         instrument_id_str = f"{symbol}.{venue}"
@@ -242,9 +318,9 @@ class CSVLoader:
                     row, row_num
                 )
 
-                # Reason: Create Nautilus Bar object
-                # ts_event and ts_init are the same for historical data
-                ts_nanos = int(timestamp.timestamp() * 1e9)
+                # Reason: Create Nautilus Bar object, stamped at its close
+                # (ts_event == ts_init; see the module docstring)
+                ts_nanos = stored_ns(timestamp, bar_type_spec, self.bar_timestamp)
 
                 bar = Bar(
                     bar_type=bar_type,
@@ -414,32 +490,13 @@ class CSVLoader:
                 return [], len(bars)
             return bars, 0
 
-        elif self.conflict_mode == "overwrite":
-            # Reason: Delete existing data range before writing
+        elif self.conflict_mode in ("overwrite", "replace"):
+            # Reason: Delete existing data (range, or the whole series) before writing
             if bars:
-                start_ts = min(bar.ts_event for bar in bars)
-                end_ts = max(bar.ts_event for bar in bars)
-
-                # Delete existing data in this range
-                try:
-                    self.catalog_service.catalog.delete_data_range(
-                        data_cls=Bar,
-                        identifier=instrument_id,
-                        start=start_ts,
-                        end=end_ts,
-                    )
-                    logger.info(
-                        "deleted_existing_data_range",
-                        instrument_id=instrument_id,
-                        start_ns=start_ts,
-                        end_ns=end_ts,
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "failed_to_delete_existing_data",
-                        error=str(e),
-                    )
-
+                identifier = f"{instrument_id}-{bar_type_spec}-EXTERNAL"
+                bars = delete_before_write(
+                    self.catalog_service.catalog, identifier, bars, self.conflict_mode
+                )
             return bars, 0
 
         elif self.conflict_mode == "merge":

@@ -2,13 +2,17 @@
 
 FirstRate FX files are headerless CSVs in US/Eastern wall clock (with DST) and a compact
 date: intraday rows have 7 fields (``YYYYMMDD,HH:MM:SS,O,H,L,C,V``) and daily rows 6
-(``YYYYMMDD,O,H,L,C,V``). Bars are stamped at the bar open:
+(``YYYYMMDD,O,H,L,C,V``). The rows are read as bar opens:
 
 - an intraday row converts exactly as the futures parser converts its wall clock (the row is
   rewritten to the futures ``YYYY-MM-DD HH:MM:SS`` shape and goes through the same
   ``_to_utc_ns``, so DST parity holds by construction);
-- a daily row dated ``D`` covers ``D-1 17:00`` to ``D 17:00`` New York and is stamped at its
+- a daily row dated ``D`` covers ``D-1 17:00`` to ``D 17:00`` New York and opens at its
   session open, ``D-1 17:00`` ET (decision D5; Monday's bar opens Sunday 17:00).
+
+Bars are stored at their close (``ts_event == ts_init == close``,
+:mod:`src.services.bar_timestamps`): an intraday bar one step after its open, a daily bar
+dated ``D`` at ``D 17:00`` New York (Monday's bar closes Monday 17:00).
 
 Every price is emitted at the pair spec's ``price_precision`` (5 or 3), padded or rounded
 half-even on the decimal value (ties re-quantized, see :func:`quantize_ties`), which also
@@ -36,6 +40,7 @@ from nautilus_trader.model.data import BarType
 from nautilus_trader.model.identifiers import InstrumentId
 
 from src.models.catalog import AssetClass, ValidationResult
+from src.services.bar_timestamps import FX_CLOSE, DailyClose
 from src.services.firstrate.parsers.base import register_parser
 from src.services.firstrate.parsers.firstrate_futures_parser import (
     _PRICES,
@@ -46,6 +51,8 @@ from src.services.firstrate.parsers.firstrate_futures_parser import (
     _build_bars,
     _clean,
     _errors_for,
+    _to_utc_ns,
+    at_close,
 )
 from src.services.fx.instrument_builder import fx_instrument_id
 from src.services.fx.pair_specs import FxSessionSpec, get_pair_spec
@@ -147,7 +154,7 @@ def _process_fx_chunk(
 ) -> FxChunk:
     naive = wall_clock(raw, session.open)
     shaped = to_futures_shape(raw, naive)
-    frame, valid = _clean(shaped, precision)
+    frame, valid = _clean(shaped, precision, at_close(_to_utc_ns, bar_type, FX_CLOSE))
     errors = _errors_for(raw, ~valid, errors_left) if errors_left > 0 else []
     good = frame[valid].sort_values("ts", kind="stable")
     good = good[~good["ts"].duplicated(keep="last")]
@@ -188,6 +195,9 @@ def _read_fx_chunks(file_path: Path, chunk_rows: int) -> Iterator[pd.DataFrame]:
 @register_parser(asset_class=AssetClass.FX)
 class FirstRateFxParser(FirstRateFuturesParser):
     """Chunked parser for FirstRate FX files (``EURUSD_full_1hour.txt``)."""
+
+    #: Session close of a daily bar (17:00 New York, 24 hours after its session open).
+    daily_close: DailyClose = FX_CLOSE
 
     def __init__(self, chunk_rows: int = DEFAULT_CHUNK_ROWS) -> None:
         super().__init__(chunk_rows)

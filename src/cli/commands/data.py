@@ -47,9 +47,17 @@ def data():
 )
 @click.option(
     "--conflict-mode",
-    type=click.Choice(["skip", "overwrite", "merge"], case_sensitive=False),
+    type=click.Choice(["skip", "overwrite", "merge", "replace"], case_sensitive=False),
     default="skip",
-    help="Conflict resolution: skip (default), overwrite, or merge",
+    help="Conflict resolution: skip (default), overwrite (the new bars' span), merge, or "
+    "replace (the whole series; rebuilds one imported before close stamps)",
+)
+@click.option(
+    "--bar-timestamp",
+    type=click.Choice(["open", "close"], case_sensitive=False),
+    default="open",
+    help="What the CSV timestamps label: the bar open (default; stored at the bar close) "
+    "or the bar close (stored as written)",
 )
 def import_data(
     csv: Path,
@@ -57,6 +65,7 @@ def import_data(
     venue: str,
     bar_type: str,
     conflict_mode: str,
+    bar_timestamp: str,
 ):
     """Import CSV market data directly to Parquet catalog."""
 
@@ -73,7 +82,7 @@ def import_data(
                 # Load CSV file using new Parquet-based loader
                 from src.services.csv_loader import CSVLoader
 
-                loader = CSVLoader(conflict_mode=conflict_mode.lower())
+                loader = CSVLoader(conflict_mode=conflict_mode.lower(), bar_timestamp=bar_timestamp)
                 result = await loader.load_file(
                     csv, symbol.upper(), venue.upper(), bar_type.upper()
                 )

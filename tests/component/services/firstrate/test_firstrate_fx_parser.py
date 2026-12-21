@@ -66,7 +66,8 @@ class TestRegistration:
 class TestRowShapes:
     def test_seven_field_intraday_row(self, tmp_path):
         _, [bar] = _parse(tmp_path, ["20250707,10:00:00,1.17,1.1712,1.1695,1.17085,321"])
-        assert bar.ts_event == bar.ts_init == _utc_ns("2025-07-07T14:00:00")
+        # The 10:00 EDT row opens at 14:00 UTC; the hourly bar is stored at its 15:00 close.
+        assert bar.ts_event == bar.ts_init == _utc_ns("2025-07-07T15:00:00")
         assert (str(bar.open), str(bar.high), str(bar.low), str(bar.close)) == (
             "1.17000",
             "1.17120",
@@ -105,26 +106,28 @@ class TestTimestamps:
         _, [fx_bar] = _parse(tmp_path, [f"{compact},1.1,1.2,1.0,1.1,1"])
         futures_path = _write(tmp_path, [f"{wall_clock},10,11,9,10,1"], "ES_full_1min_x.txt")
         [es_bar] = FirstRateFuturesParser().parse_file(futures_path, ES_MIN.instrument_id, ES_MIN)
-        assert fx_bar.ts_event == es_bar.ts_event
+        # Same open conversion; each is stored one step later (FX hourly, ES 1-minute).
+        assert fx_bar.ts_event - 3_600_000_000_000 == es_bar.ts_event - 60_000_000_000
 
     def test_sunday_open_is_2100_utc_in_summer_2200_in_winter(self, tmp_path):
         rows = ["20250105,17:00:00,1.1,1.2,1.0,1.1,1", "20250706,17:00:00,1.1,1.2,1.0,1.1,1"]
         _, bars = _parse(tmp_path, rows)
+        # Each opening hour is stored at its close, an hour after the 17:00 open.
         assert [b.ts_event for b in bars] == [
-            _utc_ns("2025-01-05T22:00:00"),
-            _utc_ns("2025-07-06T21:00:00"),
+            _utc_ns("2025-01-05T23:00:00"),
+            _utc_ns("2025-07-06T22:00:00"),
         ]
 
     @pytest.mark.parametrize(
         ("row_date", "expected_utc"),
         [
-            ("20250707", "2025-07-06T21:00:00"),  # Monday -> Sunday 17:00 EDT
-            ("20250108", "2025-01-07T22:00:00"),  # Wednesday -> Tuesday 17:00 EST
-            ("20250310", "2025-03-09T21:00:00"),  # Monday after spring-forward -> EDT open
-            ("20251103", "2025-11-02T22:00:00"),  # Monday after fall-back -> EST open
+            ("20250707", "2025-07-07T21:00:00"),  # Monday (opens Sunday 17:00) -> 17:00 EDT
+            ("20250108", "2025-01-08T22:00:00"),  # Wednesday -> 17:00 EST
+            ("20250310", "2025-03-10T21:00:00"),  # Monday after spring-forward -> EDT close
+            ("20251103", "2025-11-03T22:00:00"),  # Monday after fall-back -> EST close
         ],
     )
-    def test_daily_row_stamped_at_previous_day_1700_et(self, tmp_path, row_date, expected_utc):
+    def test_daily_row_stored_at_its_1700_et_session_close(self, tmp_path, row_date, expected_utc):
         _, [bar] = _parse(tmp_path, [f"{row_date},1.1,1.2,1.0,1.1,10"], EUR_DAY)
         assert bar.ts_event == bar.ts_init == _utc_ns(expected_utc)
 

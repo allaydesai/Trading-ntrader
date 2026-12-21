@@ -13,8 +13,10 @@ Nautilus' catalog takes a batch's precision from its first bar, so a file whose 
 
 Timestamps convert exactly like ``FirstRateCsvParser._parse_timestamp`` (zoneinfo,
 ``fold=0``): an ambiguous fall-back time is its first (daylight) occurrence and a
-non-existent spring-forward time is shifted one hour forward. Bars stay stamped at the
-bar open (``ts_event == ts_init``), the same convention as equities.
+non-existent spring-forward time is shifted one hour forward. The labels are bar opens;
+bars are stored at their close (``ts_event == ts_init == close``,
+:mod:`src.services.bar_timestamps`): an intraday bar one step after its label, a daily row
+dated ``D`` at ``D 17:00`` New York, the end of CME trade date ``D``.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.objects import PRICE_MAX, QUANTITY_MAX, Price, Quantity
 
 from src.models.catalog import AssetClass, ValidationResult
+from src.services.bar_timestamps import CME_CLOSE, DailyClose, close_stamps
 from src.services.firstrate.parsers.base import BaseParser, register_parser
 from src.services.futures.contract_specs import get_contract_spec
 from src.services.futures.instrument_builder import continuous_instrument_id
@@ -112,6 +115,14 @@ def _clean(
     return out, valid
 
 
+def at_close(
+    to_utc: Callable[[pd.Series], pd.Series], bar_type: BarType, daily: DailyClose
+) -> Callable[[pd.Series], pd.Series]:
+    """``to_utc`` (the vendor's open labels -> UTC) followed by the shift to the bar close."""
+    spec = str(bar_type.spec)
+    return lambda ts: close_stamps(to_utc(ts), spec, daily)
+
+
 def _errors_for(frame: pd.DataFrame, invalid: pd.Series, limit: int) -> list[str]:
     rows = frame[invalid].head(limit)
     return [
@@ -159,7 +170,7 @@ def ordered_rows(
 def _process_chunk(
     raw: pd.DataFrame, bar_type: BarType, precision: int, after_ns: int | None, errors_left: int
 ) -> FuturesChunk:
-    frame, valid = _clean(raw, precision)
+    frame, valid = _clean(raw, precision, at_close(_to_utc_ns, bar_type, CME_CLOSE))
     errors = _errors_for(raw, ~valid, errors_left) if errors_left > 0 else []
     good, behind = ordered_rows(frame, valid, after_ns)
     return FuturesChunk(
@@ -189,6 +200,9 @@ def _read_csv_chunks(file_path: Path, chunk_rows: int) -> Iterator[pd.DataFrame]
 @register_parser(asset_class=AssetClass.FUTURES)
 class FirstRateFuturesParser(BaseParser):
     """Chunked parser for FirstRate continuous futures files (``ES_full_1min_...txt``)."""
+
+    #: Session close of a daily bar (the end of the CME trade date).
+    daily_close: DailyClose = CME_CLOSE
 
     def __init__(self, chunk_rows: int = DEFAULT_CHUNK_ROWS) -> None:
         if chunk_rows <= 0:

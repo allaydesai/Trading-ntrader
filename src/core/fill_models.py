@@ -71,9 +71,20 @@ from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.data import Bar, BookOrder
 from nautilus_trader.model.enums import BookType, OrderSide, OrderStatus, OrderType, TimeInForce
 from nautilus_trader.model.events import OrderPendingCancel, OrderSubmitted
-from nautilus_trader.model.instruments import Instrument
+from nautilus_trader.model.instruments import Equity, FuturesContract, Instrument
 from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.model.orders import Order
+
+from src.core.position_sizing import is_crypto, is_fx_pair
+from src.services.bar_timestamps import (
+    CME_CLOSE,
+    FX_CLOSE,
+    US_EQUITY_CLOSE,
+    UTC_DAY_CLOSE,
+    DailyClose,
+    at_session_close,
+    bar_step,
+)
 
 # Strategies tag market orders (entries or exits) with this to fill at the next bar's open.
 NEXT_OPEN_TAG = "NEXT_OPEN"
@@ -146,6 +157,7 @@ class GapAwareFillModel(FillModel):
         self._clock: Clock | None = None
         self._bar_ts: dict[str, list[int]] = {}
         self._bar_opens: dict[str, list[Decimal]] = {}
+        self._bar_leads: dict[str, list[int | None]] = {}  # close - open; None: daily
         self._exchanges: dict[str, Any] = {}  # venue -> SimulatedExchange
         self._started: dict[str, int] = {}  # instrument -> ts of its bar being matched
 
@@ -155,18 +167,24 @@ class GapAwareFillModel(FillModel):
 
     def register_bars(self, bars: Sequence[Bar]) -> None:
         """Register the bar series so bar opens can be looked up at fill time."""
-        opens_by_ts: dict[str, dict[int, Decimal]] = defaultdict(dict)
+        opens_by_ts: dict[str, dict[int, tuple[Decimal, int | None]]] = defaultdict(dict)
         for key, ts_list in self._bar_ts.items():
-            opens_by_ts[key] = dict(zip(ts_list, self._bar_opens[key]))
+            opens_by_ts[key] = dict(zip(ts_list, zip(self._bar_opens[key], self._bar_leads[key])))
         for bar in bars:
             key = str(bar.bar_type.instrument_id)
-            # Keyed by ts_init: the engine sets its clock to each bar's ts_init. Exact
-            # (Decimal): a float can move an exact half tick across the tie.
-            opens_by_ts[key][bar.ts_init] = bar.open.as_decimal()
+            # Keyed by ts_init: the engine sets its clock to each bar's ts_init (the bar's
+            # close). Exact (Decimal): a float can move an exact half tick across the tie.
+            # Bars of two timeframes closing together (a 16:00 daily close, the 15:59 minute
+            # bar): the finer one is the bar orders execute on, so it keeps the stamp.
+            entry = (bar.open.as_decimal(), _open_lead(bar))
+            held = opens_by_ts[key].get(bar.ts_init)
+            if held is None or _finer(entry[1], held[1]):
+                opens_by_ts[key][bar.ts_init] = entry
         for key, by_ts in opens_by_ts.items():
             ordered = sorted(by_ts.items())
             self._bar_ts[key] = [ts for ts, _ in ordered]
-            self._bar_opens[key] = [open_ for _, open_ in ordered]
+            self._bar_opens[key] = [open_ for _, (open_, _) in ordered]
+            self._bar_leads[key] = [lead for _, (_, lead) in ordered]
 
     def get_orderbook_for_fill_simulation(
         self,
@@ -180,10 +198,15 @@ class GapAwareFillModel(FillModel):
         For a ``NEXT_OPEN`` order an empty book (no fill) goes to one already closed, to one
         whose cancel was requested before its bar opened (cancelled at its venue here, so the
         run sees ``OrderCanceled``), and to one released with no bar at the clock or sent
-        after its bar opened: the engine rejects it rather than fill it at a stale price.
+        after its bar opened: the engine rejects it rather than fill it at a stale price. An
+        order tagged only ``MOO_EXIT`` sent after the bar at the clock opened (a mixed-timeframe
+        run releasing it on a coarser bar) is not repriced to that open: the default fill.
         """
-        if self._clock is not None and _withheld(self, order, self._clock.timestamp_ns()):
+        now = self._clock.timestamp_ns() if self._clock is not None else None
+        if now is not None and _withheld(self, order, now, instrument):
             return _empty_book(instrument)
+        if now is not None and _stale_open(self, order, now, instrument):
+            return None
         fill_price = self._fill_price_for(order)
         if fill_price is None:
             return None
@@ -206,6 +229,16 @@ class GapAwareFillModel(FillModel):
     def _knows(self, order: Order) -> bool:
         """Bound to the engine clock and to bars for the order's instrument."""
         return self._clock is not None and bool(self._bar_ts.get(str(order.instrument_id)))
+
+    def opened_by(self, instrument: Instrument, ts: int) -> int:
+        """When the bar stamped ``ts`` (its close) opened, at the latest-known lower bound.
+
+        Intraday: one step before its close. Daily, stamped at its session close (as the
+        importers stamp it): its session length before (US equity 6h30m, CME 23h, FX 24h,
+        crypto a UTC day). Any other daily stamp or instrument: a full day, the longest.
+        """
+        lead = _lead_at(self._bar_ts.get(str(instrument.id), []), self._bar_leads, instrument, ts)
+        return ts - (lead if lead is not None else _daily_lead(instrument, ts))
 
     def open_at(self, instrument_id: Any, ts: int) -> Decimal | None:
         """The open of ``instrument_id``'s bar stamped ``ts``, or None."""
@@ -278,21 +311,84 @@ class GapAwareFillModel(FillModel):
 
 
 _SUBMIT, _CANCEL = OrderSubmitted, OrderPendingCancel
+_DAY_NS = 86_400_000_000_000
 
 
-def _before(order: Order, event_type: type[Any], now: int) -> bool:
-    """The order's last ``event_type`` event (submit, cancel request) came before ``now``.
+def _by(order: Order, event_type: type[Any], opened: int) -> bool:
+    """The order's last ``event_type`` event (submit, cancel request) came by ``opened``.
 
-    A ``NEXT_OPEN`` order fills, and is cancelled, only at an open the strategy had not seen
-    when it sent the order or the cancel. With no submit event the creation time stands in.
+    A ``NEXT_OPEN`` order fills, and is cancelled, only at an open that had not happened when
+    the strategy sent the order or the cancel: at or before the bar's open, never while the bar
+    traded (bars are stamped at their close, ``GapAwareFillModel.opened_by``). With no submit
+    event the creation time stands in.
     """
     stamps = [e.ts_event for e in order.events if isinstance(e, event_type)]
     if not stamps:
-        return event_type is _SUBMIT and order.ts_init < now
-    return bool(stamps[-1] < now)
+        return event_type is _SUBMIT and order.ts_init <= opened
+    return bool(stamps[-1] <= opened)
 
 
-def _withheld(model: GapAwareFillModel, order: Order, now: int) -> bool:
+def _finer(lead: int | None, held: int | None) -> bool:
+    """Whether a bar with close-minus-open ``lead`` is finer than ``held`` (daily: ``None``)."""
+    return lead is not None and (held is None or lead < held)
+
+
+def _open_lead(bar: Bar) -> int | None:
+    """Close minus open of an intraday bar (its step); ``None`` for a daily or other bar."""
+    spec = getattr(bar.bar_type, "spec", None)  # absent on test doubles: the session rule
+    try:
+        step = bar_step(str(spec)) if spec is not None else None
+    except ValueError:
+        return None
+    return None if step is None else int(step.value)
+
+
+def _lead_at(
+    ts_list: Sequence[int], leads: dict[str, list[int | None]], instrument: Instrument, ts: int
+) -> int | None:
+    """The registered close-minus-open of ``instrument``'s bar stamped ``ts`` (intraday)."""
+    i = bisect_left(ts_list, ts)
+    return leads[str(instrument.id)][i] if i < len(ts_list) and ts_list[i] == ts else None
+
+
+def _daily_rule(instrument: Instrument) -> DailyClose | None:
+    """The importers' daily session rule for ``instrument``'s asset class, if it has one."""
+    if is_crypto(instrument):
+        return UTC_DAY_CLOSE
+    if is_fx_pair(instrument):
+        return FX_CLOSE
+    if isinstance(instrument, FuturesContract):
+        return CME_CLOSE
+    if isinstance(instrument, Equity):
+        return US_EQUITY_CLOSE
+    return None
+
+
+def _daily_lead(instrument: Instrument, ts: int) -> int:
+    """Close minus open of a daily bar stamped ``ts`` (see ``opened_by``).
+
+    The session length applies only to a bar stamped at its session close (how the importers
+    stamp it). A US equity bar stamped one nanosecond before UTC midnight (the Nautilus IB
+    adapter's daily ``ts_init``) opened no earlier than that UTC day's 00:00: its 09:30 New
+    York open is later. Any other stamp takes a full day, the longest a daily bar runs (a CME
+    or FX trade date opens the evening before, so UTC midnight is no bound for them).
+    """
+    rule = _daily_rule(instrument)
+    if rule is not None and at_session_close(ts, rule):
+        return int(rule.session.value)
+    if rule is US_EQUITY_CLOSE and (ts + 1) % _DAY_NS == 0:
+        return _DAY_NS - 1
+    return _DAY_NS
+
+
+def _stale_open(model: GapAwareFillModel, order: Order, now: int, instrument: Instrument) -> bool:
+    """A next-open order sent after the bar at the clock opened: that open predates it."""
+    if not is_next_open(order) or not model._knows(order):
+        return False
+    return not _by(order, _SUBMIT, model.opened_by(instrument, now))
+
+
+def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Instrument) -> bool:
     """Whether ``order`` gets no liquidity now (an empty book), cancelling it where due.
 
     A ``NEXT_OPEN`` market order: already closed; its cancel requested before its bar opened
@@ -300,16 +396,19 @@ def _withheld(model: GapAwareFillModel, order: Order, now: int) -> bool:
     after its bar opened. A ``NEXT_OPEN``-tagged limit (a target placed from the fill) while
     its instrument's current bar has not started (``start_bar``; the book still holds an
     earlier bar, whichever venue or timer drained the queue): it rests, or is cancelled if
-    IOC/FOK, so it is matched only against prices of a bar it was live for.
+    IOC/FOK, so it is matched only against prices of a bar it was live for. "Its bar opened"
+    is the bar's real open, before its close stamp (``opened_by``): an entry a timer sends
+    while the bar trades is rejected, never filled at that bar's earlier open.
     """
     if opts_in(order) and model._knows(order):
         if order.is_closed:
             return True
         no_open = model._fill_price_for(order) is None  # no bar now: not a real open
-        if order.status == OrderStatus.PENDING_CANCEL and (no_open or _before(order, _CANCEL, now)):
+        opened = model.opened_by(instrument, now)
+        if order.status == OrderStatus.PENDING_CANCEL and (no_open or _by(order, _CANCEL, opened)):
             model._cancel_at_venue(order)
             return True
-        return no_open or not _before(order, _SUBMIT, now)
+        return no_open or not _by(order, _SUBMIT, opened)
     if _tagged_limit(order) and model._started.get(str(order.instrument_id), -1) < now:
         if order.time_in_force in (TimeInForce.IOC, TimeInForce.FOK):
             model._cancel_at_venue(order)

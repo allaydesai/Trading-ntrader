@@ -5,6 +5,10 @@ into Nautilus Bar objects. Handles both daily (date-only) and intraday
 (datetime) formats, along with known data issues: leading blank lines,
 CRLF line endings, empty files, and float volume notation.
 
+FirstRate labels a bar by its open; the parser stores it at its close
+(``ts_event == ts_init == close``, :mod:`src.services.bar_timestamps`): an intraday
+bar one step after its label, a daily bar at the 16:00 New York session close.
+
 The format is shared by all FirstRate data products (ETF, Stocks, etc.),
 so this parser is registered for every supported asset class.
 """
@@ -21,6 +25,7 @@ from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.objects import Price, Quantity
 
 from src.models.catalog import AssetClass
+from src.services.bar_timestamps import US_EQUITY_CLOSE, DailyClose, close_stamp
 from src.services.firstrate.parsers.base import BaseParser, RawBarData, register_parser
 
 logger = structlog.get_logger(__name__)
@@ -66,6 +71,9 @@ class FirstRateCsvParser(BaseParser):
     identical across FirstRate asset-class products, so this parser is
     registered for ETF and STOCK alike.
     """
+
+    #: Session close of a daily bar (the regular US session).
+    daily_close: DailyClose = US_EQUITY_CLOSE
 
     def parse_file(
         self,
@@ -216,7 +224,8 @@ class FirstRateCsvParser(BaseParser):
     ) -> Bar | None:
         """Convert a RawBarData to a Nautilus Bar, or None on failure."""
         try:
-            dt = FirstRateCsvParser._parse_timestamp(row.timestamp)
+            opened = FirstRateCsvParser._parse_timestamp(row.timestamp)
+            dt = close_stamp(opened, str(bar_type.spec), FirstRateCsvParser.daily_close)
             ts_nanos = calendar.timegm(dt.timetuple()) * 1_000_000_000
 
             return Bar(

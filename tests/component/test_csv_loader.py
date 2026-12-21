@@ -422,3 +422,151 @@ class TestCSVLoader:
 
         with pytest.raises(ValidationError, match="volume must be >= 0"):
             loader._validate_ohlcv(row, 1)
+
+
+def _one_row(timestamp: str) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "timestamp": [timestamp],
+            "open": [100.0],
+            "high": [101.0],
+            "low": [99.0],
+            "close": [100.5],
+            "volume": [1000],
+        }
+    )
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("spec", "mode", "stored"),
+    [
+        ("1-MINUTE-LAST", "open", "2024-01-02 14:31"),  # opens 14:30, stored at its close
+        ("1-HOUR-LAST", "open", "2024-01-02 15:30"),
+        ("1-DAY-LAST", "open", "2024-01-02 23:59:59.999999"),  # the end of its UTC day
+        ("1-MINUTE-LAST", "close", "2024-01-02 14:30"),  # already a close: never shifted
+        ("1-DAY-LAST", "close", "2024-01-02 14:30"),
+    ],
+)
+async def test_csv_bars_are_stored_at_their_close_and_never_shifted_twice(spec, mode, stored):
+    with patch("src.services.csv_loader.DataCatalogService"):
+        loader = CSVLoader(bar_timestamp=mode)
+    stamp = "2024-01-02 14:30:00" if spec != "1-DAY-LAST" or mode == "close" else "2024-01-02"
+    bars, errors = await loader._convert_to_bars(_one_row(stamp), "AAPL", "NASDAQ", spec)
+    assert errors == []
+    expected = pd.Timestamp(stored, tz="UTC")
+    assert bars[0].ts_event == bars[0].ts_init == expected.value
+    assert bars[0].open.as_double() == 100.0 and bars[0].close.as_double() == 100.5
+
+
+@pytest.mark.component
+def test_csv_loader_refuses_an_unknown_bar_timestamp():
+    with patch("src.services.csv_loader.DataCatalogService"):
+        with pytest.raises(ValueError, match="bar_timestamp"):
+            CSVLoader(bar_timestamp="middle")  # type: ignore[arg-type]
+
+
+@pytest.mark.component
+async def test_an_open_labelled_spec_with_no_close_rule_is_refused():
+    with patch("src.services.csv_loader.DataCatalogService"):
+        loader = CSVLoader()
+    with pytest.raises(ValueError, match="no close-stamp rule"):
+        await loader._convert_to_bars(_one_row("2024-01-02"), "AAPL", "NASDAQ", "1-WEEK-LAST")
+
+
+def _catalog_with(tmp_path, stamps: list[int]):
+    """A real catalog holding 1-minute AAPL bars at ``stamps`` (price 100.00)."""
+    from nautilus_trader.model.data import BarType
+    from nautilus_trader.model.objects import Price, Quantity
+
+    from src.services.data_catalog import DataCatalogService
+
+    service = DataCatalogService(catalog_path=tmp_path / "catalog")
+    bar_type = BarType.from_str("AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL")
+    px = Price.from_str("100.00")
+    service.catalog.write_data(
+        [Bar(bar_type, px, px, px, px, Quantity.from_int(1), t, t) for t in stamps]
+    )
+    return service, str(bar_type)
+
+
+def _minute_csv(tmp_path, minutes: range):
+    csv = tmp_path / "aapl.csv"
+    rows = [f"2024-01-02 14:3{m}:00,100,101,99,100.5,1000" for m in minutes]
+    csv.write_text("timestamp,open,high,low,close,volume\n" + "\n".join(rows) + "\n")
+    return csv
+
+
+MINUTE = 60_000_000_000
+OPENS = [pd.Timestamp(f"2024-01-02 14:3{m}", tz="UTC").value for m in range(4)]
+
+
+@pytest.mark.component
+async def test_replace_rebuilds_a_series_stored_at_its_opens(tmp_path):
+    """Re-importing the same file with ``replace`` swaps an open-stamped series whole."""
+    service, bar_type = _catalog_with(tmp_path, OPENS[:3])  # stored before close stamps
+    loader = CSVLoader(catalog_service=service, conflict_mode="replace")
+
+    result = await loader.load_file(
+        _minute_csv(tmp_path, range(3)), "AAPL", "NASDAQ", "1-MINUTE-LAST"
+    )
+
+    assert result["bars_written"] == 3
+    stored = service.catalog.bars(bar_types=[bar_type])
+    assert [b.ts_init for b in stored] == [t + MINUTE for t in OPENS[:3]]  # closes only
+
+
+@pytest.mark.component
+async def test_a_partial_overwrite_keeps_the_close_stamped_bar_before_it(tmp_path):
+    """Overwriting rows 14:32-14:33 must not delete the 14:31 row's bar (closing 14:32)."""
+    service, bar_type = _catalog_with(tmp_path, [t + MINUTE for t in OPENS])  # close-stamped
+    loader = CSVLoader(catalog_service=service, conflict_mode="overwrite")
+
+    await loader.load_file(_minute_csv(tmp_path, range(2, 4)), "AAPL", "NASDAQ", "1-MINUTE-LAST")
+
+    stored = service.catalog.bars(bar_types=[bar_type])
+    assert [b.ts_init for b in stored] == [t + MINUTE for t in OPENS]
+    assert [b.close.as_double() for b in stored] == [100.0, 100.0, 100.5, 100.5]
+
+
+@pytest.mark.component
+async def test_replace_stops_when_the_old_series_cannot_be_deleted(tmp_path):
+    """Writing anyway would leave open-stamped bars beside close-stamped ones."""
+    service, bar_type = _catalog_with(tmp_path, OPENS[:3])
+    loader = CSVLoader(catalog_service=service, conflict_mode="replace")
+    service.write_bars = MagicMock()  # type: ignore[method-assign]
+    with patch.object(service.catalog, "delete_data_range", side_effect=OSError("read-only")):
+        with pytest.raises(OSError, match="read-only"):
+            await loader.load_file(
+                _minute_csv(tmp_path, range(3)), "AAPL", "NASDAQ", "1-MINUTE-LAST"
+            )
+    service.write_bars.assert_not_called()
+    assert [b.ts_init for b in service.catalog.bars(bar_types=[bar_type])] == OPENS[:3]
+
+
+@pytest.mark.component
+async def test_replace_writes_a_reverse_ordered_file_in_time_order(tmp_path):
+    """Rows newest-first: the series is replaced (sorted), never deleted and then refused."""
+    service, bar_type = _catalog_with(tmp_path, OPENS[:3])
+    csv = tmp_path / "aapl.csv"
+    rows = [f"2024-01-02 14:3{m}:00,100,101,99,100.5,1000" for m in (2, 1, 0)]
+    csv.write_text("timestamp,open,high,low,close,volume\n" + "\n".join(rows) + "\n")
+    loader = CSVLoader(catalog_service=service, conflict_mode="replace")
+
+    result = await loader.load_file(csv, "AAPL", "NASDAQ", "1-MINUTE-LAST")
+
+    assert result["bars_written"] == 3
+    stored = service.catalog.bars(bar_types=[bar_type])
+    assert [b.ts_init for b in stored] == [t + MINUTE for t in OPENS[:3]]
+
+
+@pytest.mark.component
+async def test_replace_into_an_empty_catalog_writes_the_series(tmp_path):
+    from src.services.data_catalog import DataCatalogService
+
+    service = DataCatalogService(catalog_path=tmp_path / "catalog")
+    loader = CSVLoader(catalog_service=service, conflict_mode="replace")
+    result = await loader.load_file(
+        _minute_csv(tmp_path, range(2)), "AAPL", "NASDAQ", "1-MINUTE-LAST"
+    )
+    assert result["bars_written"] == 2

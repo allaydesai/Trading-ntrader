@@ -3,8 +3,11 @@
 FirstRate crypto files use the equity layout: headerless CSVs with intraday rows
 ``YYYY-MM-DD HH:MM:SS,O,H,L,C,V`` and daily rows ``YYYY-MM-DD,O,H,L,C,V``. Unlike every other
 FirstRate series they are in **UTC** (FirstRate FAQ; confirmed against the data, design
-section 0), so stamps are read as UTC with no localisation and no DST rules. Bars are stamped
-at the bar open; a daily row dated ``D`` opens at ``D 00:00 UTC`` (decision C10).
+section 0), so stamps are read as UTC with no localisation and no DST rules. The stamps are bar
+opens; a daily row dated ``D`` opens at ``D 00:00 UTC`` (decision C10). Bars are stored at
+their close (``ts_event == ts_init == close``, :mod:`src.services.bar_timestamps`): an
+intraday bar one step after its open, a daily bar dated ``D`` at ``D 23:59:59.999999 UTC``
+(the last microsecond of its UTC day).
 
 Every price is emitted at the coin spec's ``price_precision`` (4), padded or rounded
 half-even on the decimal value (the FX :func:`quantize_ties`); rows whose prices moved by more
@@ -32,6 +35,7 @@ from nautilus_trader.model.data import BarType
 from nautilus_trader.model.identifiers import InstrumentId
 
 from src.models.catalog import AssetClass, ValidationResult
+from src.services.bar_timestamps import UTC_DAY_CLOSE, DailyClose
 from src.services.crypto.coin_specs import get_coin_spec
 from src.services.crypto.instrument_builder import crypto_instrument_id
 from src.services.firstrate.parsers.base import register_parser
@@ -45,6 +49,7 @@ from src.services.firstrate.parsers.firstrate_futures_parser import (
     _clean,
     _errors_for,
     _read_csv_chunks,
+    at_close,
     naive_stamps,
     ordered_rows,
 )
@@ -122,7 +127,7 @@ def _process_crypto_chunk(
     anomalies: CryptoAnomalies,
     to_utc: Callable[[pd.Series], pd.Series] = utc_stamps,
 ) -> CryptoChunk:
-    frame, valid = _clean(raw, precision, to_utc)
+    frame, valid = _clean(raw, precision, at_close(to_utc, bar_type, UTC_DAY_CLOSE))
     errors = _errors_for(raw, ~valid, errors_left) if errors_left > 0 else []
     good, behind = ordered_rows(frame, valid, after_ns)
     for col in _PRICES:
@@ -147,6 +152,8 @@ class FirstRateCryptoParser(FirstRateFuturesParser):
     to_utc: Callable[[pd.Series], pd.Series] = staticmethod(utc_stamps)
     #: Names the source in the whole-coin volume warning.
     volume_note = "FirstRate rounding"
+    #: Session close of a daily bar (a UTC day).
+    daily_close: DailyClose = UTC_DAY_CLOSE
 
     def __init__(self, chunk_rows: int = DEFAULT_CHUNK_ROWS) -> None:
         super().__init__(chunk_rows)

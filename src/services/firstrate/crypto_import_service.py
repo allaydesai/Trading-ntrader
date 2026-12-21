@@ -31,6 +31,7 @@ from nautilus_trader.model.data import BarType
 
 from src.db.models.catalog_instrument import CatalogInstrument
 from src.models.catalog import AssetClass, ImportResult
+from src.services.bar_timestamps import UTC_DAY_CLOSE, DailyClose, close_stamp
 from src.services.crypto.coin_specs import CoinSpec, get_coin_spec
 from src.services.crypto.instrument_builder import (
     CRYPTO_ASSET_CLASS,
@@ -110,7 +111,8 @@ def crypto_warnings(parser: FirstRateCryptoParser, precision: int, out_of_order:
             f"(longest {found.longest_gap_bars} bars missing)"
         )
     if found.whole_volume_from_ns is not None:
-        since = from_ns(found.whole_volume_from_ns)
+        # That bar's open (to the microsecond: a daily bar closes 1 us before midnight).
+        since = from_ns(found.whole_volume_from_ns - found.step_ns + 1_000)
         warnings.append(
             f"volume is whole-coin from {since:%Y-%m-%d %H:%M} UTC ({parser.volume_note})"
         )
@@ -129,6 +131,7 @@ class CryptoImportService(FuturesImportService):
     """
 
     parser_class: type[FirstRateCryptoParser] = FirstRateCryptoParser
+    daily_close: DailyClose = UTC_DAY_CLOSE
 
     @staticmethod
     def _source_last(file_path: Path) -> datetime | None:
@@ -164,7 +167,7 @@ class CryptoImportService(FuturesImportService):
                 f"{file_path.name} has no readable bars; kept the {recorded} imported "
                 f"{timeframe} bars"
             )
-        if source_last != _as_utc(end):
+        if close_stamp(source_last, timeframe, self.daily_close) != _as_utc(end):
             logger.info("crypto_source_changed", ticker=ticker, timeframe=timeframe)
             return "reimported"
         catalog = self._catalog_manager.resolve_catalog(catalog_name)

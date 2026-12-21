@@ -809,7 +809,8 @@ class TestClassifyTicker:
         csv = tmp_path / "SPY.txt"
         _write_daily_csv(csv, "2025-01-15")
         mock_metadata_service.get_instrument_sync.return_value = _metadata_with(
-            date_range_end=datetime(2025, 1, 15, tzinfo=timezone.utc),
+            # The stored end is the last daily bar's close: 16:00 EST = 21:00 UTC.
+            date_range_end=datetime(2025, 1, 15, 21, tzinfo=timezone.utc),
             bar_count_daily=42,
         )
 
@@ -821,6 +822,47 @@ class TestClassifyTicker:
         )
 
         assert decision == "skipped"
+
+    @pytest.mark.parametrize(
+        ("timeframe", "rows", "open_stamped_end", "count_field"),
+        [
+            (
+                "1-DAY-LAST",
+                "2000-01-01,100,101,99,100,1000\n2025-01-15,101,102,100,101,1100\n",
+                datetime(2025, 1, 15, 5, tzinfo=timezone.utc),  # 00:00 EST, the old stamp
+                "bar_count_daily",
+            ),
+            (
+                "1-MINUTE-LAST",
+                "2025-01-15 15:59:00,101,102,100,101,1100\n",
+                datetime(2025, 1, 15, 20, 59, tzinfo=timezone.utc),  # the last bar's open
+                "bar_count_minute",
+            ),
+        ],
+        ids=["daily", "minute"],
+    )
+    def test_a_series_stored_at_its_open_is_reimported_at_its_close(
+        self,
+        service,
+        mock_metadata_service,
+        tmp_path,
+        timeframe,
+        rows,
+        open_stamped_end,
+        count_field,
+    ):
+        """A catalog imported before close stamps is rebuilt by re-running the import."""
+        csv = tmp_path / "SPY.txt"
+        csv.write_text(rows, encoding="utf-8")
+        mock_metadata_service.get_instrument_sync.return_value = _metadata_with(
+            date_range_end=open_stamped_end, **{count_field: 42}
+        )
+
+        decision = service._classify_ticker(
+            ticker="SPY", file_path=csv, catalog_name=CATALOG_NAME, timeframe=timeframe
+        )
+
+        assert decision == "reimported"
 
     def test_source_ahead_of_metadata_is_reimported(self, service, mock_metadata_service, tmp_path):
         csv = tmp_path / "SPY.txt"
@@ -973,8 +1015,8 @@ class TestClassifyTicker:
             encoding="utf-8",
         )
         mock_metadata_service.get_instrument_sync.return_value = _metadata_with(
-            # 2025-01-15 15:00 EST = 20:00 UTC
-            date_range_end=datetime(2025, 1, 15, 20, 0, 0, tzinfo=timezone.utc),
+            # 2025-01-15 15:00 EST = 20:00 UTC opens the bar; it is stored at its close
+            date_range_end=datetime(2025, 1, 15, 21, 0, 0, tzinfo=timezone.utc),
             bar_count_hourly=2,
         )
 
@@ -1006,10 +1048,10 @@ class TestClassifyTicker:
             encoding="utf-8",
         )
         instrument = MagicMock()
-        # Shared end holds the 1-minute last bar — 59 min past the hourly end.
-        instrument.date_range_end = datetime(2025, 1, 15, 20, 59, 0, tzinfo=timezone.utc)
-        # Per-timeframe hourly end matches the hourly source exactly.
-        instrument.date_range_end_hourly = datetime(2025, 1, 15, 20, 0, 0, tzinfo=timezone.utc)
+        # Shared end holds the 1-minute last bar's close, 59 min past the hourly end.
+        instrument.date_range_end = datetime(2025, 1, 15, 21, 59, 0, tzinfo=timezone.utc)
+        # Per-timeframe hourly end matches the hourly source's close (20:00 + 1h) exactly.
+        instrument.date_range_end_hourly = datetime(2025, 1, 15, 21, 0, 0, tzinfo=timezone.utc)
         instrument.bar_count_hourly = 7
         mock_metadata_service.get_instrument_sync.return_value = instrument
 
@@ -1061,7 +1103,7 @@ class TestImportTickerOutcomes:
         csv = tmp_path / "SPY.txt"
         _write_daily_csv(csv, "2025-01-15")
         mock_metadata_service.get_instrument_sync.return_value = _metadata_with(
-            date_range_end=datetime(2025, 1, 15, tzinfo=timezone.utc),
+            date_range_end=datetime(2025, 1, 15, 21, tzinfo=timezone.utc),  # 16:00 EST close
             bar_count_daily=42,
         )
 
@@ -1187,7 +1229,9 @@ class TestImportDirectoryCompleteLogLine:
         def _fake_lookup(_catalog: str, ticker: str):
             if ticker == "SPY":
                 return _metadata_with(
-                    date_range_end=datetime(2025, 1, 15, tzinfo=timezone.utc),
+                    date_range_end=datetime(
+                        2025, 1, 15, 21, tzinfo=timezone.utc
+                    ),  # 16:00 EST close
                     bar_count_daily=42,
                 )
             return _metadata_with(date_range_end=None, bar_count_daily=0)

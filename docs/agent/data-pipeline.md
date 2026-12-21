@@ -61,6 +61,58 @@ type is an index. Nothing is persisted; `_load_kraken_data` calls `fetch_kraken_
 OHLCVT archive by HTTP range reads; `import --format kraken` (`src/services/crypto/kraken_import.py`)
 imports them into a crypto catalog (`kraken-crypto`). See `docs/agent/crypto-backtesting.md`.
 
+## Bar timestamps: stamped at the close
+
+Every importer stores a bar at its **close**, `ts_event == ts_init == close`, Nautilus' own
+convention (`src/services/bar_timestamps.py`). Vendors label bars by their open; a bar stored
+at its open reaches `on_bar` with its full OHLCV before it could exist (one bar of look-ahead
+for timers, time-of-day cutoffs, session windows and mixed timeframes).
+
+| Bars | Vendor label | Stored at (close) |
+|---|---|---|
+| Intraday (`SECOND`/`MINUTE`/`HOUR`), every source | bar open | open + step, in absolute time (DST-safe) |
+| Daily, US stocks/ETFs (FirstRate) | date `D` | `D 16:00` New York (the 09:30-16:00 session) |
+| Daily, CME futures (FirstRate) | date `D` | `D 17:00` New York (end of trade date `D`) |
+| Daily, spot FX (FirstRate) | date `D` (opens `D-1 17:00`) | `D 17:00` New York |
+| Daily, crypto (FirstRate, Kraken) | date `D` / candle open | `D 23:59:59.999999` UTC, the last microsecond of the UTC day (so date-only windows and daily reports keep it on `D`) |
+| Generic CSV (`data import`) | open by default | open + step; daily at the end of its UTC day (`D 23:59:59.999999`). `--bar-timestamp close` stores the file's stamps unshifted |
+| IBKR historical (`data fetch`) | Nautilus adapter | unchanged: the adapter already sets `ts_init` to the close |
+
+- **Applied once.** Only a parser shifts, and only a vendor label; nothing re-stamps bars
+  already in a catalog, so a re-import never shifts twice.
+- **Windows.** A catalog query `[start, end]` filters on `ts_init`, so it holds the bars that
+  *close* inside the window. Convert bounds with `bar_timestamps.datetime_ns` (exact), never
+  `int(ts.timestamp() * 1e9)`: the float lands a few ns below a close stamped at a
+  microsecond (`23:59:59.999999`) and drops it (`DataCatalogService.query_bars`, Kraken REST).
+- **Next-open fills.** The gap-aware fill model takes a bar's open as one step (intraday) or
+  one session (daily) before its close stamp, and fills a `NEXT_OPEN` order only if it was
+  sent by then (`docs/agent/nautilus.md`).
+- **Weekly from daily.** Close-stamped daily bars aggregate into
+  `1-WEEK-LAST-INTERNAL@1-DAY-EXTERNAL` as Monday-Friday weeks (Monday-Sunday for crypto: the
+  Sunday bar closes a microsecond before the Monday 00:00 UTC boundary). Nautilus processes
+  data before a timer at the same timestamp, so a bar stamped exactly on a boundary would
+  close the week that ends there; one stamped at a Monday 00:00 UTC *open* (a crypto daily bar
+  in a catalog not yet rebuilt) is folded into the week that just closed.
+- **Session dates.** The regime calendar keys a 16:00/17:00 New York close to its own date;
+  `fx_trade_date` is left-open at 17:00, so an FX bar closing at 17:00 is that trade date.
+- **Rebuilding old catalogs.** Catalogs imported before this convention hold open-stamped
+  bars. Re-run the same `import` command: the re-run classifier compares the close of each
+  source file's last row with the stored end (exactly, daily included), an open-stamped end
+  never matches, so every such series is re-imported at its close; already close-stamped
+  series are skipped. Intraday and mixed-timeframe results from before and after a rebuild
+  are not comparable.
+  - A generic CSV series is rebuilt with `data import ... --conflict-mode replace` from the
+    same file: it deletes the whole series of that bar type, then writes (sorted; a failed
+    delete stops the import instead of writing beside the old bars). `overwrite` deletes
+    only the span the new bars cover (their first to last close), so it suits a partial update
+    of a close-stamped series, not a rebuild; `skip` (the default) keeps the old series and
+    `merge` would mix conventions.
+  - Edge case: the classifier cannot tell an open-stamped series from a close-stamped one
+    when the source file now ends exactly one bar earlier than the stored series (the new
+    last close equals the old last open). Check a rebuilt catalog's stamps (an ETF 1-minute
+    series has a 16:00 New York bar and no 09:30 one; daily bars sit at 16:00, not 00:00).
+- **Kraken REST** (`--data-source kraken`) returns the candles that close inside the window.
+
 ## Parquet Catalog
 
 Market data stored as Parquet files under Nautilus catalog structure.
@@ -114,7 +166,8 @@ Market data stored as Parquet files under Nautilus catalog structure.
 - Streams 250k-row pandas chunks, one Parquet part per chunk; verifies from Parquet footer row
   counts plus sampled bars read back by timestamp (never a full read-back).
 - Prices: one fixed precision per root (`continuous_price_precision` in the spec). Timestamps:
-  same ET->UTC conversion as `FirstRateCsvParser._parse_timestamp`, bars stamped at the open.
+  same ET->UTC conversion as `FirstRateCsvParser._parse_timestamp`, bars stored at the close
+  (a daily row dated `D` at `D 17:00` New York; see "Bar timestamps").
 - `catalog_instruments` rows come from the spec (no company profiles). A re-run skips a series
   only if its recorded end matches the source AND the Parquet footers hold the recorded count.
 - Catalog: `firstrate-futures` (created on first use).
@@ -132,7 +185,8 @@ Market data stored as Parquet files under Nautilus catalog structure.
   registered for `FX`).
 - Rows: intraday `YYYYMMDD,HH:MM:SS,O,H,L,C,V`, daily `YYYYMMDD,O,H,L,C,V`. Each chunk is
   rewritten to the futures `ts,O,H,L,C,V` shape, so ET->UTC, validation and ordering are the
-  futures code. A daily row dated `D` is stamped `D-1 17:00` America/New_York (session open).
+  futures code. A daily row dated `D` opens `D-1 17:00` America/New_York (session open) and is
+  stored at its close, `D 17:00`; intraday bars one step after their open.
 - Prices: the pair spec's `price_precision`, half-even on the decimal value (float-scaled
   ties such as `128.0105` are re-quantized, `quantize_ties()`); rows changed by more than 1e-9 are
   counted (`N row(s) rounded to 3 decimals`). Bars outside Sun 17:00-Fri 17:00 ET are kept
@@ -153,7 +207,8 @@ Market data stored as Parquet files under Nautilus catalog structure.
   registered for `CRYPTO`).
 - Rows: the equity layout (`YYYY-MM-DD HH:MM:SS,O,H,L,C,V`, daily `YYYY-MM-DD,O,H,L,C,V`), but
   **UTC**: stamps are parsed with the futures `naive_stamps()` and localised to UTC, never to
-  New York (no DST rules). A daily row dated `D` opens at `D 00:00 UTC`. Files are
+  New York (no DST rules). A daily row dated `D` opens at `D 00:00 UTC` and is stored at its
+  close, `D 23:59:59.999999 UTC`; intraday bars one step after their open. Files are
   `{COIN}_full_{tf}.txt`, flat or one directory down.
 - Prices: the coin spec's `price_precision` (4), half-even via the FX `quantize_ties()`;
   rows changed by more than 1e-9 are counted (1-minute only in the real data). Volume is coin

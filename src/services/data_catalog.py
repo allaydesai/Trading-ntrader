@@ -22,6 +22,7 @@ from nautilus_trader.persistence.catalog import ParquetDataCatalog
 load_dotenv()
 
 from src.models.catalog_metadata import CatalogAvailability  # noqa: E402
+from src.services.bar_timestamps import datetime_ns  # noqa: E402
 from src.services.exceptions import (  # noqa: E402
     CatalogCorruptionError,
     CatalogError,
@@ -452,9 +453,9 @@ class DataCatalogService:
         )
 
         try:
-            # Reason: Convert datetime to nanoseconds (Nautilus format)
-            start_ns = int(start.timestamp() * 1e9)
-            end_ns = int(end.timestamp() * 1e9)
+            # Reason: Convert datetime to nanoseconds (Nautilus format), exactly: a float
+            # product lands a few ns off and drops a close at 23:59:59.999999
+            start_ns, end_ns = datetime_ns(start), datetime_ns(end)
 
             # Reason: Construct bar type string for catalog query
             # Format: {instrument_id}-{bar_type_spec}-EXTERNAL

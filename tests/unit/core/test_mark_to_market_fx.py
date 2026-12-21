@@ -138,11 +138,14 @@ def test_fills_without_bars_raise():
 @pytest.mark.parametrize(
     ("utc", "expected"),
     [
-        ("2025-03-09 21:00", date(2025, 3, 10)),  # Sunday 17:00 EDT opens Monday
+        ("2025-03-09 21:01", date(2025, 3, 10)),  # Sunday's first bar, closing 17:01 EDT
         ("2025-03-07 21:59", date(2025, 3, 7)),  # Friday 16:59 EST closes Friday
-        ("2025-03-06 22:00", date(2025, 3, 7)),  # Thursday 17:00 EST starts Friday
+        ("2025-03-07 22:00", date(2025, 3, 7)),  # Friday's last bar closes at 17:00 EST
+        ("2025-03-06 22:00", date(2025, 3, 6)),  # Thursday 17:00 EST closes Thursday
+        ("2025-03-06 22:01", date(2025, 3, 7)),  # Friday's first bar
         ("2025-07-10 20:59", date(2025, 7, 10)),  # 16:59 EDT
-        ("2025-07-10 21:00", date(2025, 7, 11)),  # 17:00 EDT
+        ("2025-07-10 21:00", date(2025, 7, 10)),  # 17:00 EDT, a close
+        ("2025-07-10 21:00:00.000000001", date(2025, 7, 11)),  # just after it
     ],
 )
 def test_fx_trade_date_rolls_at_17_00_new_york(utc, expected):
