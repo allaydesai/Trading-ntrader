@@ -1,0 +1,320 @@
+"""``scripts/import-unit.sh`` wraps ``import`` in a memory-capped transient systemd unit.
+
+The real script runs here with stub ``systemd-run``, ``sudo`` and ``uv`` binaries first on
+``PATH``, so nothing starts a unit. ``--dry-run`` prints the exact ``systemd-run`` command;
+the other tests let the stub record its argv and play back a systemd-style summary.
+
+Scratch files live under the repo's gitignored ``logs/`` rather than pytest's ``tmp_path``:
+the script refuses any log path on tmpfs (``/tmp``), and ``tmp_path`` is in ``/tmp``.
+"""
+
+import getpass
+import grp
+import os
+import shlex
+import shutil
+import stat
+import subprocess
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.skipif(shutil.which("bash") is None, reason="the script needs bash"),
+]
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = REPO_ROOT / "scripts" / "import-unit.sh"
+SCRATCH_ROOT = REPO_ROOT / "logs" / "pytest-import-unit"
+IMPORT_ARGS = ["/srv/data/etf/bars", "--format", "firstrate", "--catalog", "firstrate-etf"]
+# Not under /tmp, /var/tmp, /dev/shm or /run: dry-run never creates it.
+FAKE_HOME = "/home/import-unit-test-user"
+
+# Records its argv (one arg per line, then a blank separator) and plays back a systemd-run
+# summary, exiting with $STUB_RC.
+STUB_SYSTEMD_RUN = """#!/usr/bin/env bash
+{ printf '%s\\n' "$@"; echo '---'; } >> "$STUB_LOG"
+echo "Running as unit: stub.service"
+echo "          Finished with result: ${STUB_RESULT:-success}"
+echo "Main processes terminated with: code=exited, status=${STUB_RC:-0}"
+echo "               Service runtime: 8.371s"
+echo "             CPU time consumed: 8.857s"
+echo "                   Memory peak: ${STUB_PEAK:-330M} (swap: 0B)"
+exit "${STUB_RC:-0}"
+"""
+STUB_SUDO = """#!/usr/bin/env bash
+echo "sudo $*" >> "$STUB_LOG"
+exec "$@"
+"""
+
+
+@pytest.fixture
+def scratch() -> Iterator[Path]:
+    path = SCRATCH_ROOT / uuid.uuid4().hex
+    path.mkdir(parents=True)
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+    try:
+        SCRATCH_ROOT.rmdir()  # only when no sibling test is still using it
+    except OSError:
+        pass
+
+
+@pytest.fixture
+def stubs(scratch: Path) -> Path:
+    bin_dir = scratch / "bin"
+    bin_dir.mkdir()
+    for name, body in (
+        ("systemd-run", STUB_SYSTEMD_RUN),
+        ("sudo", STUB_SUDO),
+        ("uv", "#!/usr/bin/env bash\nexit 0\n"),
+    ):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    return bin_dir
+
+
+def run(
+    stubs: Path, *args: str, env: dict[str, str] | None = None, path: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    base = {k: v for k, v in os.environ.items() if not k.startswith(("IMPORT_UNIT_", "XDG_"))}
+    base.pop("GLIBC_TUNABLES", None)
+    full_env = {
+        **base,
+        "PATH": path or f"{stubs}{os.pathsep}/usr/bin{os.pathsep}/bin",
+        "HOME": FAKE_HOME,
+        "STUB_LOG": str(stubs.parent / "stub.log"),
+        **(env or {}),
+    }
+    return subprocess.run(
+        [str(SCRIPT), *args],
+        env=full_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+
+def dry_run(stubs: Path, *args: str, env: dict[str, str] | None = None) -> list[str]:
+    result = run(stubs, "--dry-run", *args, env=env)
+    assert result.returncode == 0, result.stderr
+    return shlex.split(result.stdout.strip().splitlines()[-1])
+
+
+def test_script_is_an_executable_bash_script() -> None:
+    assert SCRIPT.stat().st_mode & stat.S_IXUSR
+    assert SCRIPT.read_text().startswith("#!/usr/bin/env bash\n")
+    assert "set -euo pipefail" in SCRIPT.read_text()
+
+
+def test_help_shows_usage_and_examples(stubs: Path) -> None:
+    result = run(stubs, "--help")
+    assert result.returncode == 0
+    for needle in ("Usage:", "--memory-max", "--system", "--dry-run", "--log", "--unit"):
+        assert needle in result.stdout
+    assert "--format firstrate --asset-class etf --catalog firstrate-etf" in result.stdout
+
+
+def test_dry_run_prints_the_default_command_without_running_it(stubs: Path) -> None:
+    cmd = dry_run(stubs, "--", *IMPORT_ARGS)
+
+    assert cmd[:2] == ["systemd-run", "--user"]
+    assert "--property=MemoryMax=2G" in cmd
+    assert "--property=MemorySwapMax=0" in cmd
+    assert f"--working-directory={REPO_ROOT}" in cmd
+    assert any(a.startswith("--setenv=GLIBC_TUNABLES=") and "execstack=2" in a for a in cmd)
+    assert "--wait" in cmd and "--collect" in cmd
+    tail = cmd[cmd.index(str(stubs / "uv")) :]
+    assert tail == [
+        str(stubs / "uv"),
+        "run",
+        "python",
+        "-m",
+        "src.cli.main",
+        "import",
+        *IMPORT_ARGS,
+    ]
+    assert not (stubs.parent / "stub.log").exists()
+
+
+def test_default_unit_and_log_are_on_disk_never_in_tmp(stubs: Path) -> None:
+    cmd = dry_run(stubs, "--", *IMPORT_ARGS)
+
+    unit = next(a for a in cmd if a.startswith("--unit=")).split("=", 1)[1]
+    assert unit.startswith("ntrader-import-")
+    log = f"{FAKE_HOME}/.local/state/ntrader/import-logs/{unit}.log"
+    assert f"--property=StandardOutput=append:{log}" in cmd
+    assert f"--property=StandardError=append:{log}" in cmd
+    assert not any(a.startswith(("/tmp", "/var/tmp", "/dev/shm")) for a in cmd)
+
+
+def test_default_log_follows_xdg_state_home(stubs: Path) -> None:
+    cmd = dry_run(stubs, "--", *IMPORT_ARGS, env={"XDG_STATE_HOME": "/data/xdg-state"})
+
+    assert any(
+        a.startswith("--property=StandardOutput=append:/data/xdg-state/ntrader/") for a in cmd
+    )
+
+
+def test_flags_override_the_defaults(stubs: Path, scratch: Path) -> None:
+    log = scratch / "run.log"
+    cmd = dry_run(
+        stubs,
+        "--memory-max", "1500M",
+        "--swap-max", "100M",
+        "--unit", "my-import",
+        "--log", str(log),
+        "--workdir", str(scratch),
+        "--uv", "/opt/bin/uv",
+        "--env", "FOO=bar",
+        "--",
+        *IMPORT_ARGS,
+    )  # fmt: skip
+
+    assert "--property=MemoryMax=1500M" in cmd
+    assert "--property=MemorySwapMax=100M" in cmd
+    assert "--unit=my-import" in cmd
+    assert f"--property=StandardOutput=append:{log}" in cmd
+    assert f"--working-directory={scratch}" in cmd
+    assert "--setenv=FOO=bar" in cmd
+    assert "/opt/bin/uv" in cmd
+
+
+def test_env_vars_override_defaults_and_flags_override_env_vars(stubs: Path) -> None:
+    env = {"IMPORT_UNIT_MEMORY_MAX": "3G", "IMPORT_UNIT_SWAP_MAX": "512M", "IMPORT_UNIT_UNIT": "e"}
+
+    from_env = dry_run(stubs, "--", *IMPORT_ARGS, env=env)
+    assert "--property=MemoryMax=3G" in from_env
+    assert "--property=MemorySwapMax=512M" in from_env
+    assert "--unit=e" in from_env
+
+    flagged = dry_run(stubs, "--memory-max", "1G", "--", *IMPORT_ARGS, env=env)
+    assert "--property=MemoryMax=1G" in flagged
+
+
+def test_system_mode_runs_through_sudo_as_the_calling_user(stubs: Path) -> None:
+    cmd = dry_run(stubs, "--system", "--", *IMPORT_ARGS)
+
+    group = grp.getgrgid(os.getgid()).gr_name
+    assert cmd[:3] == ["sudo", "-n", "systemd-run"]
+    assert f"--uid={getpass.getuser()}" in cmd
+    assert f"--gid={group}" in cmd
+    assert "--user" not in cmd
+    assert "--property=MemoryMax=2G" in cmd
+
+
+def test_forwarded_arguments_keep_spaces_and_a_dry_run_flag_of_their_own(stubs: Path) -> None:
+    args = ["/data/my dir", "--dry-run", "--timeframe", "1min,5min"]
+    cmd = dry_run(stubs, "--", *args)
+
+    assert cmd[-len(args) :] == args
+
+
+def test_a_bare_positional_starts_the_forwarded_arguments(stubs: Path) -> None:
+    cmd = dry_run(stubs, "/data/bars", "--memory-max", "9G")
+
+    assert cmd[-3:] == ["/data/bars", "--memory-max", "9G"]
+    assert "--property=MemoryMax=2G" in cmd
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ([], "missing import arguments"),
+        (["--"], "missing import arguments"),
+        (["--format", "firstrate"], "unknown option --format"),
+        (["--memory-max"], "--memory-max needs a value"),
+        (["--memory-max", "lots", "--", "x"], "invalid --memory-max"),
+        (["--memory-max", "2G -p X=1", "--", "x"], "invalid --memory-max"),
+        (["--swap-max", "-1", "--", "x"], "invalid --swap-max"),
+        (["--unit", "bad name", "--", "x"], "invalid --unit"),
+        (["--log", "/tmp/import.log", "--", "x"], "tmpfs"),
+        (["--log", "/var/tmp/import.log", "--", "x"], "tmpfs"),
+        (["--log", "/dev/shm/import.log", "--", "x"], "tmpfs"),
+        (["--log", "/tmp/../tmp/a/../import.log", "--", "x"], "tmpfs"),
+    ],
+)
+def test_bad_invocations_exit_2_with_a_message(stubs: Path, args: list[str], message: str) -> None:
+    result = run(stubs, "--dry-run", *args)
+
+    assert result.returncode == 2
+    assert message in result.stderr
+    assert not (stubs.parent / "stub.log").exists()
+
+
+def test_a_missing_uv_is_an_error(stubs: Path) -> None:
+    if shutil.which("uv", path="/usr/bin:/bin"):
+        pytest.skip("uv is installed in a system directory")
+    (stubs / "uv").unlink()
+    result = run(stubs, "--dry-run", "--", "x", path=f"{stubs}{os.pathsep}/usr/bin{os.pathsep}/bin")
+
+    assert result.returncode == 127
+    assert "uv not found" in result.stderr
+
+
+def test_real_run_creates_the_log_dir_and_prints_the_peak_memory_summary(
+    stubs: Path, scratch: Path
+) -> None:
+    log = scratch / "logs" / "import.log"
+    result = run(stubs, "--log", str(log), "--unit", "u1", "--", *IMPORT_ARGS)
+
+    assert result.returncode == 0, result.stderr
+    assert log.parent.is_dir() and log.exists()
+    assert "Memory peak: 330M" in result.stdout
+    assert "wall time:" in result.stdout
+    assert str(log) in result.stdout
+    recorded = (stubs.parent / "stub.log").read_text().splitlines()
+    assert "--unit=u1" in recorded and "firstrate-etf" in recorded
+
+
+def test_the_exit_code_of_the_import_is_propagated_and_the_log_tail_shown(
+    stubs: Path, scratch: Path
+) -> None:
+    log = scratch / "import.log"
+    log.write_text("a line from the importer\n")
+    result = run(
+        stubs, "--log", str(log), "--", "x", env={"STUB_RC": "3", "STUB_RESULT": "exit-code"}
+    )
+
+    assert result.returncode == 3
+    assert "a line from the importer" in result.stdout
+    assert "exit-code" in result.stdout
+
+
+def test_a_unit_killed_at_the_memory_cap_exits_137_not_the_importers_1(
+    stubs: Path, scratch: Path
+) -> None:
+    # systemd-run --wait reports an oom-kill as exit 1, the same as a partial import.
+    result = run(
+        stubs,
+        "--log", str(scratch / "i.log"),
+        "--",
+        "x",
+        env={"STUB_RC": "1", "STUB_RESULT": "oom-kill"},
+    )  # fmt: skip
+
+    assert result.returncode == 137
+    assert "killed at the memory cap" in result.stdout
+
+
+def test_a_systemd_without_a_summary_degrades_to_wall_time_only(stubs: Path, scratch: Path) -> None:
+    (stubs / "systemd-run").write_text("#!/usr/bin/env bash\necho 'Running as unit: old.service'\n")
+    result = run(stubs, "--log", str(scratch / "i.log"), "--", "x")
+
+    assert result.returncode == 0
+    assert "Memory peak: n/a" in result.stdout
+    assert "wall time:" in result.stdout
+
+
+def test_shellcheck_is_clean_when_installed() -> None:
+    shellcheck = shutil.which("shellcheck")
+    if shellcheck is None:
+        pytest.skip("shellcheck is not installed")
+    result = subprocess.run(
+        [shellcheck, "-x", str(SCRIPT)], capture_output=True, text=True, timeout=60, check=False
+    )
+    assert result.returncode == 0, result.stdout
