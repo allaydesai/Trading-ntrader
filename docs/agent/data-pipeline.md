@@ -139,6 +139,31 @@ Market data stored as Parquet files under Nautilus catalog structure.
 - `_strategy_params.py` sets strategy-config params by what the config class declares:
   CLI-mode `portfolio_value` (account = `trade_size` x 10) and `--contracts`
 
+## Stock/ETF import (streamed)
+
+- `ImportService` (`src/services/firstrate/import_service.py`) + `FirstRateCsvParser`
+  (`parsers/firstrate_csv_parser.py`, registered for `ETF` and `STOCK`) stream a file in
+  `chunk_rows` (default 250k) at a time, so peak RSS depends on the chunk size, not the file.
+  The shared write/verify/record steps live in `src/services/firstrate/series_writer.py`
+  (`write_series`, `verify_series`, `record_timeframe`, `INCOMPLETE_MARKER`), used by every
+  FirstRate importer.
+- A **series is many Parquet parts**: one per chunk (a 4.6M-row 1-minute ETF is ~19). Read it
+  through the catalog (`catalog.bars`, `get_intervals`) or list the bar type's directory; never
+  assume one file per bar type.
+- Parser: pass 1 scans the file for its price precision (the widest decimal count of ANY row,
+  padded through `Decimal`, never float rounding) and its *lateness* (how far a row's close lags
+  the latest close before it); pass 2 builds bars a chunk at a time and holds back only the bars
+  a later row could still replace or precede. A repeated stamp keeps its LAST occurrence wherever
+  the repeat sits (FirstRate repeats the final day at the end of a file), unlike the futures
+  parser, which drops rows out of order. A file in time order holds back one stamp; a repeated
+  final day about one session; a badly shuffled file holds back (and so costs) more.
+- Verify = Parquet footer row count + ~12 bars read back by timestamp; metadata
+  (`start_<tf>`, `date_range_end_<tf>`, `bar_count_<tf>`, shared start/end) is written from the
+  tally only after verification. The `.import-incomplete` marker stays in the bar directory
+  until then; the re-run classifier (still metadata-driven, ADR-5) turns a "skipped" into
+  "reimported" when it finds the marker, and `venue_restamp` refuses a directory holding it.
+- Design notes: `openspec/changes/stream-firstrate-equity-importer/design.md`.
+
 ## Futures instruments (futures M1)
 
 - Contract specs: `src/services/futures/contract_specs.yaml` (hand-curated, `schema_version` +
@@ -166,7 +191,7 @@ Market data stored as Parquet files under Nautilus catalog structure.
 - Streams 250k-row pandas chunks, one Parquet part per chunk; verifies from Parquet footer row
   counts plus sampled bars read back by timestamp (never a full read-back).
 - Prices: one fixed precision per root (`continuous_price_precision` in the spec). Timestamps:
-  same ET->UTC conversion as `FirstRateCsvParser._parse_timestamp`, bars stored at the close
+  same ET->UTC conversion as the stock/ETF parser (`_to_utc_ns`), bars stored at the close
   (a daily row dated `D` at `D 17:00` New York; see "Bar timestamps").
 - `catalog_instruments` rows come from the spec (no company profiles). A re-run skips a series
   only if its recorded end matches the source AND the Parquet footers hold the recorded count.
