@@ -95,7 +95,16 @@ def stubs(scratch: Path) -> Path:
     ):
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
+    write_controllers(scratch / "cgroup", "cpu memory pids")
     return bin_dir
+
+
+def write_controllers(root: Path, controllers: str) -> None:
+    """A fake cgroup tree holding this user's manager ``cgroup.controllers``."""
+    uid = os.getuid()
+    manager = root / "user.slice" / f"user-{uid}.slice" / f"user@{uid}.service"
+    manager.mkdir(parents=True, exist_ok=True)
+    (manager / "cgroup.controllers").write_text(controllers + "\n")
 
 
 def run(
@@ -112,6 +121,7 @@ def run(
         "PATH": path or f"{stubs}{os.pathsep}/usr/bin{os.pathsep}/bin",
         "HOME": FAKE_HOME,
         "STUB_LOG": str(stubs.parent / "stub.log"),
+        "IMPORT_UNIT_CGROUP_ROOT": str(stubs.parent / "cgroup"),
         **(env or {}),
     }
     return subprocess.run(
@@ -153,6 +163,7 @@ def test_dry_run_prints_the_default_command_without_running_it(stubs: Path) -> N
     assert f"--working-directory={REPO_ROOT}" in cmd
     assert any(a.startswith("--setenv=GLIBC_TUNABLES=") and "execstack=2" in a for a in cmd)
     assert "--wait" in cmd and "--collect" in cmd
+    assert "--expand-environment=no" in cmd  # a literal `$` in an argument stays literal
     tail = cmd[cmd.index(str(stubs / "uv")) :]
     assert tail == [
         str(stubs / "uv"),
@@ -357,6 +368,18 @@ def test_selection_variables_are_forwarded_by_name_never_by_value(stubs: Path) -
     assert "--setenv=CATALOG_BASE_PATH" in cmd
     assert "s3cret" not in result.stdout + result.stderr
     assert not any(a.startswith("--setenv=FMP_API_KEY") for a in cmd)
+    # every other setting is unset in the unit, so a stale manager value cannot leak in
+    unset = next(a for a in cmd if a.startswith("--property=UnsetEnvironment=")).split("=", 2)[2]
+    assert "FMP_API_KEY" in unset.split()
+    assert "DATABASE_URL" not in unset.split() and "CATALOG_BASE_PATH" not in unset.split()
+
+
+def test_an_explicitly_empty_setting_is_forwarded_not_dropped(stubs: Path) -> None:
+    cmd = dry_run(stubs, "--", *IMPORT_ARGS, env={"DATABASE_URL": ""})
+
+    assert "--setenv=DATABASE_URL" in cmd
+    unset = next(a for a in cmd if a.startswith("--property=UnsetEnvironment="))
+    assert "DATABASE_URL" not in unset.split("=", 2)[2].split()
 
 
 def test_every_forwarded_name_is_a_setting_the_code_reads() -> None:
@@ -377,6 +400,10 @@ def test_system_mode_refuses_when_a_selection_variable_cannot_be_forwarded(stubs
 
 
 def test_env_secrets_are_taken_by_name_so_they_stay_off_the_command_line(stubs: Path) -> None:
+    malformed = run(stubs, "--dry-run", "--env", "MY-API-KEY=hunter2", "--", "x")
+    assert malformed.returncode == 2
+    assert "hunter2" not in malformed.stdout + malformed.stderr
+
     refused = run(stubs, "--dry-run", "--env", "MY_API_KEY=hunter2", "--", "x")
     assert refused.returncode == 2
     assert "secret" in refused.stderr and "hunter2" not in refused.stdout + refused.stderr
@@ -411,3 +438,22 @@ def test_a_runner_that_cannot_start_the_unit_is_not_mistaken_for_a_partial_impor
     assert result.returncode == 125
     assert "could not start the unit" in result.stderr
     assert "Failed to connect" in result.stderr
+
+
+def test_a_user_manager_without_the_memory_controller_is_refused(
+    stubs: Path, scratch: Path
+) -> None:
+    write_controllers(scratch / "cgroup", "cpu pids")
+    result = run(stubs, "--log", str(scratch / "i.log"), "--", "x")
+
+    assert result.returncode == 2
+    assert "memory controller" in result.stderr
+    assert not (stubs.parent / "stub.log").exists()  # the importer never started
+
+
+def test_an_unreadable_controller_list_only_warns(stubs: Path, scratch: Path) -> None:
+    shutil.rmtree(scratch / "cgroup")
+    result = run(stubs, "--log", str(scratch / "i.log"), "--", "x")
+
+    assert result.returncode == 0
+    assert "cannot verify memory-limit enforcement" in result.stderr

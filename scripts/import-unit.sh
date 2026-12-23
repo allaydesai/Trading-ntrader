@@ -129,8 +129,8 @@ size_re='^([0-9]+[KMGT]?|[0-9]+%|infinity)$'
 [[ "$unit" =~ ^[A-Za-z0-9:_.-]{1,200}$ ]] || die "invalid --unit '$unit' (letters, digits, : _ . - only)"
 secret_re='KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|URL|DSN'
 for kv in "${extra_env[@]+"${extra_env[@]}"}"; do
-  [[ "$kv" =~ ^[A-Za-z_][A-Za-z0-9_]*(=.*)?$ ]] || die "invalid --env '$kv' (expected NAME or NAME=VALUE)"
-  name="${kv%%=*}"
+  name="${kv%%=*}"  # never echo the value: it may be a secret
+  [[ "$kv" =~ ^[A-Za-z_][A-Za-z0-9_]*(=.*)?$ ]] || die "invalid --env name '$name' (expected NAME or NAME=VALUE)"
   if [[ "$kv" == *=* && "${name^^}" =~ $secret_re ]]; then
     die "--env $name=... would put a secret on the command line; pass --env $name and export it"
   fi
@@ -140,16 +140,21 @@ for kv in "${extra_env[@]+"${extra_env[@]}"}"; do
   fi
 done
 
-# The unit starts from the service manager's environment. Forward the settings that choose
-# the database and catalog by name (the value never appears on a command line); under sudo
-# they cannot be forwarded, and silently importing into another target is worse than refusing.
+# The unit starts from the service manager's environment, which may hold stale values. A
+# setting set in your shell (even to an empty string) is forwarded by name, so the value
+# never appears on a command line; one that is not set is unset in the unit, so only
+# <workdir>/.env can supply it. Under sudo nothing can be forwarded, and silently importing
+# into another target is worse than refusing.
 forwarded_names=()
+unset_names=()
 for name in "${FORWARD_NAMES[@]}"; do
-  [[ -n "${!name:-}" ]] || continue
-  if ((system_mode)); then
+  if [[ -z "${!name+x}" ]]; then
+    unset_names+=("$name")
+  elif ((system_mode)); then
     die "$name is set in your environment, which --system cannot forward; unset it (the unit reads <workdir>/.env) or use --user"
+  else
+    forwarded_names+=("$name")
   fi
-  forwarded_names+=("$name")
 done
 
 if [[ -z "$log" ]]; then
@@ -186,6 +191,7 @@ cmd=(
   "--unit=$unit"
   "--description=NTrader import ($unit)"
   --wait --collect
+  --expand-environment=no
   "--property=MemoryMax=$memory_max"
   "--property=MemorySwapMax=$swap_max"
   "--working-directory=$workdir"
@@ -196,6 +202,7 @@ cmd=(
 for name in "${forwarded_names[@]+"${forwarded_names[@]}"}"; do
   cmd+=("--setenv=$name")
 done
+((${#unset_names[@]})) && cmd+=("--property=UnsetEnvironment=${unset_names[*]}")
 for kv in "${extra_env[@]+"${extra_env[@]}"}"; do
   cmd+=("--setenv=$kv")
 done
@@ -205,6 +212,18 @@ if ((dry_run)); then
   printf '%q ' "${cmd[@]}"
   printf '\n'
   exit 0
+fi
+
+# A property the manager cannot enforce is accepted silently, so check the memory controller
+# is delegated to the user manager before relying on MemoryMax.
+if ((system_mode == 0)); then
+  controllers="${IMPORT_UNIT_CGROUP_ROOT:-/sys/fs/cgroup}/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers"
+  if [[ -r "$controllers" ]]; then
+    [[ " $(<"$controllers") " == *" memory "* ]] ||
+      die "the memory controller is not delegated to your user manager ($controllers), so MemoryMax would not be enforced; use --system or ask an admin to delegate it"
+  else
+    printf 'import-unit: warning: cannot verify memory-limit enforcement (%s is unreadable)\n' "$controllers" >&2
+  fi
 fi
 
 command -v systemd-run >/dev/null 2>&1 || { echo "import-unit: systemd-run not found" >&2; exit 127; }
