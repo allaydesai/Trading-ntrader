@@ -77,7 +77,7 @@ class PriceValidationReport(BaseModel):
 def align_catalog_bars_to_dates(bars: list[Bar]) -> dict[date, float]:
     """Map each daily catalog Bar to its America/New_York trading date -> close.
 
-    Inverts FirstRateCsvParser._parse_timestamp's daily-row transform
+    Inverts the FirstRate parser's daily-row transform (``firstrate_futures_parser._to_utc_ns``)
     (midnight ET localized, then converted to UTC) exactly: convert
     ``ts_event`` (UTC nanoseconds) back to ET and take the date. A duplicate
     date (same calendar date, different ts_event) keeps the first occurrence.

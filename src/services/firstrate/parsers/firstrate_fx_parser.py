@@ -41,13 +41,12 @@ from nautilus_trader.model.identifiers import InstrumentId
 
 from src.models.catalog import AssetClass, ValidationResult
 from src.services.bar_timestamps import FX_CLOSE, DailyClose
-from src.services.firstrate.parsers.base import register_parser
+from src.services.firstrate.parsers.base import BarChunk, register_parser
 from src.services.firstrate.parsers.firstrate_futures_parser import (
     _PRICES,
     DEFAULT_CHUNK_ROWS,
     MAX_ERRORS,
     FirstRateFuturesParser,
-    FuturesChunk,
     _build_bars,
     _clean,
     _errors_for,
@@ -70,7 +69,7 @@ ROUNDING_TOLERANCE = 1e-9
 
 
 @dataclass
-class FxChunk(FuturesChunk):
+class FxChunk(BarChunk):
     """A futures-style chunk plus the FX counters for its emitted bars."""
 
     rounded_rows: int = 0

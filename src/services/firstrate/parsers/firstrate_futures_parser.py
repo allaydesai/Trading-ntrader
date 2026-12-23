@@ -11,8 +11,8 @@ Every price of a root is emitted at ONE precision (the spec's
 Nautilus' catalog takes a batch's precision from its first bar, so a file whose rows carry
 1 and 2 decimals would otherwise come back truncated.
 
-Timestamps convert exactly like ``FirstRateCsvParser._parse_timestamp`` (zoneinfo,
-``fold=0``): an ambiguous fall-back time is its first (daylight) occurrence and a
+Timestamps convert like the stock/ETF parser reads its labels (the same ``_to_utc_ns``; zoneinfo
+``fold=0`` semantics): an ambiguous fall-back time is its first (daylight) occurrence and a
 non-existent spring-forward time is shifted one hour forward. The labels are bar opens;
 bars are stored at their close (``ts_event == ts_init == close``,
 :mod:`src.services.bar_timestamps`): an intraday bar one step after its label, a daily row
@@ -22,7 +22,6 @@ dated ``D`` at ``D 17:00`` New York, the end of CME trade date ``D``.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -34,7 +33,7 @@ from nautilus_trader.model.objects import PRICE_MAX, QUANTITY_MAX, Price, Quanti
 
 from src.models.catalog import AssetClass, ValidationResult
 from src.services.bar_timestamps import CME_CLOSE, DailyClose, close_stamps
-from src.services.firstrate.parsers.base import BaseParser, register_parser
+from src.services.firstrate.parsers.base import BarChunk, BaseParser, register_parser
 from src.services.futures.contract_specs import get_contract_spec
 from src.services.futures.instrument_builder import continuous_instrument_id
 
@@ -52,17 +51,6 @@ _INTRADAY_FMT = "%Y-%m-%d %H:%M:%S"
 _DAILY_FMT = "%Y-%m-%d"
 _NAMES = ["ts", "open", "high", "low", "close", "volume", "oi"]
 _PRICES = ["open", "high", "low", "close"]
-
-
-@dataclass
-class FuturesChunk:
-    """One parsed chunk: its bars plus what was dropped and why."""
-
-    bars: list[Bar]
-    row_count: int
-    invalid_rows: int = 0
-    out_of_order: int = 0
-    errors: list[str] = field(default_factory=list)
 
 
 def naive_stamps(ts: pd.Series) -> pd.Series:
@@ -169,11 +157,11 @@ def ordered_rows(
 
 def _process_chunk(
     raw: pd.DataFrame, bar_type: BarType, precision: int, after_ns: int | None, errors_left: int
-) -> FuturesChunk:
+) -> BarChunk:
     frame, valid = _clean(raw, precision, at_close(_to_utc_ns, bar_type, CME_CLOSE))
     errors = _errors_for(raw, ~valid, errors_left) if errors_left > 0 else []
     good, behind = ordered_rows(frame, valid, after_ns)
-    return FuturesChunk(
+    return BarChunk(
         bars=_build_bars(good, bar_type, precision),
         row_count=len(raw),
         invalid_rows=int((~valid).sum()),
@@ -212,7 +200,7 @@ class FirstRateFuturesParser(BaseParser):
 
     def iter_chunks(
         self, file_path: Path, bar_type: BarType, price_precision: int | None = None
-    ) -> Iterator[FuturesChunk]:
+    ) -> Iterator[BarChunk]:
         """Yield ascending, non-overlapping bar batches; ``last_validation`` totals them.
 
         A row at or before the previous chunk's last bar is dropped (``out_of_order``):

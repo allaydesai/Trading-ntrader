@@ -25,7 +25,7 @@ from src.models.catalog import AssetClass
 from src.services.firstrate.backtest_loader import build_instrument
 from src.services.firstrate.catalog_manager import CatalogManager
 from src.services.firstrate.futures_import_service import FuturesImportService
-from src.services.firstrate.parsers.firstrate_csv_parser import FirstRateCsvParser
+from tests.component.services.firstrate._legacy_equity_parser import _timestamp as legacy_timestamp
 
 pytestmark = pytest.mark.integration
 
@@ -89,7 +89,7 @@ def test_import_round_trip_and_engine_accepts_bars(tmp_path, timeframe):
     bars = catalog.bars(bar_types=[bar_type])
     assert len(bars) == len(source)
     for bar, row in zip(bars, source):
-        opened = FirstRateCsvParser._parse_timestamp(row[0])  # the label, as UTC
+        opened = legacy_timestamp(row[0])  # the label, as UTC
         # Stored at the close: an hourly bar an hour later, a daily row at 17:00 New York.
         closed = (
             opened + timedelta(hours=1)

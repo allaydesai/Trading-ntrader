@@ -21,39 +21,39 @@ exactly the recorded bar count; otherwise the series is re-imported.
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
-from dataclasses import dataclass, field
-from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-import pyarrow.parquet as pq  # type: ignore[import-untyped]  # pyarrow ships no stubs
 import structlog
-from nautilus_trader.model.data import Bar, BarType
+from nautilus_trader.model.data import BarType
 
 from src.db.models.catalog_instrument import CatalogInstrument
 from src.models.catalog import AssetClass, ImportResult
 from src.services.bar_timestamps import CME_CLOSE, DailyClose
-from src.services.firstrate.coverage import earliest_start, from_ns, start_field_for_timeframe
 from src.services.firstrate.import_service import (
-    _TIMEFRAME_END_FIELD_MAP,
     ClassifierDecision,
     ImportService,
     _bar_count_field_for_timeframe,
-    _date_range_end_field_for_timeframe,
 )
 from src.services.firstrate.import_verification import collect_ohlc_warnings
 from src.services.firstrate.parsers.firstrate_futures_parser import (
     DEFAULT_CHUNK_ROWS,
     FirstRateFuturesParser,
-    FuturesChunk,
+)
+from src.services.firstrate.series_writer import (
+    DEFAULT_SAMPLE_SIZE,
+    INCOMPLETE_MARKER,
+    bar_directory,
+    record_coverage,
+    series_complete,
+    verify_series,
+    write_series,
 )
 from src.services.futures.contract_specs import FuturesContractSpec, get_contract_spec
 from src.services.futures.instrument_builder import continuous_instrument_id
 
 if TYPE_CHECKING:
     from nautilus_trader.model.identifiers import InstrumentId
-    from nautilus_trader.persistence.catalog import ParquetDataCatalog
 
     from src.services.firstrate.catalog_manager import CatalogManager
     from src.services.firstrate.instrument_mapper import InstrumentMapper
@@ -65,14 +65,7 @@ logger = structlog.get_logger(__name__)
 CONTRACT_KIND = "continuous"
 ROLL_RULE = "firstrate-ratio-adjusted"
 
-#: Bars read back by timestamp to verify a write (first and last always included).
-DEFAULT_SAMPLE_SIZE = 12
-
 _BAR_COUNT_FIELDS = ("daily", "hourly", "minute", "5min", "30min")
-
-#: Touched in a bar type's directory before its parts are deleted and removed only once the
-#: rewrite is verified and recorded. Nautilus only lists ``*.parquet``, so it is ignored there.
-INCOMPLETE_MARKER = ".import-incomplete"
 
 
 class _SpecIdentity:
@@ -83,33 +76,6 @@ class _SpecIdentity:
 
     def resolve_instrument_id(self, ticker: str, catalog_name: str) -> InstrumentId:
         return continuous_instrument_id(get_contract_spec(ticker))
-
-
-@dataclass
-class _SeriesTally:
-    """What a streamed write produced, without holding the bars."""
-
-    count: int = 0
-    first_ns: int | None = None
-    last_ns: int | None = None
-    out_of_order: int = 0
-    edges: list[Bar] = field(default_factory=list)
-
-    def add(self, bars: list[Bar], out_of_order: int) -> None:
-        self.out_of_order += out_of_order
-        if not bars:
-            return
-        self.count += len(bars)
-        self.first_ns = bars[0].ts_init if self.first_ns is None else self.first_ns
-        self.last_ns = bars[-1].ts_init
-        self.edges.extend([bars[0], bars[-1]] if len(bars) > 1 else [bars[0]])
-
-    def samples(self, limit: int) -> list[Bar]:
-        """Up to ``limit`` chunk-edge bars spread evenly, always the first and last."""
-        if len(self.edges) <= limit:
-            return list(self.edges)
-        step = (len(self.edges) - 1) / (limit - 1)
-        return [self.edges[round(i * step)] for i in range(limit)]
 
 
 def apply_spec(row: CatalogInstrument, spec: FuturesContractSpec) -> CatalogInstrument:
@@ -134,121 +100,6 @@ def new_instrument_row(spec: FuturesContractSpec, catalog_name: str) -> CatalogI
     return apply_spec(row, spec)
 
 
-def urisafe(identifier: BarType | str) -> str:
-    """The directory name Nautilus' catalog uses for an id: ``/`` removed.
-
-    Mirrors ``nautilus_trader.persistence.funcs.urisafe_identifier`` (1.219+), which older
-    Nautilus versions allowed by ``pyproject.toml`` do not export.
-    """
-    return str(identifier).replace("/", "")
-
-
-def bar_directory(catalog: ParquetDataCatalog, bar_type: BarType | str) -> Path:
-    """``{catalog}/data/bar/{bar_type}`` where Nautilus writes a bar type's parts.
-
-    Nautilus drops ``/`` from the directory name (``EUR/USD.IDEALPRO-...`` is written to
-    ``EURUSD.IDEALPRO-...``, see :func:`urisafe`); futures ids carry none, so their path is
-    unchanged.
-    """
-    return Path(catalog.path) / "data" / "bar" / urisafe(bar_type)
-
-
-def rows_on_disk(directory: Path) -> int:
-    """Total rows across a bar type's Parquet parts, read from the footers only."""
-    if not directory.is_dir():
-        return 0
-    return sum(pq.read_metadata(part).num_rows for part in directory.glob("*.parquet"))
-
-
-def series_complete(directory: Path, recorded: int) -> bool:
-    """True when no rewrite is pending and the readable footers hold ``recorded`` rows.
-
-    A rewrite that died after the delete leaves the marker behind (even if the parts it
-    managed to write happen to add up to the old count); a damaged footer counts as
-    incomplete so the series is rewritten instead of failing on every run.
-    """
-    if (directory / INCOMPLETE_MARKER).exists():
-        return False
-    try:
-        return rows_on_disk(directory) == recorded
-    except (OSError, ValueError):  # pyarrow.ArrowInvalid is a ValueError
-        return False
-
-
-def read_until_first_bar(chunks: Iterator[FuturesChunk]) -> list[FuturesChunk]:
-    """Chunks consumed up to and including the first that holds a bar.
-
-    Never empty: a source with no bar yields one empty stand-in chunk, so the caller's
-    ``head[-1].bars`` is falsy exactly when the whole source parsed to nothing.
-    """
-    head: list[FuturesChunk] = []
-    for chunk in chunks:
-        head.append(chunk)
-        if chunk.bars:
-            return head
-    return head or [FuturesChunk(bars=[], row_count=0)]
-
-
-def write_series(
-    catalog: ParquetDataCatalog,
-    parser: FirstRateFuturesParser,
-    file_path: Path,
-    bar_type: BarType,
-    precision: int,
-) -> _SeriesTally:
-    """Replace ``bar_type``'s parts with the file's bars, one Parquet part per chunk.
-
-    The source is read up to its first valid bar before anything on disk changes: a missing
-    or unreadable file raises, and one with no valid bar returns an empty tally, both with
-    the existing parts (and no marker) left in place. Otherwise leaves
-    :data:`INCOMPLETE_MARKER` in place; the caller removes it once verified.
-    """
-    chunks = parser.iter_chunks(file_path, bar_type, precision)
-    head = read_until_first_bar(chunks)
-    tally = _SeriesTally()
-    if not head[-1].bars:  # nothing to write: refuse before the delete below
-        for chunk in head:
-            tally.add(chunk.bars, chunk.out_of_order)
-        return tally
-    directory = bar_directory(catalog, bar_type)
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / INCOMPLETE_MARKER).touch()
-    catalog.delete_data_range(data_cls=Bar, identifier=str(bar_type))
-    for chunk in chain(head, chunks):
-        if chunk.bars:
-            catalog.write_data(chunk.bars)
-        tally.add(chunk.bars, chunk.out_of_order)
-    return tally
-
-
-def verify_series(
-    catalog: ParquetDataCatalog, bar_type: BarType, tally: _SeriesTally, sample_size: int
-) -> str | None:
-    """``None`` when the written series checks out, else the failure reason."""
-    on_disk = rows_on_disk(bar_directory(catalog, bar_type))
-    if on_disk != tally.count:
-        return f"Row count mismatch: wrote {tally.count}, Parquet footers hold {on_disk}"
-    for expected in tally.samples(sample_size):
-        ts = expected.ts_init
-        found = catalog.bars(bar_types=[str(bar_type)], start=ts, end=ts)
-        if len(found) != 1 or not ImportService._bars_match(expected, found[0]):
-            return f"Sample point validation failed at ts={ts}"
-        if found[0].open.precision != expected.open.precision:
-            return f"Precision mismatch at ts={ts}: {found[0].open.precision}"
-    return None
-
-
-def record_coverage(row: CatalogInstrument, timeframe: str, tally: _SeriesTally) -> None:
-    """Stamp this timeframe's count and first/last bar onto the row."""
-    assert tally.first_ns is not None and tally.last_ns is not None
-    setattr(row, start_field_for_timeframe(timeframe), from_ns(tally.first_ns))
-    row.date_range_start = earliest_start(row)
-    setattr(row, _date_range_end_field_for_timeframe(timeframe), from_ns(tally.last_ns))
-    ends = [getattr(row, name) for name in _TIMEFRAME_END_FIELD_MAP.values()]
-    row.date_range_end = max(end for end in ends if end is not None)
-    setattr(row, _bar_count_field_for_timeframe(timeframe), tally.count)
-
-
 def discover_futures_files(source_dir: Path) -> list[Path]:
     """``*_full_*.txt`` files directly in ``source_dir`` or one directory below it."""
     candidates = [*source_dir.glob("*.txt"), *source_dir.glob("*/*.txt")]
@@ -269,10 +120,12 @@ class FuturesImportService(ImportService):
         sample_size: int = DEFAULT_SAMPLE_SIZE,
     ) -> None:
         super().__init__(
-            catalog_manager, metadata_service, cast("InstrumentMapper", _SpecIdentity())
+            catalog_manager,
+            metadata_service,
+            cast("InstrumentMapper", _SpecIdentity()),
+            chunk_rows=chunk_rows,
+            sample_size=sample_size,
         )
-        self._chunk_rows = chunk_rows
-        self._sample_size = sample_size
 
     def _discover_tickers(self, source_dir: Path, timeframe: str | None = None):
         files = discover_futures_files(source_dir)
@@ -303,9 +156,6 @@ class FuturesImportService(ImportService):
         row = self._metadata_service.get_instrument_sync(catalog_name, spec.root)
         row = new_instrument_row(spec, catalog_name) if row is None else apply_spec(row, spec)
         self._metadata_service.upsert_instrument_sync(row)
-
-    def _result(self, ticker: str, start: float, **fields) -> ImportResult:
-        return ImportResult(ticker=ticker, duration=time.perf_counter() - start, **fields)
 
     def _import_ticker(
         self,

@@ -207,6 +207,13 @@ Key options:
 
 Exit codes: `0` success · `1` partial (some bar files failed) · `2` fatal (bad path, DB not configured, missing profiles). Supplementary (dividend/split) failures are reported but never change the exit code.
 
+**Stocks and ETFs** (`--asset-class etf|stock`) are streamed too: a file is read in 250k-row
+chunks and written as one Parquet part per chunk (a 4.6M-row 1-minute series is ~19 parts), so
+an import stays well under 1 GB of RAM whatever the file size. Every price of a file is stored
+at the widest decimal count the file carries, and a repeated timestamp keeps its last row. A
+series is verified from the Parquet footers plus a few bars read back; an import that dies
+half-way leaves `.import-incomplete` in the bar directory and the next run re-imports it.
+
 > A `company_profiles.csv` must be loadable for the target catalog. The importer looks for it inside the source directory and its parent. Without it (e.g. the ETF bundle, which ships none) the import aborts with exit code 2.
 
 **Futures** (`--asset-class futures`) need no `company_profiles.csv`: each root's identity

@@ -13,8 +13,8 @@ Public API:
 - :func:`compute_source_last_date` — scan a FirstRate ``.txt`` file and
   return the UTC datetime of the max-date row (or ``None`` if nothing
   parseable exists). Logic mirrors
-  :meth:`src.services.firstrate.parsers.firstrate_csv_parser.FirstRateCsvParser._read_lines`
-  and ``_parse_timestamp`` by *parity*, not by import.
+  :func:`src.services.firstrate.parsers.firstrate_csv_parser._read_rows` (blank lines, CRLF)
+  and ``firstrate_futures_parser._to_utc_ns`` (the stamp rule) by *parity*, not by import.
 """
 
 from __future__ import annotations
@@ -42,8 +42,8 @@ _DAILY_FMT = "%Y-%m-%d"
 _SEPARATORS = str.maketrans("", "", "-: ")
 
 #: FirstRate CSV timestamps are local US Eastern Time with DST. Must match
-#: ``FirstRateCsvParser._parse_timestamp`` exactly so the source_probe and
-#: parser agree on what UTC datetime each row represents.
+#: ``firstrate_futures_parser._to_utc_ns`` (what the stock/ETF parser reads its labels with)
+#: exactly so the source_probe and parser agree on what UTC datetime each row represents.
 _FIRSTRATE_TIMEZONE = ZoneInfo("America/New_York")
 
 #: New York session open of a FirstRate FX daily bar (``pair_specs.yaml`` ``session.open``;
@@ -192,11 +192,9 @@ def _parse_timestamp(ts_str: str, source_tz: tzinfo = _FIRSTRATE_TIMEZONE) -> da
     ``2018-07-16 09:30:00`` is 09:30 EDT (= 13:30 UTC). Daily rows
     localize to midnight ET. ``source_tz=timezone.utc`` (crypto) takes the stamp as UTC.
 
-    Mirrors
-    :meth:`src.services.firstrate.parsers.firstrate_csv_parser.FirstRateCsvParser._parse_timestamp`
-    by logic parity. Returns ``None`` on unparseable input instead of
-    raising, so the probe can silently skip malformed rows the way the
-    parser does via its ``try/except`` loop.
+    Mirrors ``firstrate_futures_parser._to_utc_ns`` (the stock/ETF parser's label rule) by
+    logic parity. Returns ``None`` on unparseable input instead of raising, so the probe can
+    silently skip malformed rows the way the parser does.
     """
     if " " in ts_str:
         try:

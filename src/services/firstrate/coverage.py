@@ -22,6 +22,29 @@ TIMEFRAME_START_FIELDS = {
     "30-MINUTE": "date_range_start_30min",
 }
 
+#: Timeframe ``"{step}-{aggregation}"`` → ``CatalogInstrument.bar_count_*`` field. Keys use the
+#: first two components of the full spec (``"1-DAY"`` from ``"1-DAY-LAST"``) so that 1-MINUTE
+#: and 5-MINUTE resolve to distinct columns.
+TIMEFRAME_COUNT_FIELDS = {
+    "1-DAY": "bar_count_daily",
+    "1-HOUR": "bar_count_hourly",
+    "1-MINUTE": "bar_count_minute",
+    "5-MINUTE": "bar_count_5min",
+    "30-MINUTE": "bar_count_30min",
+}
+
+#: Timeframe → ``CatalogInstrument.date_range_end_*`` field. The idempotent re-run classifier
+#: compares each timeframe against ITS OWN stored end, not the single shared
+#: ``date_range_end`` (which after a full import holds the finest timeframe's last bar and
+#: made coarser timeframes re-import every run).
+TIMEFRAME_END_FIELDS = {
+    "1-DAY": "date_range_end_daily",
+    "1-HOUR": "date_range_end_hourly",
+    "1-MINUTE": "date_range_end_minute",
+    "5-MINUTE": "date_range_end_5min",
+    "30-MINUTE": "date_range_end_30min",
+}
+
 #: Reads the first-bar time of ``(nautilus_id, timeframe)``; None when there is no partition.
 StartReader = Callable[[str, str], datetime | None]
 
@@ -47,6 +70,16 @@ def timeframe_key(timeframe: str) -> str:
 def start_field_for_timeframe(timeframe: str) -> str:
     """The ``date_range_start_*`` attribute for a timeframe (daily for unknown ones)."""
     return TIMEFRAME_START_FIELDS.get(timeframe_key(timeframe), "date_range_start_daily")
+
+
+def bar_count_field_for_timeframe(timeframe: str) -> str:
+    """The ``bar_count_*`` attribute for a timeframe (daily for unknown ones)."""
+    return TIMEFRAME_COUNT_FIELDS.get(timeframe_key(timeframe), "bar_count_daily")
+
+
+def date_range_end_field_for_timeframe(timeframe: str) -> str:
+    """The ``date_range_end_*`` attribute for a timeframe (daily for unknown ones)."""
+    return TIMEFRAME_END_FIELDS.get(timeframe_key(timeframe), "date_range_end_daily")
 
 
 def from_ns(ts_ns: int) -> datetime:
