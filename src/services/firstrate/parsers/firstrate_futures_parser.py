@@ -53,10 +53,6 @@ _NAMES = ["ts", "open", "high", "low", "close", "volume", "oi"]
 _PRICES = ["open", "high", "low", "close"]
 
 
-#: A futures batch is the shared :class:`BarChunk`.
-FuturesChunk = BarChunk
-
-
 def naive_stamps(ts: pd.Series) -> pd.Series:
     """``YYYY-MM-DD[ HH:MM:SS]`` strings -> naive datetimes (``NaT`` where unparseable)."""
     text = ts.astype(str).str.strip()
@@ -161,11 +157,11 @@ def ordered_rows(
 
 def _process_chunk(
     raw: pd.DataFrame, bar_type: BarType, precision: int, after_ns: int | None, errors_left: int
-) -> FuturesChunk:
+) -> BarChunk:
     frame, valid = _clean(raw, precision, at_close(_to_utc_ns, bar_type, CME_CLOSE))
     errors = _errors_for(raw, ~valid, errors_left) if errors_left > 0 else []
     good, behind = ordered_rows(frame, valid, after_ns)
-    return FuturesChunk(
+    return BarChunk(
         bars=_build_bars(good, bar_type, precision),
         row_count=len(raw),
         invalid_rows=int((~valid).sum()),
@@ -204,7 +200,7 @@ class FirstRateFuturesParser(BaseParser):
 
     def iter_chunks(
         self, file_path: Path, bar_type: BarType, price_precision: int | None = None
-    ) -> Iterator[FuturesChunk]:
+    ) -> Iterator[BarChunk]:
         """Yield ascending, non-overlapping bar batches; ``last_validation`` totals them.
 
         A row at or before the previous chunk's last bar is dropped (``out_of_order``):

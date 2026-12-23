@@ -99,3 +99,8 @@ class TestSeriesComplete:
         directory = bar_directory(catalog, BAR_TYPE)
         next(directory.glob("*.parquet")).write_bytes(b"not parquet")
         assert not series_complete(directory, 1)
+
+
+def test_a_sample_size_of_one_keeps_the_first_edge():
+    tally = tally_of([bar(0), bar(1)], [bar(2), bar(3)])
+    assert [b.ts_init for b in tally.samples(1)] == [bar(0).ts_init]

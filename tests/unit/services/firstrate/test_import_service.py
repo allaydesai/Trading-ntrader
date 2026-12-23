@@ -662,6 +662,28 @@ class TestErrorIsolation:
         assert catalog.bars(bar_types=[str(DAILY)]) == mock_bars
         assert not (bar_directory(catalog, DAILY) / INCOMPLETE_MARKER).exists()
 
+    def test_a_source_that_changed_between_passes_fails_the_import(
+        self, configured_service, catalog, mock_bars, tmp_path
+    ):
+        csv_file = tmp_path / "SPY.txt"
+        csv_file.write_text("data")
+
+        class Dropping(FakeParser):
+            def iter_chunks(self, file_path, bar_type, price_precision=None):
+                for chunk in super().iter_chunks(file_path, bar_type, price_precision):
+                    chunk.out_of_order = 1
+                    yield chunk
+
+        with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
+            mock_get_parser.return_value = Dropping(mock_bars)
+            result = configured_service._import_ticker(
+                "SPY", csv_file, CATALOG_NAME, AssetClass.ETF
+            )
+
+        assert result.status == "failed"
+        assert "source changed during the import" in result.error
+        assert (bar_directory(catalog, DAILY) / INCOMPLETE_MARKER).exists()
+
     def test_write_failure_returns_failed_result_and_leaves_the_marker(
         self, configured_service, catalog, mock_bars, tmp_path
     ):

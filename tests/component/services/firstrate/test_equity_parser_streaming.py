@@ -316,3 +316,16 @@ class TestMemoryIsBoundedByTheChunk:
     def test_rejects_a_non_positive_chunk_size(self):
         with pytest.raises(ValueError):
             FirstRateCsvParser(chunk_rows=0)
+
+
+class TestFarOutOfOrderFile:
+    def test_a_stray_old_row_still_gives_exact_output_and_warns(self, tmp_path):
+        import structlog
+
+        lines = [f"2024-05-06 09:{30 + i:02d}:00,10,11,9,10,1" for i in range(30)]
+        lines.insert(10, "2024-01-02 09:30:00,5,6,4,5,1")  # months out of order
+        path = write(tmp_path / "SPY.txt", lines)
+        with structlog.testing.capture_logs() as logs:
+            bars = stream(path, MINUTE, chunk_rows=4)
+        assert [signature(b) for b in bars] == [signature(b) for b in legacy_parse(path, MINUTE)[0]]
+        assert any(e["event"] == "firstrate_file_far_out_of_order" for e in logs)

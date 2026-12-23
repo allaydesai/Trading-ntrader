@@ -60,6 +60,8 @@ logger = structlog.get_logger(__name__)
 _MAX_PRICE_PRECISION = 9
 
 _COLUMNS = 6
+#: A repeated final day is ~1 session out of order; past a week the hold-back is costly.
+_MAX_EXPECTED_LATENESS_NS = 7 * 86_400 * 1_000_000_000
 _PRICE_COLUMNS = (1, 2, 3, 4)
 _by_stamp = operator.attrgetter("ts_init")
 
@@ -269,6 +271,13 @@ class FirstRateCsvParser(BaseParser):
         """
         scan = _scan(file_path, bar_type, self.daily_close, self.chunk_rows)
         precision = scan.precision if price_precision is None else price_precision
+        if scan.lateness > _MAX_EXPECTED_LATENESS_NS:
+            logger.warning(
+                "firstrate_file_far_out_of_order",
+                file=str(file_path),
+                lateness_days=round(scan.lateness / 86_400_000_000_000, 1),
+                note="bars older than this are held in memory until the file is read",
+            )
         totals = ValidationResult(valid=True, errors=[], row_count=0, invalid_rows=0)
         self.last_validation = totals
         held: list[Bar] = []

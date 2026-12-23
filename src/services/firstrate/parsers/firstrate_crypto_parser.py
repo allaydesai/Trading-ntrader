@@ -38,13 +38,12 @@ from src.models.catalog import AssetClass, ValidationResult
 from src.services.bar_timestamps import UTC_DAY_CLOSE, DailyClose
 from src.services.crypto.coin_specs import get_coin_spec
 from src.services.crypto.instrument_builder import crypto_instrument_id
-from src.services.firstrate.parsers.base import register_parser
+from src.services.firstrate.parsers.base import BarChunk, register_parser
 from src.services.firstrate.parsers.firstrate_futures_parser import (
     _PRICES,
     DEFAULT_CHUNK_ROWS,
     MAX_ERRORS,
     FirstRateFuturesParser,
-    FuturesChunk,
     _build_bars,
     _clean,
     _errors_for,
@@ -111,7 +110,7 @@ class CryptoAnomalies:
 
 
 @dataclass
-class CryptoChunk(FuturesChunk):
+class CryptoChunk(BarChunk):
     """A futures-style chunk plus the rows of it that rounding changed."""
 
     rounded_rows: int = 0

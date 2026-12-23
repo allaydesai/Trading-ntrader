@@ -88,6 +88,8 @@ class SeriesTally:
         """Up to ``limit`` chunk-edge bars spread evenly, always the first and last."""
         if len(self.edges) <= limit:
             return list(self.edges)
+        if limit < 2:
+            return [self.edges[0]]
         step = (len(self.edges) - 1) / (limit - 1)
         return [self.edges[round(i * step)] for i in range(limit)]
 

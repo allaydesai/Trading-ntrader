@@ -370,6 +370,9 @@ class ImportService:
         # 5-6. Verify the row count from the Parquet footers and sampled bars read back by
         #      timestamp (never the whole series).
         failure = verify_series(catalog, bar_type, tally, self._sample_size)
+        if failure is None and tally.out_of_order:
+            # The parser only drops a bar when the file changed between its two passes.
+            failure = f"{tally.out_of_order} row(s) dropped: the source changed during the import"
         if failure is not None:
             logger.warning("series_verification_failed", ticker=ticker, error=failure)
             return self._result(
