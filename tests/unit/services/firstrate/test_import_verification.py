@@ -142,8 +142,12 @@ class TestParserExposesValidation:
         assert parser.last_validation.valid is True
         assert collect_ohlc_warnings(parser.last_validation) == []
 
-    def test_empty_file_leaves_validation_none(self, parser, instrument_id, bar_type, tmp_path):
+    def test_empty_file_validates_zero_rows_and_flags_nothing(
+        self, parser, instrument_id, bar_type, tmp_path
+    ):
         f = self._write(tmp_path, [])
         parser.parse_file(f, instrument_id, bar_type)
-        assert parser.last_validation is None
+        # A streamed parse always totals its chunks: an empty file is zero rows, valid.
+        assert parser.last_validation is not None
+        assert (parser.last_validation.row_count, parser.last_validation.valid) == (0, True)
         assert collect_ohlc_warnings(parser.last_validation) == []

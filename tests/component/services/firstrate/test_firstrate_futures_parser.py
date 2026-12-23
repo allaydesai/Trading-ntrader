@@ -16,6 +16,7 @@ from src.models.catalog import AssetClass
 from src.services.firstrate.parsers import get_parser
 from src.services.firstrate.parsers.firstrate_csv_parser import FirstRateCsvParser
 from src.services.firstrate.parsers.firstrate_futures_parser import FirstRateFuturesParser
+from tests.component.services.firstrate._legacy_equity_parser import _timestamp as legacy_timestamp
 
 pytestmark = pytest.mark.component
 
@@ -130,9 +131,12 @@ class TestTimestamps:
     def test_matches_equity_parser_conversion(self, tmp_path, wall_clock):
         path = _write(tmp_path, [f"{wall_clock},10,11,9,10,1"])
         bar = FirstRateFuturesParser().parse_file(path, ES_MIN.instrument_id, ES_MIN)[0]
-        expected = FirstRateCsvParser._parse_timestamp(wall_clock)  # the bar's open, in UTC
+        # the bar's open in UTC, by the scalar rule the equity parser used before it streamed
+        expected = legacy_timestamp(wall_clock)
         assert bar.ts_event == (int(expected.timestamp()) + 60) * 1_000_000_000  # its close
         assert bar.ts_init == bar.ts_event
+        equity = FirstRateCsvParser().parse_file(path, ES_MIN.instrument_id, ES_MIN)[0]
+        assert equity.ts_event == bar.ts_event  # the streamed equity parser agrees
 
     def test_globex_open_is_2200_utc_in_summer_2300_in_winter(self, tmp_path):
         path = _write(
