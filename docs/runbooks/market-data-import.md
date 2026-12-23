@@ -57,26 +57,43 @@ for the other sessions. Do not start a second capped import beside a running one
 ## 3. Backup (before a rebuild)
 
 A rebuild deletes and rewrites each series, so snapshot first: **on disk, never `/tmp`**, and
-a new directory every time (`mkdir` without `-p` refuses an existing snapshot, so a second
+into a new directory every time (`mkdir` without `-p` refuses an existing one, so a second
 backup after a failed import cannot be mixed into the first). Save each block as a file and run
 it with `bash`: `set -e` is silently off inside a pasted `&&`/`||` list.
 
+Resolve the catalog directory with the importer's own settings (`.env` included), from the
+directory the wrapper runs in (`--workdir`, the repo root by default); the backup must look at
+the files the import will rewrite:
+
 ```bash
-# backup.sh   run: CATALOG=firstrate-etf BACKUP_ROOT=/path/on/disk BAR_SPEC=1-MINUTE-LAST bash backup.sh
+CATALOG=firstrate-etf
+CATALOG_DIR="$(uv run python -c 'from pathlib import Path; from src.config import get_settings; print(Path(get_settings().catalog.catalog_base_path).resolve())')/$CATALOG"
+ls "$CATALOG_DIR/data/bar" | head -3        # look at it before going on
+```
+
+```bash
+# backup.sh   run: CATALOG=... CATALOG_DIR=... BACKUP_ROOT=/path/on/disk BAR_SPEC=1-MINUTE-LAST bash backup.sh
 # BAR_SPEC is what the import rewrites: 5-MINUTE-LAST, ..., 1-MINUTE-MID (fx), or '*' for a run
 # with no --timeframe (every series of the catalog).
 set -euo pipefail
-: "${CATALOG:?}" "${BACKUP_ROOT:?}" "${BAR_SPEC:?}" "${DATABASE_URL:?}"
-CATALOG_DIR="${CATALOG_BASE_PATH:-./data/catalogs}/$CATALOG"
+: "${CATALOG:?}" "${CATALOG_DIR:?}" "${BACKUP_ROOT:?}" "${BAR_SPEC:?}" "${DATABASE_URL:?}"
+bar_dir="$CATALOG_DIR/data/bar"
+[[ -n "$(find "$bar_dir" -mindepth 1 -maxdepth 1 -type d -name "*-$BAR_SPEC-EXTERNAL" -print -quit)" ]] ||
+  { echo "no $BAR_SPEC series in $bar_dir" >&2; exit 1; }
 BACKUP="$BACKUP_ROOT/$CATALOG-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$BACKUP_ROOT"
 mkdir "$BACKUP"                                   # no -p: an existing snapshot is an error
 mkdir "$BACKUP/data" "$BACKUP/data/bar"
-cp -a "$CATALOG_DIR"/data/bar/*-$BAR_SPEC-EXTERNAL "$BACKUP/data/bar/"
+find "$bar_dir" -mindepth 1 -maxdepth 1 -type d -name "*-$BAR_SPEC-EXTERNAL" \
+  -exec cp -a -t "$BACKUP/data/bar" {} +          # batched: no argument-list limit
 for t in catalog_instruments catalog_dividends catalog_stock_splits; do
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
     -c "\copy (SELECT * FROM $t WHERE catalog_name = '$CATALOG') TO '$BACKUP/$t.csv' CSV HEADER"
 done
+# Shared between catalogs, so kept for review only; rollback.sh does not restore it.
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "\copy (SELECT * FROM instrument_metadata WHERE ticker IN (SELECT ticker FROM catalog_instruments WHERE catalog_name = '$CATALOG')) TO '$BACKUP/instrument_metadata.csv' CSV HEADER"
+# Written last: only a snapshot that has a MANIFEST is complete.
+printf 'catalog=%s\nbar_spec=%s\ncreated=%s\n' "$CATALOG" "$BAR_SPEC" "$(date -u +%FT%TZ)" > "$BACKUP/MANIFEST"
 du -sh "$BACKUP"; wc -l "$BACKUP"/*.csv; echo "snapshot: $BACKUP"
 ```
 
@@ -84,28 +101,46 @@ du -sh "$BACKUP"; wc -l "$BACKUP"/*.csv; echo "snapshot: $BACKUP"
 are restored together, and `BAR_SPEC` must cover every timeframe the import rewrites (the rows
 carry all of them). The import also replaces the catalog's dividend and split rows when it
 discovers supplementary files, hence the other two tables. None of the three is the target of
-a foreign key.
+a foreign key. An ETF import also writes `instrument_metadata` (FMP resolutions, venue
+overrides); a rollback leaves those rows alone, so if a ticker's venue changed, compare it with
+`instrument_metadata.csv` and review it as `docs/agent/code-review.md` describes for venues.
 
 **Rollback.** First make sure the import is gone: `systemctl --user is-active <unit>` with the
 unit name the wrapper printed (`sudo systemctl is-active <unit>` for `--system`) must not say
-`active`. The restore validates the snapshot, stages every copy beside the live directories,
-and only then swaps them and the rows:
+`active`. The restore insists on a complete snapshot of this catalog, stages every copy beside
+the live series, swaps them in by rename, and puts the previous series back if the database
+step fails:
 
 ```bash
-# rollback.sh   run: CATALOG=firstrate-etf BACKUP=<the snapshot line> bash rollback.sh
+# rollback.sh   run: CATALOG=... CATALOG_DIR=... BACKUP=<the snapshot line> bash rollback.sh
 set -euo pipefail
-: "${CATALOG:?}" "${BACKUP:?}" "${DATABASE_URL:?}"
-CATALOG_DIR="${CATALOG_BASE_PATH:-./data/catalogs}/$CATALOG"
+: "${CATALOG:?}" "${CATALOG_DIR:?}" "${BACKUP:?}" "${DATABASE_URL:?}"
+grep -qx "catalog=$CATALOG" "$BACKUP/MANIFEST"    # a complete snapshot of this catalog, or stop
 shopt -s nullglob
 dirs=("$BACKUP"/data/bar/*/)
 ((${#dirs[@]})) || { echo "no series in $BACKUP" >&2; exit 1; }
-for t in catalog_instruments catalog_dividends catalog_stock_splits; do
-  test -s "$BACKUP/$t.csv"                         # a mistyped BACKUP stops here
-done
-cd "$CATALOG_DIR/data/bar"
-for d in "${dirs[@]}"; do n=$(basename "$d"); rm -rf "$n.restore"; cp -a "$d" "$n.restore"; done
-for d in "${dirs[@]}"; do n=$(basename "$d"); rm -rf "$n"; mv "$n.restore" "$n"; done
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction <<SQL
+for t in catalog_instruments catalog_dividends catalog_stock_splits; do test -s "$BACKUP/$t.csv"; done
+bar_dir="$CATALOG_DIR/data/bar"
+stage="$CATALOG_DIR/.rollback-$(date -u +%Y%m%dT%H%M%SZ)"   # same filesystem: the moves are renames
+mkdir "$stage" "$stage/new" "$stage/old"
+for d in "${dirs[@]}"; do cp -a "${d%/}" "$stage/new/"; done # every copy is staged before any swap
+swap() {
+  local d n
+  for d in "${dirs[@]}"; do
+    n=$(basename "$d")
+    if [[ -e "$bar_dir/$n" ]]; then mv "$bar_dir/$n" "$stage/old/$n" || return 1; fi
+    mv "$stage/new/$n" "$bar_dir/$n" || return 1
+  done
+}
+undo() {
+  local d n
+  for d in "${dirs[@]}"; do
+    n=$(basename "$d")
+    if [[ -e "$stage/old/$n" ]]; then rm -rf "${bar_dir:?}/$n"; mv "$stage/old/$n" "$bar_dir/$n"; fi
+  done
+}
+swap || { echo "swap failed: restoring the previous series" >&2; undo; exit 1; }
+if ! psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction <<SQL
 DELETE FROM catalog_instruments  WHERE catalog_name = '$CATALOG';
 DELETE FROM catalog_dividends    WHERE catalog_name = '$CATALOG';
 DELETE FROM catalog_stock_splits WHERE catalog_name = '$CATALOG';
@@ -113,10 +148,15 @@ DELETE FROM catalog_stock_splits WHERE catalog_name = '$CATALOG';
 \copy catalog_dividends    FROM '$BACKUP/catalog_dividends.csv'    CSV HEADER
 \copy catalog_stock_splits FROM '$BACKUP/catalog_stock_splits.csv' CSV HEADER
 SQL
+then
+  echo "database restore failed: restoring the previous series" >&2
+  undo
+  exit 1
+fi
+echo "restored. The replaced series are in $stage/old; delete $stage once section 4 checks out."
 ```
 
 A series the import created that the snapshot does not hold is not removed; delete it by hand.
-Then run section 4 on a restored series.
 
 ## 4. Verify from the Parquet footers
 

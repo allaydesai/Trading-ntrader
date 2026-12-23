@@ -21,6 +21,8 @@ def test_the_runbook_is_linked_and_documents_the_wrapper() -> None:
         "--system",
         ".import-incomplete",
         "/proc/pressure/memory",
+        "MANIFEST",
+        "get_settings().catalog.catalog_base_path",
     ):
         assert needle in text
     for linker in ("README.md", "docs/index.md", "CLAUDE.md", "docs/agent/data-pipeline.md"):
