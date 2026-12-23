@@ -11,8 +11,8 @@ Every price of a root is emitted at ONE precision (the spec's
 Nautilus' catalog takes a batch's precision from its first bar, so a file whose rows carry
 1 and 2 decimals would otherwise come back truncated.
 
-Timestamps convert exactly like ``FirstRateCsvParser._parse_timestamp`` (zoneinfo,
-``fold=0``): an ambiguous fall-back time is its first (daylight) occurrence and a
+Timestamps convert like the stock/ETF parser reads its labels (the same ``_to_utc_ns``; zoneinfo
+``fold=0`` semantics): an ambiguous fall-back time is its first (daylight) occurrence and a
 non-existent spring-forward time is shifted one hour forward. The labels are bar opens;
 bars are stored at their close (``ts_event == ts_init == close``,
 :mod:`src.services.bar_timestamps`): an intraday bar one step after its label, a daily row

@@ -149,7 +149,7 @@ class BaseParser(ABC):
             Resolved InstrumentId.
         """
 
-    def validate_bars(self, rows: list[RawBarData]) -> ValidationResult:
+    def validate_bars(self, rows: list[RawBarData], start: int = 0) -> ValidationResult:
         """Validate OHLC integrity for raw parsed row data.
 
         Runs before Nautilus Bar construction so that invalid rows
@@ -165,6 +165,8 @@ class BaseParser(ABC):
 
         Args:
             rows: List of RawBarData parsed from CSV.
+            start: How many rows precede ``rows`` in the file, so a streamed file's chunks
+                number their errors ``Row n`` across the whole file, not within the chunk.
 
         Returns:
             ValidationResult with row-level error details.
@@ -183,7 +185,7 @@ class BaseParser(ABC):
                 volume = Decimal(row.volume)
             except InvalidOperation:
                 row_errors.append(
-                    f"Row {idx + 1}: non-numeric value detected "
+                    f"Row {start + idx + 1}: non-numeric value detected "
                     f"(O={row.open!r} H={row.high!r} L={row.low!r} "
                     f"C={row.close!r} V={row.volume!r})"
                 )
@@ -193,21 +195,25 @@ class BaseParser(ABC):
 
             if open_ <= 0 or high <= 0 or low <= 0 or close <= 0:
                 row_errors.append(
-                    f"Row {idx + 1}: non-positive price detected "
+                    f"Row {start + idx + 1}: non-positive price detected "
                     f"(O={row.open} H={row.high} L={row.low} C={row.close})"
                 )
 
             if high < low:
-                row_errors.append(f"Row {idx + 1}: high ({row.high}) < low ({row.low})")
+                row_errors.append(f"Row {start + idx + 1}: high ({row.high}) < low ({row.low})")
 
             if open_ > high or open_ < low:
-                row_errors.append(f"Row {idx + 1}: open ({row.open}) outside high-low range")
+                row_errors.append(
+                    f"Row {start + idx + 1}: open ({row.open}) outside high-low range"
+                )
 
             if close > high or close < low:
-                row_errors.append(f"Row {idx + 1}: close ({row.close}) outside high-low range")
+                row_errors.append(
+                    f"Row {start + idx + 1}: close ({row.close}) outside high-low range"
+                )
 
             if volume < 0:
-                row_errors.append(f"Row {idx + 1}: volume ({row.volume}) < 0")
+                row_errors.append(f"Row {start + idx + 1}: volume ({row.volume}) < 0")
 
             if row_errors:
                 invalid_count += 1

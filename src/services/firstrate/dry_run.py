@@ -307,7 +307,7 @@ def _read_first_nonblank_line(file: Path) -> tuple[str | None, str | None]:
     error"`` for files that are not UTF-8, ``"unreadable"`` for I/O errors.
 
     Matches the blank-line / CRLF handling of
-    :meth:`src.services.firstrate.parsers.firstrate_csv_parser.FirstRateCsvParser._read_lines`
+    :func:`src.services.firstrate.parsers.firstrate_csv_parser._read_rows`
     re-implemented here so the dry-run path does not import the Nautilus-heavy
     parser module.
     """
