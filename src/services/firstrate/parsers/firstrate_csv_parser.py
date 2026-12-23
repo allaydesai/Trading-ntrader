@@ -220,6 +220,14 @@ def _build_bars(
     return bars
 
 
+def _flag_last(chunks: Iterator[_Rows]) -> Iterator[tuple[_Rows, bool]]:
+    """``chunks`` with a flag marking the final one (read one ahead; holds two at a time)."""
+    ahead = next(chunks, None)
+    while ahead is not None:
+        current, ahead = ahead, next(chunks, None)
+        yield current, ahead is None
+
+
 def _last_per_stamp(bars: list[Bar]) -> list[Bar]:
     """``bars`` (sorted by stamp, file order within a stamp) with one bar per stamp: the last."""
     unique: list[Bar] = []
@@ -274,7 +282,7 @@ class FirstRateCsvParser(BaseParser):
         newest: int | None = None
         written: int | None = None
         dropped = repeats = 0
-        for chunk in _read_rows(file_path, self.chunk_rows, warn=True):
+        for chunk, last in _flag_last(_read_rows(file_path, self.chunk_rows, warn=True)):
             summary = self._validate_chunk(chunk, totals)
             stamps, parsed = _stamps(chunk.rows, bar_type, self.daily_close)
             seen = [ts for ts, ok in zip(stamps, parsed) if ok]
@@ -283,19 +291,20 @@ class FirstRateCsvParser(BaseParser):
             merged.sort(key=_by_stamp)
             unique = _last_per_stamp(merged)
             repeats += len(merged) - len(unique)
-            cut = (
-                0 if newest is None else bisect_left(unique, newest - scan.lateness, key=_by_stamp)
-            )
+            if last:  # nothing can follow the final chunk: everything held is final
+                cut = len(unique)
+            else:
+                cut = (
+                    0
+                    if newest is None
+                    else bisect_left(unique, newest - scan.lateness, key=_by_stamp)
+                )
             ready, held = unique[:cut], unique[cut:]
             ready, behind = self._after(ready, written)
             written = ready[-1].ts_init if ready else written
             dropped += behind
             yield BarChunk(ready, summary[0], summary[1], behind, summary[2])
-        ready, behind = self._after(held, written)
-        dropped += behind
         self._log_totals(file_path, totals, repeats, dropped)
-        if ready:
-            yield BarChunk(ready, 0, 0, behind)
 
     def parse_file(
         self,

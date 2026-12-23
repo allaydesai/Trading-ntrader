@@ -4,10 +4,14 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.objects import Price, Quantity
+from nautilus_trader.persistence.catalog import ParquetDataCatalog
 
 from src.models.catalog import AssetClass
 from src.services.firstrate.import_service import ImportService
+from src.services.firstrate.parsers.base import BarChunk
 
 # ---------------------------------------------------------------------------
 # Constants and helpers
@@ -18,30 +22,53 @@ CATALOG_NAME = "firstrate-etf"
 
 def _make_mock_bar(
     ts_init: int = 1_577_836_800_000_000_000,
-    open_price: float = 100.0,
-    high: float = 105.0,
-    low: float = 95.0,
-    close: float = 102.0,
-    volume: float = 1000.0,
-) -> MagicMock:
-    """Create a mock Bar with OHLCV values."""
-    bar = MagicMock()
-    bar.ts_init = ts_init
-    bar.open = open_price
-    bar.high = high
-    bar.low = low
-    bar.close = close
-    bar.volume = volume
-    bar.bar_type = MagicMock()
-    return bar
+    ticker: str = "SPY",
+) -> Bar:
+    """A real daily bar for ``ticker`` (what the catalog's footers and read-back need)."""
+    return Bar(
+        bar_type=BarType.from_str(f"{ticker}.ARCA-1-DAY-LAST-EXTERNAL"),
+        open=Price.from_str("100.00"),
+        high=Price.from_str("105.00"),
+        low=Price.from_str("95.00"),
+        close=Price.from_str("102.00"),
+        volume=Quantity.from_str("1000"),
+        ts_event=ts_init,
+        ts_init=ts_init,
+    )
 
 
-def _make_bars(count: int = 5) -> list[MagicMock]:
-    """Create a list of mock bars with ascending timestamps."""
+def _make_bars(count: int = 5, ticker: str = "SPY") -> list[Bar]:
+    """A list of daily bars with ascending timestamps."""
     return [
-        _make_mock_bar(ts_init=1_577_836_800_000_000_000 + i * 86_400_000_000_000)
+        _make_mock_bar(ts_init=1_577_836_800_000_000_000 + i * 86_400_000_000_000, ticker=ticker)
         for i in range(count)
     ]
+
+
+class ChunkedMock(MagicMock):
+    """A mock parser whose ``parse_file`` stands in for the file; ``iter_chunks`` streams it.
+
+    Like a real parser, the bars it yields carry the bar type the importer asked for (the
+    venue-qualified id), whatever the prepared bars were built with.
+    """
+
+    def iter_chunks(self, file_path, bar_type, price_precision=None):
+        bars = [
+            Bar(
+                bar_type,
+                b.open,
+                b.high,
+                b.low,
+                b.close,
+                b.volume,
+                b.ts_event,
+                b.ts_init,
+            )
+            for b in self.parse_file(file_path, bar_type.instrument_id, bar_type)
+        ]
+        for i in range(0, len(bars), 10_000):  # one Parquet part per ticker
+            part = bars[i : i + 10_000]
+            yield BarChunk(bars=part, row_count=len(part))
 
 
 # ---------------------------------------------------------------------------
@@ -65,10 +92,12 @@ def source_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture()
-def mock_catalog_manager():
+def mock_catalog_manager(tmp_path):
+    """Resolves every catalog name to one real catalog whose ``write_data`` calls are counted."""
     mock = MagicMock()
-    mock_catalog = MagicMock()
-    mock.resolve_catalog.return_value = mock_catalog
+    catalog = ParquetDataCatalog(str(tmp_path / "catalog"))
+    catalog.write_data = MagicMock(wraps=catalog.write_data)  # one call per Parquet part
+    mock.resolve_catalog.return_value = catalog
     return mock
 
 
@@ -107,6 +136,9 @@ def mock_instrument_mapper():
         return InstrumentId.from_str(f"{ticker}.ARCA")
 
     mock.resolve_instrument_id.side_effect = _resolve
+    mock.sync_qualification.side_effect = lambda ticker, _catalog, _venue: _resolve(
+        ticker, _catalog
+    )
     return mock
 
 
@@ -114,9 +146,9 @@ def mock_instrument_mapper():
 def bars_by_ticker():
     """Pre-built bars for each ticker."""
     return {
-        "AAPL": _make_bars(252),
-        "ARKK": _make_bars(100),
-        "SPY": _make_bars(500),
+        "AAPL": _make_bars(252, "AAPL"),
+        "ARKK": _make_bars(100, "ARKK"),
+        "SPY": _make_bars(500, "SPY"),
     }
 
 
@@ -137,10 +169,8 @@ class TestImportDirectoryFlow:
         mock_instrument_mapper,
         bars_by_ticker,
     ):
-        mock_catalog = mock_catalog_manager.resolve_catalog.return_value
-
         with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
+            mock_parser = ChunkedMock()
 
             def _parse_file(file_path, instrument_id, bar_type):
                 ticker = file_path.stem
@@ -148,15 +178,6 @@ class TestImportDirectoryFlow:
 
             mock_parser.parse_file.side_effect = _parse_file
             mock_get_parser.return_value = mock_parser
-
-            # Read-back returns same bars (verification passes)
-            def _bars_readback(**kwargs):
-                # Return based on most recent write_data call
-                if mock_catalog.write_data.call_args:
-                    return mock_catalog.write_data.call_args[0][0]
-                return []
-
-            mock_catalog.bars.side_effect = _bars_readback
 
             service = ImportService(
                 catalog_manager=mock_catalog_manager,
@@ -186,10 +207,9 @@ class TestImportDirectoryFlow:
         bars_by_ticker,
     ):
         """ARKK fails to parse; AAPL and SPY succeed."""
-        mock_catalog = mock_catalog_manager.resolve_catalog.return_value
 
         with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
+            mock_parser = ChunkedMock()
 
             def _parse_file(file_path, instrument_id, bar_type):
                 ticker = file_path.stem
@@ -199,13 +219,6 @@ class TestImportDirectoryFlow:
 
             mock_parser.parse_file.side_effect = _parse_file
             mock_get_parser.return_value = mock_parser
-
-            def _bars_readback(**kwargs):
-                if mock_catalog.write_data.call_args:
-                    return mock_catalog.write_data.call_args[0][0]
-                return []
-
-            mock_catalog.bars.side_effect = _bars_readback
 
             service = ImportService(
                 catalog_manager=mock_catalog_manager,
@@ -235,10 +248,9 @@ class TestImportDirectoryFlow:
         bars_by_ticker,
     ):
         """Failed tickers must not have metadata upserted (gatekeeper pattern)."""
-        mock_catalog = mock_catalog_manager.resolve_catalog.return_value
 
         with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
+            mock_parser = ChunkedMock()
 
             def _parse_file(file_path, instrument_id, bar_type):
                 ticker = file_path.stem
@@ -248,13 +260,6 @@ class TestImportDirectoryFlow:
 
             mock_parser.parse_file.side_effect = _parse_file
             mock_get_parser.return_value = mock_parser
-
-            def _bars_readback(**kwargs):
-                if mock_catalog.write_data.call_args:
-                    return mock_catalog.write_data.call_args[0][0]
-                return []
-
-            mock_catalog.bars.side_effect = _bars_readback
 
             service = ImportService(
                 catalog_manager=mock_catalog_manager,
@@ -291,22 +296,16 @@ class TestImportDirectoryFlow:
 
         mock_instrument_mapper.resolve_instrument_id.side_effect = _track_resolve
 
+        real_write = mock_catalog.write_data.side_effect or mock_catalog.write_data._mock_wraps
+
         def _track_write(bars):
             call_log.append(f"write:{len(bars)}")
+            return real_write(bars)
 
         mock_catalog.write_data.side_effect = _track_write
 
-        def _track_bars(**kwargs):
-            call_log.append("verify")
-            if mock_catalog.write_data.call_count > 0:
-                last_call = mock_catalog.write_data.call_args
-                return last_call[0][0] if last_call else []
-            return []
-
-        mock_catalog.bars.side_effect = _track_bars
-
         with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
+            mock_parser = ChunkedMock()
 
             def _parse_file(file_path, instrument_id, bar_type):
                 ticker = file_path.stem
@@ -412,21 +411,12 @@ def _install_parser_and_readback(
     mock_catalog_manager,
     bars_by_ticker,
 ):
-    """Patch ``get_parser`` and catalog read-back to mirror a real import.
+    """Patch ``get_parser`` so each file's bars come from ``bars_by_ticker``.
 
     Returns the patch context manager so callers can use it inside
     a ``with`` block.
     """
-    mock_catalog = mock_catalog_manager.resolve_catalog.return_value
-
-    def _bars_readback(**_kwargs):
-        if mock_catalog.write_data.call_args:
-            return mock_catalog.write_data.call_args[0][0]
-        return []
-
-    mock_catalog.bars.side_effect = _bars_readback
-
-    mock_parser = MagicMock()
+    mock_parser = ChunkedMock()
 
     def _parse_file(file_path, _iid, _bt):
         ticker = file_path.stem
@@ -451,8 +441,8 @@ def _force_bar_end_to_2025_01_15(bars_by_ticker: dict) -> None:
 
     # A daily bar is stored at its 16:00 New York close: 2025-01-15 16:00 EST = 21:00 UTC.
     end_ts_ns = int(datetime(2025, 1, 15, 21, tzinfo=timezone.utc).timestamp() * 1_000_000_000)
-    for ticker in bars_by_ticker:
-        bars_by_ticker[ticker][-1].ts_init = end_ts_ns
+    for ticker, bars in bars_by_ticker.items():
+        bars[-1] = _make_mock_bar(ts_init=end_ts_ns, ticker=ticker)
 
 
 @pytest.mark.component
@@ -1041,9 +1031,9 @@ class TestOhlcSanitySurfacing:
         from src.models.catalog import ValidationResult
 
         bars_by_ticker = {
-            "AAPL": _make_bars(2),
-            "ARKK": _make_bars(3),
-            "SPY": _make_bars(4),
+            "AAPL": _make_bars(2, "AAPL"),
+            "ARKK": _make_bars(3, "ARKK"),
+            "SPY": _make_bars(4, "SPY"),
         }
         # AAPL's source has an OHLC-sanity violation that the parser flags via
         # last_validation (the invalid row is dropped before becoming a bar).
@@ -1056,16 +1046,7 @@ class TestOhlcSanitySurfacing:
             )
         }
 
-        mock_catalog = mock_catalog_manager.resolve_catalog.return_value
-
-        def _bars_readback(**_kwargs):
-            if mock_catalog.write_data.call_args:
-                return mock_catalog.write_data.call_args[0][0]
-            return []
-
-        mock_catalog.bars.side_effect = _bars_readback
-
-        mock_parser = MagicMock()
+        mock_parser = ChunkedMock()
 
         def _parse_file(file_path, _iid, _bt):
             ticker = file_path.stem

@@ -4,7 +4,10 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.objects import Price, Quantity
+from nautilus_trader.persistence.catalog import ParquetDataCatalog
 
 from src.models.catalog import AssetClass, ImportResult
 from src.services.firstrate.import_service import (
@@ -12,6 +15,8 @@ from src.services.firstrate.import_service import (
     _bar_count_field_for_timeframe,
     _date_range_end_field_for_timeframe,
 )
+from src.services.firstrate.parsers.base import BarChunk
+from src.services.firstrate.series_writer import INCOMPLETE_MARKER, SeriesTally, bar_directory
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -20,10 +25,40 @@ from src.services.firstrate.import_service import (
 CATALOG_NAME = "firstrate-etf"
 
 
+DAILY = BarType.from_str("SPY.ARCA-1-DAY-LAST-EXTERNAL")
+
+
 @pytest.fixture()
-def mock_catalog_manager():
-    """Return a mock CatalogManager."""
-    return MagicMock()
+def catalog(tmp_path):
+    """A real Parquet catalog: the streamed write and its footer checks need a directory."""
+    return ParquetDataCatalog(str(tmp_path / "catalog"))
+
+
+@pytest.fixture()
+def mock_catalog_manager(catalog):
+    """Return a mock CatalogManager that resolves every name to the real ``catalog``."""
+    manager = MagicMock()
+    manager.resolve_catalog.return_value = catalog
+    return manager
+
+
+class FakeParser:
+    """A chunked parser over prepared bars (``chunk_rows`` bars per Parquet part)."""
+
+    def __init__(self, bars, chunk_rows=2, validation=None):
+        self.bars = list(bars)
+        self.chunk_rows = chunk_rows
+        self.last_validation = validation
+
+    def iter_chunks(self, file_path, bar_type, price_precision=None):
+        for i in range(0, len(self.bars), self.chunk_rows):
+            part = self.bars[i : i + self.chunk_rows]
+            yield BarChunk(bars=part, row_count=len(part))
+
+
+def use_parser(mock_get_parser, bars, **kwargs):
+    """Make the patched ``get_parser`` return a :class:`FakeParser` over ``bars``."""
+    mock_get_parser.return_value = FakeParser(bars, **kwargs)
 
 
 def _fresh_instrument_row() -> MagicMock:
@@ -263,22 +298,34 @@ class TestDiscoverTickers:
 # ---------------------------------------------------------------------------
 
 
-def _make_mock_bar(ts_init: int = 1_000_000_000_000_000_000) -> MagicMock:
-    """Create a mock Bar with ts_init."""
-    bar = MagicMock()
-    bar.ts_init = ts_init
-    bar.bar_type = MagicMock()
-    return bar
+def _make_bar(ts_init: int = 1_577_836_800_000_000_000, bar_type: BarType = DAILY) -> Bar:
+    """A real daily bar at ``ts_init`` (what Parquet footers and read-back need)."""
+    return Bar(
+        bar_type=bar_type,
+        open=Price.from_str("100.00"),
+        high=Price.from_str("105.00"),
+        low=Price.from_str("95.00"),
+        close=Price.from_str("102.00"),
+        volume=Quantity.from_str("1000"),
+        ts_event=ts_init,
+        ts_init=ts_init,
+    )
 
 
 @pytest.fixture()
 def mock_bars():
-    """Return a list of 3 mock bars with ascending timestamps."""
+    """Return a list of 3 bars with ascending timestamps."""
     return [
-        _make_mock_bar(1_577_836_800_000_000_000),  # 2020-01-01
-        _make_mock_bar(1_577_923_200_000_000_000),  # 2020-01-02
-        _make_mock_bar(1_578_009_600_000_000_000),  # 2020-01-03
+        _make_bar(1_577_836_800_000_000_000),  # 2020-01-01
+        _make_bar(1_577_923_200_000_000_000),  # 2020-01-02
+        _make_bar(1_578_009_600_000_000_000),  # 2020-01-03
     ]
+
+
+def _tally(bars) -> SeriesTally:
+    tally = SeriesTally()
+    tally.add(list(bars), 0)
+    return tally
 
 
 @pytest.fixture()
@@ -288,11 +335,6 @@ def configured_service(
     """ImportService with dependencies configured for a successful import."""
     instrument_id = InstrumentId.from_str("SPY.ARCA")
     mock_instrument_mapper.resolve_instrument_id.return_value = instrument_id
-
-    mock_catalog = MagicMock()
-    mock_catalog_manager.resolve_catalog.return_value = mock_catalog
-    # read-back returns same bars (verification passes)
-    mock_catalog.bars.return_value = mock_bars
 
     # Fresh instrument row → classifier picks "new", full import path runs.
     mock_metadata_service.get_instrument_sync.return_value = _fresh_instrument_row()
@@ -315,9 +357,7 @@ class TestImportTicker:
         csv_file.write_text("data")
 
         with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
+            use_parser(mock_get_parser, mock_bars)
 
             result = configured_service._import_ticker(
                 ticker="SPY",
@@ -332,16 +372,14 @@ class TestImportTicker:
         assert result.row_count == 3
         assert result.duration >= 0
 
-    def test_import_calls_write_data(
-        self, configured_service, mock_catalog_manager, mock_bars, tmp_path
+    def test_import_writes_every_bar_to_the_catalog(
+        self, configured_service, catalog, mock_bars, tmp_path
     ):
         csv_file = tmp_path / "SPY.txt"
         csv_file.write_text("data")
 
         with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
+            use_parser(mock_get_parser, mock_bars)
 
             configured_service._import_ticker(
                 ticker="SPY",
@@ -350,8 +388,49 @@ class TestImportTicker:
                 asset_class=AssetClass.ETF,
             )
 
-        mock_catalog = mock_catalog_manager.resolve_catalog.return_value
-        mock_catalog.write_data.assert_called_once_with(mock_bars)
+        assert catalog.bars(bar_types=[str(DAILY)]) == mock_bars
+
+    def test_import_writes_one_parquet_part_per_chunk(
+        self, configured_service, catalog, mock_bars, tmp_path
+    ):
+        csv_file = tmp_path / "SPY.txt"
+        csv_file.write_text("data")
+
+        with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
+            use_parser(mock_get_parser, mock_bars, chunk_rows=2)
+            configured_service._import_ticker(
+                ticker="SPY",
+                file_path=csv_file,
+                catalog_name=CATALOG_NAME,
+                asset_class=AssetClass.ETF,
+            )
+
+        parts = list(bar_directory(catalog, DAILY).glob("*.parquet"))
+        assert len(parts) == 2  # 3 bars at 2 per chunk
+        assert not (bar_directory(catalog, DAILY) / INCOMPLETE_MARKER).exists()
+
+    def test_the_parser_is_built_with_the_configured_chunk_size(
+        self,
+        mock_catalog_manager,
+        mock_metadata_service,
+        mock_instrument_mapper,
+        mock_bars,
+        tmp_path,
+    ):
+        mock_instrument_mapper.resolve_instrument_id.return_value = InstrumentId.from_str(
+            "SPY.ARCA"
+        )
+        service = ImportService(
+            mock_catalog_manager, mock_metadata_service, mock_instrument_mapper, chunk_rows=1234
+        )
+        csv_file = tmp_path / "SPY.txt"
+        csv_file.write_text("data")
+
+        with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
+            use_parser(mock_get_parser, mock_bars)
+            service._import_ticker("SPY", csv_file, CATALOG_NAME, AssetClass.ETF)
+
+        assert mock_get_parser.call_args.kwargs == {"chunk_rows": 1234}
 
     def test_import_deletes_existing_partition_before_write(
         self, configured_service, mock_catalog_manager, mock_bars, tmp_path
@@ -368,15 +447,24 @@ class TestImportTicker:
         csv_file = tmp_path / "SPY.txt"
         csv_file.write_text("data")
 
-        mock_catalog = mock_catalog_manager.resolve_catalog.return_value
+        catalog = mock_catalog_manager.resolve_catalog.return_value
         call_order: list[str] = []
-        mock_catalog.delete_data_range.side_effect = lambda *a, **k: call_order.append("delete")
-        mock_catalog.write_data.side_effect = lambda *a, **k: call_order.append("write")
+        real_delete, real_write = catalog.delete_data_range, catalog.write_data
 
-        with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
+        def delete(*a, **k):
+            call_order.append("delete")
+            return real_delete(*a, **k)
+
+        def write(*a, **k):
+            call_order.append("write")
+            return real_write(*a, **k)
+
+        with (
+            patch.object(catalog, "delete_data_range", side_effect=delete) as mock_delete,
+            patch.object(catalog, "write_data", side_effect=write),
+            patch("src.services.firstrate.import_service.get_parser") as mock_get_parser,
+        ):
+            use_parser(mock_get_parser, mock_bars, chunk_rows=10)
 
             configured_service._import_ticker(
                 ticker="SPY",
@@ -387,7 +475,7 @@ class TestImportTicker:
             )
 
         assert call_order == ["delete", "write"]
-        delete_kwargs = mock_catalog.delete_data_range.call_args.kwargs
+        delete_kwargs = mock_delete.call_args.kwargs
         assert delete_kwargs["data_cls"] is Bar
         assert delete_kwargs["identifier"] == "SPY.ARCA-1-DAY-LAST-EXTERNAL"
 
@@ -396,9 +484,7 @@ class TestImportTicker:
         csv_file.write_text("data")
 
         with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
+            use_parser(mock_get_parser, mock_bars)
 
             result = configured_service._import_ticker(
                 ticker="SPY",
@@ -408,89 +494,6 @@ class TestImportTicker:
             )
 
         assert result.duration >= 0
-
-
-# ---------------------------------------------------------------------------
-# Task 4: Row count verification
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-class TestVerifyRowCount:
-    """Test _verify_row_count comparison."""
-
-    def test_matching_counts_returns_true(self, service):
-        bars_a = [_make_mock_bar() for _ in range(5)]
-        bars_b = [_make_mock_bar() for _ in range(5)]
-        assert service._verify_row_count(bars_a, bars_b) is True
-
-    def test_mismatched_counts_returns_false(self, service):
-        bars_a = [_make_mock_bar() for _ in range(5)]
-        bars_b = [_make_mock_bar() for _ in range(3)]
-        assert service._verify_row_count(bars_a, bars_b) is False
-
-    def test_empty_lists_match(self, service):
-        assert service._verify_row_count([], []) is True
-
-
-# ---------------------------------------------------------------------------
-# Task 5: Sample point validation
-# ---------------------------------------------------------------------------
-
-
-def _make_bar_with_ohlcv(
-    ts_init: int = 1_000_000_000_000_000_000,
-    open_price: float = 100.0,
-    high: float = 105.0,
-    low: float = 95.0,
-    close: float = 102.0,
-    volume: float = 1000.0,
-) -> MagicMock:
-    """Create a mock bar with specific OHLCV values."""
-    bar = MagicMock()
-    bar.ts_init = ts_init
-    bar.open = open_price
-    bar.high = high
-    bar.low = low
-    bar.close = close
-    bar.volume = volume
-    return bar
-
-
-@pytest.mark.unit
-class TestVerifySamplePoints:
-    """Test _verify_sample_points first/last N bar comparison."""
-
-    def test_identical_bars_pass(self, service):
-        bars = [_make_bar_with_ohlcv(ts_init=i * 10**18) for i in range(5)]
-        assert service._verify_sample_points(bars, bars) is True
-
-    def test_mismatched_head_fails(self, service):
-        source = [_make_bar_with_ohlcv(ts_init=i * 10**18) for i in range(5)]
-        catalog = [_make_bar_with_ohlcv(ts_init=i * 10**18) for i in range(5)]
-        catalog[0].ts_init = 999  # mismatch first bar
-        assert service._verify_sample_points(source, catalog) is False
-
-    def test_mismatched_tail_fails(self, service):
-        source = [_make_bar_with_ohlcv(ts_init=i * 10**18) for i in range(15)]
-        catalog = [_make_bar_with_ohlcv(ts_init=i * 10**18) for i in range(15)]
-        catalog[-1].close = 999.99  # mismatch last bar
-        assert service._verify_sample_points(source, catalog) is False
-
-    def test_small_list_uses_actual_size(self, service):
-        """When fewer than sample_size bars, compare all."""
-        bars = [_make_bar_with_ohlcv(ts_init=i * 10**18) for i in range(3)]
-        assert service._verify_sample_points(bars, bars, sample_size=10) is True
-
-    def test_precision_preserved(self, service):
-        """Exact decimal values must match — no float drift."""
-        bar_a = _make_bar_with_ohlcv(open_price=123.456789)
-        bar_b = _make_bar_with_ohlcv(open_price=123.456789)
-        assert service._verify_sample_points([bar_a], [bar_b]) is True
-
-        bar_c = _make_bar_with_ohlcv(open_price=123.456789)
-        bar_d = _make_bar_with_ohlcv(open_price=123.456788)
-        assert service._verify_sample_points([bar_c], [bar_d]) is False
 
 
 # ---------------------------------------------------------------------------
@@ -512,7 +515,7 @@ class TestUpsertMetadata:
         result = configured_service._upsert_metadata(
             ticker="SPY",
             catalog_name=CATALOG_NAME,
-            bars=mock_bars,
+            tally=_tally(mock_bars),
             timeframe="1-DAY-LAST",
         )
 
@@ -540,7 +543,10 @@ class TestUpsertMetadata:
         mock_metadata_service.get_instrument_sync.return_value = existing
 
         configured_service._upsert_metadata(
-            ticker="SPY", catalog_name=CATALOG_NAME, bars=mock_bars, timeframe="1-MINUTE-LAST"
+            ticker="SPY",
+            catalog_name=CATALOG_NAME,
+            tally=_tally(mock_bars),
+            timeframe="1-MINUTE-LAST",
         )
 
         first_bar = datetime.fromtimestamp(mock_bars[0].ts_init / 1e9, tz=timezone.utc)
@@ -558,7 +564,7 @@ class TestUpsertMetadata:
         result = configured_service._upsert_metadata(
             ticker="SPY",
             catalog_name=CATALOG_NAME,
-            bars=mock_bars,
+            tally=_tally(mock_bars),
             timeframe="1-HOUR-LAST",
         )
 
@@ -579,7 +585,7 @@ class TestUpsertMetadata:
         result = configured_service._upsert_metadata(
             ticker="SPY",
             catalog_name=CATALOG_NAME,
-            bars=mock_bars,
+            tally=_tally(mock_bars),
             timeframe="5-MINUTE-LAST",
         )
 
@@ -594,7 +600,7 @@ class TestUpsertMetadata:
         result = configured_service._upsert_metadata(
             ticker="MISSING",
             catalog_name=CATALOG_NAME,
-            bars=mock_bars,
+            tally=_tally(mock_bars),
         )
 
         assert result is False
@@ -614,10 +620,13 @@ class TestErrorIsolation:
         csv_file = tmp_path / "BAD.txt"
         csv_file.write_text("data")
 
+        class Failing(FakeParser):
+            def iter_chunks(self, file_path, bar_type, price_precision=None):
+                raise ValueError("Bad CSV format")
+                yield  # pragma: no cover
+
         with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
-            mock_parser.parse_file.side_effect = ValueError("Bad CSV format")
-            mock_get_parser.return_value = mock_parser
+            mock_get_parser.return_value = Failing([])
 
             result = configured_service._import_ticker(
                 ticker="BAD",
@@ -630,19 +639,40 @@ class TestErrorIsolation:
         assert "Bad CSV format" in result.error
         assert result.duration >= 0
 
-    def test_write_failure_returns_failed_result(
-        self, configured_service, mock_catalog_manager, mock_bars, tmp_path
+    def test_a_file_with_no_bars_fails_and_leaves_the_existing_series(
+        self, configured_service, catalog, mock_bars, tmp_path
+    ):
+        """An empty or unreadable file must not delete what is already imported."""
+        csv_file = tmp_path / "SPY.txt"
+        csv_file.write_text("data")
+        catalog.write_data(mock_bars)  # the series from an earlier import
+
+        with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
+            use_parser(mock_get_parser, [])
+            result = configured_service._import_ticker(
+                ticker="SPY",
+                file_path=csv_file,
+                catalog_name=CATALOG_NAME,
+                asset_class=AssetClass.ETF,
+            )
+
+        assert result.status == "failed"
+        assert result.error == "No bars parsed from file"
+        assert result.row_count == 0
+        assert catalog.bars(bar_types=[str(DAILY)]) == mock_bars
+        assert not (bar_directory(catalog, DAILY) / INCOMPLETE_MARKER).exists()
+
+    def test_write_failure_returns_failed_result_and_leaves_the_marker(
+        self, configured_service, catalog, mock_bars, tmp_path
     ):
         csv_file = tmp_path / "SPY.txt"
         csv_file.write_text("data")
-        mock_catalog = mock_catalog_manager.resolve_catalog.return_value
-        mock_catalog.write_data.side_effect = OSError("Disk full")
 
-        with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
-
+        with (
+            patch.object(catalog, "write_data", side_effect=OSError("Disk full")),
+            patch("src.services.firstrate.import_service.get_parser") as mock_get_parser,
+        ):
+            use_parser(mock_get_parser, mock_bars)
             result = configured_service._import_ticker(
                 ticker="SPY",
                 file_path=csv_file,
@@ -652,6 +682,8 @@ class TestErrorIsolation:
 
         assert result.status == "failed"
         assert "Disk full" in result.error
+        # the next run must re-import rather than trust a partial series
+        assert (bar_directory(catalog, DAILY) / INCOMPLETE_MARKER).exists()
 
     def test_instrument_mapping_failure_returns_failed(
         self,
@@ -686,22 +718,22 @@ class TestErrorIsolation:
     def test_verification_failure_skips_metadata_upsert(
         self,
         configured_service,
-        mock_catalog_manager,
+        catalog,
         mock_metadata_service,
         mock_bars,
         tmp_path,
     ):
         csv_file = tmp_path / "SPY.txt"
         csv_file.write_text("data")
-        # Return mismatched count to trigger verification failure
-        mock_catalog = mock_catalog_manager.resolve_catalog.return_value
-        mock_catalog.bars.return_value = mock_bars[:1]  # fewer bars
 
-        with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
-
+        with (
+            patch(
+                "src.services.firstrate.import_service.verify_series",
+                return_value="Row count mismatch: wrote 3, Parquet footers hold 1",
+            ),
+            patch("src.services.firstrate.import_service.get_parser") as mock_get_parser,
+        ):
+            use_parser(mock_get_parser, mock_bars)
             result = configured_service._import_ticker(
                 ticker="SPY",
                 file_path=csv_file,
@@ -711,8 +743,10 @@ class TestErrorIsolation:
 
         assert result.status == "failed"
         assert "Row count mismatch" in result.error
-        # Metadata gatekeeper: no upsert on failure
+        assert result.row_count == 3
+        # Metadata gatekeeper: no upsert on failure, and the series stays marked incomplete
         mock_metadata_service.upsert_instrument_sync.assert_not_called()
+        assert (bar_directory(catalog, DAILY) / INCOMPLETE_MARKER).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -822,6 +856,29 @@ class TestClassifyTicker:
         )
 
         assert decision == "skipped"
+
+    def test_a_rewrite_that_never_finished_is_reimported_not_skipped(
+        self, service, catalog, mock_metadata_service, tmp_path
+    ):
+        """A streamed write that died after deleting the old parts leaves the marker behind.
+
+        The metadata row still says "complete" and the source is unchanged, so only the marker
+        tells the classifier the series on disk is partial.
+        """
+        csv = tmp_path / "SPY.txt"
+        _write_daily_csv(csv, "2025-01-15")
+        row = _metadata_with(
+            date_range_end=datetime(2025, 1, 15, 21, tzinfo=timezone.utc), bar_count_daily=42
+        )
+        row.nautilus_id = "SPY.ARCA"
+        mock_metadata_service.get_instrument_sync.return_value = row
+        classify = lambda: service._classify_ticker("SPY", csv, CATALOG_NAME, "1-DAY-LAST")  # noqa: E731
+
+        assert classify() == "skipped"
+        directory = bar_directory(catalog, DAILY)
+        directory.mkdir(parents=True)
+        (directory / INCOMPLETE_MARKER).touch()
+        assert classify() == "reimported"
 
     @pytest.mark.parametrize(
         ("timeframe", "rows", "open_stamped_end", "count_field"),
@@ -1122,8 +1179,10 @@ class TestImportTickerOutcomes:
         assert result.outcome == "skipped"
         assert result.row_count == 0
         assert result.error is None
-        # Downstream services untouched.
-        mock_catalog_manager.resolve_catalog.assert_not_called()
+        # Downstream services untouched: nothing was written (the catalog is only asked where
+        # the series lives, to see whether a rewrite is still pending).
+        catalog = mock_catalog_manager.resolve_catalog.return_value
+        assert not bar_directory(catalog, DAILY).exists()
         mock_instrument_mapper.resolve_instrument_id.assert_not_called()
         mock_metadata_service.upsert_instrument_sync.assert_not_called()
 
@@ -1143,9 +1202,7 @@ class TestImportTickerOutcomes:
         )
 
         with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
+            use_parser(mock_get_parser, mock_bars)
 
             result = configured_service._import_ticker(
                 ticker="SPY",
@@ -1158,9 +1215,8 @@ class TestImportTickerOutcomes:
         assert result.status == "success"
         assert result.outcome == "reimported"
         assert result.row_count == 3
-        mock_catalog_manager.resolve_catalog.return_value.write_data.assert_called_once_with(
-            mock_bars
-        )
+        catalog = mock_catalog_manager.resolve_catalog.return_value
+        assert catalog.bars(bar_types=[str(DAILY)]) == mock_bars
 
     def test_new_tags_outcome_new(
         self, configured_service, mock_metadata_service, mock_bars, tmp_path
@@ -1175,9 +1231,7 @@ class TestImportTickerOutcomes:
         )
 
         with patch("src.services.firstrate.import_service.get_parser") as mock_get_parser:
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
+            use_parser(mock_get_parser, mock_bars)
 
             result = configured_service._import_ticker(
                 ticker="SPY",
@@ -1242,9 +1296,7 @@ class TestImportDirectoryCompleteLogLine:
             patch("src.services.firstrate.import_service.get_parser") as mock_get_parser,
             patch("src.services.firstrate.import_service.logger") as mock_logger,
         ):
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
+            use_parser(mock_get_parser, mock_bars)
 
             results = configured_service.import_directory(
                 source_dir=tmp_path,
@@ -1475,9 +1527,6 @@ class TestVenueQualification:
         mock_instrument_mapper.sync_qualification.return_value = None
         mock_metadata_service.get_instrument_sync.return_value = _fresh_instrument_row()
 
-        mock_catalog = MagicMock()
-        mock_catalog_manager.resolve_catalog.return_value = mock_catalog
-
         svc = self._service_with_resolver(
             mock_catalog_manager, mock_metadata_service, mock_instrument_mapper, resolver
         )
@@ -1489,9 +1538,7 @@ class TestVenueQualification:
             patch("src.services.firstrate.import_service.get_parser") as mock_get_parser,
             patch("src.services.firstrate.import_service.logger") as mock_logger,
         ):
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
+            use_parser(mock_get_parser, mock_bars)
 
             results = svc.import_directory(
                 source_dir=tmp_path,
@@ -1507,7 +1554,7 @@ class TestVenueQualification:
         # not falsely report "already complete" (review EdgeCase #2).
         assert results[0].error is not None
         assert "venue unresolved" in results[0].error
-        mock_catalog.write_data.assert_not_called()
+        assert not bar_directory(mock_catalog_manager.resolve_catalog.return_value, DAILY).exists()
         assert any(
             call.args and call.args[0] == "ticker_unqualified"
             for call in mock_logger.info.call_args_list
@@ -1573,9 +1620,7 @@ class TestImportProgressLogging:
             patch("src.services.firstrate.import_service.get_parser") as mock_get_parser,
             patch("src.services.firstrate.import_service.logger") as mock_logger,
         ):
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
+            use_parser(mock_get_parser, mock_bars)
 
             configured_service.import_directory(
                 source_dir=tmp_path,
@@ -1615,9 +1660,7 @@ class TestImportProgressLogging:
             patch("src.services.firstrate.import_service.get_parser") as mock_get_parser,
             patch("src.services.firstrate.import_service.logger") as mock_logger,
         ):
-            mock_parser = MagicMock()
-            mock_parser.parse_file.return_value = mock_bars
-            mock_get_parser.return_value = mock_parser
+            use_parser(mock_get_parser, mock_bars)
 
             configured_service.import_directory(
                 source_dir=tmp_path,

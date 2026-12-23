@@ -120,10 +120,12 @@ class FuturesImportService(ImportService):
         sample_size: int = DEFAULT_SAMPLE_SIZE,
     ) -> None:
         super().__init__(
-            catalog_manager, metadata_service, cast("InstrumentMapper", _SpecIdentity())
+            catalog_manager,
+            metadata_service,
+            cast("InstrumentMapper", _SpecIdentity()),
+            chunk_rows=chunk_rows,
+            sample_size=sample_size,
         )
-        self._chunk_rows = chunk_rows
-        self._sample_size = sample_size
 
     def _discover_tickers(self, source_dir: Path, timeframe: str | None = None):
         files = discover_futures_files(source_dir)
@@ -154,9 +156,6 @@ class FuturesImportService(ImportService):
         row = self._metadata_service.get_instrument_sync(catalog_name, spec.root)
         row = new_instrument_row(spec, catalog_name) if row is None else apply_spec(row, spec)
         self._metadata_service.upsert_instrument_sync(row)
-
-    def _result(self, ticker: str, start: float, **fields) -> ImportResult:
-        return ImportResult(ticker=ticker, duration=time.perf_counter() - start, **fields)
 
     def _import_ticker(
         self,

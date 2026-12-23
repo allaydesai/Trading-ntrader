@@ -3,6 +3,10 @@
 Coordinates the per-ticker import loop: parse CSV -> validate -> write Parquet
 -> verify integrity -> upsert metadata. Handles error isolation so that a
 single ticker failure does not abort the batch.
+
+A file is streamed, never held whole: the parser yields bars a chunk at a time and each chunk
+becomes one Parquet part (:mod:`src.services.firstrate.series_writer`), so peak memory depends
+on the chunk size, not the file size.
 """
 
 import time
@@ -11,26 +15,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Optional
 
 import structlog
-from nautilus_trader.model.data import Bar, BarType
+from nautilus_trader.model.data import BarType
 
 from src.models.catalog import AssetClass, ImportResult
 from src.services.bar_timestamps import US_EQUITY_CLOSE, DailyClose, close_stamp
 from src.services.firstrate.catalog_manager import CatalogManager
-from src.services.firstrate.coverage import (
-    TIMEFRAME_COUNT_FIELDS as _TIMEFRAME_FIELD_MAP,
-)
 from src.services.firstrate.coverage import (
     bar_count_field_for_timeframe as _bar_count_field_for_timeframe,
 )
 from src.services.firstrate.coverage import (
     date_range_end_field_for_timeframe as _date_range_end_field_for_timeframe,
 )
-from src.services.firstrate.coverage import (
-    earliest_start,
-    from_ns,
-    start_field_for_timeframe,
-    timeframe_key,
-)
+from src.services.firstrate.coverage import from_ns
 
 # Reuse the pure filename→timeframe inference from the dry-run scanner so the
 # import filter and the dry-run scan agree on which file belongs to which
@@ -40,11 +36,23 @@ from src.services.firstrate.import_verification import collect_ohlc_warnings
 from src.services.firstrate.instrument_mapper import InstrumentMapper
 from src.services.firstrate.metadata_service import MetadataService
 from src.services.firstrate.parsers.base import get_parser
+from src.services.firstrate.parsers.firstrate_futures_parser import DEFAULT_CHUNK_ROWS
+from src.services.firstrate.series_writer import (
+    DEFAULT_SAMPLE_SIZE,
+    INCOMPLETE_MARKER,
+    SeriesTally,
+    bar_directory,
+    record_timeframe,
+    rewrite_pending,
+    verify_series,
+    write_series,
+)
 from src.services.firstrate.source_probe import compute_source_last_date
 
 if TYPE_CHECKING:
     from nautilus_trader.model.identifiers import InstrumentId
 
+    from src.models.catalog import ValidationResult
     from src.models.instrument_metadata import InstrumentMetadata
     from src.services.metadata.instrument_metadata_service import (
         InstrumentMetadataService,
@@ -70,6 +78,8 @@ class ImportService:
             resolve each parsed ticker's instrument metadata cache-first (Story
             2.4 AC4). ``None`` (the default) disables resolution — the Phase-1
             stocks path and existing call sites pass nothing and are unaffected.
+        chunk_rows: Rows the parser reads (and one Parquet part holds) per chunk.
+        sample_size: Bars read back by timestamp to verify a written series.
     """
 
     #: Session close of a daily bar; the parser's (``FirstRateCsvParser.daily_close``).
@@ -81,7 +91,12 @@ class ImportService:
         metadata_service: MetadataService,
         instrument_mapper: InstrumentMapper,
         metadata_resolver: "InstrumentMetadataService | None" = None,
+        *,
+        chunk_rows: int = DEFAULT_CHUNK_ROWS,
+        sample_size: int = DEFAULT_SAMPLE_SIZE,
     ) -> None:
+        self._chunk_rows = chunk_rows
+        self._sample_size = sample_size
         self._catalog_manager = catalog_manager
         self._metadata_service = metadata_service
         self._instrument_mapper = instrument_mapper
@@ -227,6 +242,9 @@ class ImportService:
         tickers go through the full import path and have their result tagged
         with an ``outcome`` field for the CLI summary.
 
+        The file is never held whole: :meth:`_stream_ticker` writes one Parquet part per chunk
+        and verifies from the Parquet footers, so peak memory depends on the chunk size.
+
         Args:
             ticker: Trading symbol (e.g., "SPY").
             file_path: Path to the ticker's CSV file.
@@ -254,13 +272,7 @@ class ImportService:
                     timeframe=timeframe,
                     reason="already complete",
                 )
-                return ImportResult(
-                    ticker=ticker,
-                    status="skipped",
-                    row_count=0,
-                    outcome="skipped",
-                    duration=time.perf_counter() - start,
-                )
+                return self._result(ticker, start, status="skipped", outcome="skipped")
 
             # 1a. Resolve instrument metadata (Story 2.4 AC4). Moved ahead of
             #     identity resolution (Story 3.1): the qualified venue must be
@@ -285,131 +297,22 @@ class ImportService:
                     timeframe=timeframe,
                     reason="venue unresolved — deferred to Story 3.5",
                 )
-                return ImportResult(
-                    ticker=ticker,
+                # A reason distinguishes this deliberate venue-unresolved skip from an
+                # idempotent "already complete" skip in the per-ticker progress line (error
+                # is not surfaced as a failure — the summary/exit-code key on status, which
+                # stays "skipped").
+                return self._result(
+                    ticker,
+                    start,
                     status="skipped",
-                    row_count=0,
                     outcome="skipped",
-                    # A reason distinguishes this deliberate venue-unresolved skip
-                    # from an idempotent "already complete" skip in the per-ticker
-                    # progress line (error is not surfaced as a failure — the
-                    # summary/exit-code key on status, which stays "skipped").
                     error="venue unresolved — deferred to Story 3.5",
-                    duration=time.perf_counter() - start,
                 )
 
-            # 2. Build BarType
             bar_type = BarType.from_str(f"{instrument_id}-{timeframe}-EXTERNAL")
-
-            # 3. Parse CSV
-            parser = get_parser(asset_class)
-            bars = parser.parse_file(file_path, instrument_id, bar_type)
-
-            if not bars:
-                logger.warning("no_bars_parsed", ticker=ticker)
-                return ImportResult(
-                    ticker=ticker,
-                    status="failed",
-                    row_count=0,
-                    error="No bars parsed from file",
-                    duration=time.perf_counter() - start,
-                )
-
-            # 3a. OHLC sanity (Story 2.5 AC1). Nautilus rejects out-of-range
-            #     OHLC at Bar construction, so high<low / negative-volume rows
-            #     are dropped before they become bars — the parser's raw-row
-            #     validation is the only place they stay visible. Surface those
-            #     flags: non-blocking (the valid bars still import) but never
-            #     silent — logged here and threaded into ImportResult.warnings
-            #     (carried on every return below this point) for the summary
-            #     (AC4).
-            ohlc_warnings = collect_ohlc_warnings(parser.last_validation)
-            if ohlc_warnings:
-                # Log the true count of flagged source rows (invalid_rows), not
-                # len(ohlc_warnings): validate_bars can emit several error
-                # strings per row, and the list is capped + carries a truncation
-                # note, so its length over-counts.
-                invalid_rows = (
-                    parser.last_validation.invalid_rows
-                    if parser.last_validation is not None
-                    else len(ohlc_warnings)
-                )
-                logger.warning(
-                    "ohlc_sanity_flagged",
-                    ticker=ticker,
-                    timeframe=timeframe,
-                    invalid_rows=invalid_rows,
-                    sample=ohlc_warnings[:3],
-                )
-
-            # 4. Write to catalog. Delete any existing bars for this exact
-            #    bar_type first so a re-import (or an orphan-heal where the
-            #    metadata row was lost but the Parquet partition survived)
-            #    overwrites rather than appends. Nautilus `write_data` always
-            #    appends a new parquet part, so without the delete the read-back
-            #    at step 5 sees old + new bars, fails verification, and leaves
-            #    duplicated rows on disk that double-count in every backtest.
-            #    delete_data_range is a no-op when the partition does not exist.
-            catalog = self._catalog_manager.resolve_catalog(catalog_name)
-            catalog.delete_data_range(data_cls=Bar, identifier=str(bar_type))
-            catalog.write_data(bars)
-
-            # 5. Verify row count
-            bars_read_back = catalog.bars(bar_types=[str(bar_type)])
-            if not self._verify_row_count(bars, bars_read_back):
-                return ImportResult(
-                    ticker=ticker,
-                    status="failed",
-                    row_count=len(bars),
-                    error=(
-                        f"Row count mismatch: wrote {len(bars)}, read back {len(bars_read_back)}"
-                    ),
-                    warnings=ohlc_warnings,
-                    duration=time.perf_counter() - start,
-                )
-
-            # 6. Verify sample points
-            if not self._verify_sample_points(bars, bars_read_back, ticker=ticker):
-                return ImportResult(
-                    ticker=ticker,
-                    status="failed",
-                    row_count=len(bars),
-                    error="Sample point validation failed",
-                    warnings=ohlc_warnings,
-                    duration=time.perf_counter() - start,
-                )
-
-            # 7. Upsert metadata (gatekeeper — only after verification)
-            if not self._upsert_metadata(
-                ticker=ticker,
-                catalog_name=catalog_name,
-                bars=bars,
-                timeframe=timeframe,
-            ):
-                return ImportResult(
-                    ticker=ticker,
-                    status="failed",
-                    row_count=len(bars),
-                    error="Metadata upsert failed — no instrument record found",
-                    warnings=ohlc_warnings,
-                    duration=time.perf_counter() - start,
-                )
-
-            logger.info(
-                "ticker_import_success",
-                ticker=ticker,
-                row_count=len(bars),
-                outcome=decision,
+            return self._stream_ticker(
+                ticker, file_path, catalog_name, asset_class, bar_type, timeframe, decision, start
             )
-            return ImportResult(
-                ticker=ticker,
-                status="success",
-                row_count=len(bars),
-                outcome=decision,
-                warnings=ohlc_warnings,
-                duration=time.perf_counter() - start,
-            )
-
         except Exception as e:
             logger.error(
                 "ticker_import_failed",
@@ -420,13 +323,103 @@ class ImportService:
                 error=str(e),
                 exc_info=True,
             )
-            return ImportResult(
-                ticker=ticker,
+            return self._result(ticker, start, status="failed", error=str(e))
+
+    def _result(self, ticker: str, start: float, **fields) -> ImportResult:
+        """An :class:`ImportResult` for ``ticker`` timed from ``start``."""
+        return ImportResult(ticker=ticker, duration=time.perf_counter() - start, **fields)
+
+    def _stream_ticker(
+        self,
+        ticker: str,
+        file_path: Path,
+        catalog_name: str,
+        asset_class: AssetClass,
+        bar_type: BarType,
+        timeframe: str,
+        decision: ClassifierDecision,
+        start: float,
+    ) -> ImportResult:
+        """Stream the file into the catalog, verify it, and record it (steps 3-7).
+
+        :func:`write_series` reads the file up to its first valid bar before deleting
+        anything, so an empty or unreadable file fails here with the existing partition
+        untouched, and leaves the ``.import-incomplete`` marker until the series is verified
+        and recorded: a crash or a failed check means the next run re-imports.
+        """
+        parser = get_parser(asset_class, chunk_rows=self._chunk_rows)
+        catalog = self._catalog_manager.resolve_catalog(catalog_name)
+
+        # 3-4. Parse and write one Parquet part per chunk. Any existing bars for this exact
+        #      bar_type are deleted first so a re-import (or an orphan-heal where the
+        #      metadata row was lost but the Parquet partition survived) overwrites rather
+        #      than appends: Nautilus `write_data` always appends a new part, and the
+        #      duplicated rows would double-count in every backtest.
+        tally = write_series(catalog, parser, file_path, bar_type, None)
+        if tally.count == 0:
+            logger.warning("no_bars_parsed", ticker=ticker)
+            return self._result(ticker, start, status="failed", error="No bars parsed from file")
+
+        # 4a. OHLC sanity (Story 2.5 AC1). Nautilus rejects out-of-range OHLC at Bar
+        #     construction, so high<low / negative-volume rows are dropped before they become
+        #     bars: the parser's raw-row validation (totalled over every chunk) is the only
+        #     place they stay visible. Non-blocking, but never silent: logged here and
+        #     threaded into ImportResult.warnings for the summary (AC4).
+        ohlc_warnings = self._log_ohlc_flags(ticker, bar_type, parser.last_validation)
+
+        # 5-6. Verify the row count from the Parquet footers and sampled bars read back by
+        #      timestamp (never the whole series).
+        failure = verify_series(catalog, bar_type, tally, self._sample_size)
+        if failure is not None:
+            logger.warning("series_verification_failed", ticker=ticker, error=failure)
+            return self._result(
+                ticker,
+                start,
                 status="failed",
-                row_count=0,
-                error=str(e),
-                duration=time.perf_counter() - start,
+                row_count=tally.count,
+                error=failure,
+                warnings=ohlc_warnings,
             )
+
+        # 7. Upsert metadata (gatekeeper — only after verification)
+        if not self._upsert_metadata(ticker, catalog_name, tally, timeframe):
+            return self._result(
+                ticker,
+                start,
+                status="failed",
+                row_count=tally.count,
+                error="Metadata upsert failed — no instrument record found",
+                warnings=ohlc_warnings,
+            )
+        (bar_directory(catalog, bar_type) / INCOMPLETE_MARKER).unlink(missing_ok=True)
+        logger.info("ticker_import_success", ticker=ticker, row_count=tally.count, outcome=decision)
+        return self._result(
+            ticker,
+            start,
+            status="success",
+            row_count=tally.count,
+            outcome=decision,
+            warnings=ohlc_warnings,
+        )
+
+    @staticmethod
+    def _log_ohlc_flags(
+        ticker: str, bar_type: BarType, validation: "ValidationResult | None"
+    ) -> list[str]:
+        """The OHLC/integrity warnings of a parsed file, logged with their true row count."""
+        warnings = collect_ohlc_warnings(validation)
+        if warnings:
+            # Log the true count of flagged source rows (invalid_rows), not len(warnings):
+            # validate_bars can emit several error strings per row, and the list is capped
+            # + carries a truncation note, so its length over-counts.
+            logger.warning(
+                "ohlc_sanity_flagged",
+                ticker=ticker,
+                timeframe=str(bar_type.spec),
+                invalid_rows=validation.invalid_rows if validation is not None else len(warnings),
+                sample=warnings[:3],
+            )
+        return warnings
 
     # ------------------------------------------------------------------
     # Idempotent re-run classifier (story 1-7)
@@ -551,6 +544,13 @@ class ImportService:
         metadata_ref = metadata_end
 
         if source_ref == metadata_ref:
+            # The marker is the one thing besides metadata a skip trusts: a streamed rewrite
+            # that died after deleting the old parts leaves it (and the old metadata row,
+            # which still says "complete") behind, and only the next import can heal that.
+            if self._rewrite_pending(existing, catalog_name, timeframe):
+                logger.warning("series_rewrite_incomplete", ticker=ticker, timeframe=timeframe)
+                self._log_classification(ticker, "reimported", metadata_end, source_last, timeframe)
+                return "reimported"
             self._log_classification(ticker, "skipped", metadata_end, source_last, timeframe)
             return "skipped"
 
@@ -567,6 +567,13 @@ class ImportService:
 
         self._log_classification(ticker, "reimported", metadata_end, source_last, timeframe)
         return "reimported"
+
+    def _rewrite_pending(self, row, catalog_name: str, timeframe: str) -> bool:
+        """True when this series' last streamed rewrite never finished (its marker is on disk)."""
+        if not row.nautilus_id:
+            return False
+        catalog = self._catalog_manager.resolve_catalog(catalog_name)
+        return rewrite_pending(bar_directory(catalog, f"{row.nautilus_id}-{timeframe}-EXTERNAL"))
 
     @staticmethod
     def _log_classification(
@@ -652,85 +659,6 @@ class ImportService:
             return stem.split("_full_", 1)[0]
         return stem
 
-    def _verify_row_count(self, bars_written: list[Bar], bars_read_back: list[Bar]) -> bool:
-        """Verify source and catalog row counts match.
-
-        Args:
-            bars_written: Bars that were written to catalog.
-            bars_read_back: Bars read back from catalog.
-
-        Returns:
-            True if counts match exactly.
-        """
-        match = len(bars_written) == len(bars_read_back)
-        if not match:
-            logger.warning(
-                "row_count_mismatch",
-                written=len(bars_written),
-                read_back=len(bars_read_back),
-            )
-        return match
-
-    def _verify_sample_points(
-        self,
-        source_bars: list[Bar],
-        catalog_bars: list[Bar],
-        sample_size: int = 10,
-        ticker: str = "",
-    ) -> bool:
-        """Compare first N and last N bars between source and catalog.
-
-        Args:
-            source_bars: Original bars from parser.
-            catalog_bars: Bars read back from Parquet catalog.
-            sample_size: Number of bars to check from each end.
-            ticker: Ticker symbol for log context.
-
-        Returns:
-            True if all sampled bars match exactly.
-        """
-        n = min(sample_size, len(source_bars))
-        head_src = source_bars[:n]
-        head_cat = catalog_bars[:n]
-        tail_src = source_bars[-n:]
-        tail_cat = catalog_bars[-n:]
-
-        for i, (s, c) in enumerate(zip(head_src, head_cat)):
-            if not self._bars_match(s, c):
-                logger.warning(
-                    "sample_point_mismatch",
-                    ticker=ticker,
-                    position=f"head[{i}]",
-                    source_ts=s.ts_init,
-                    catalog_ts=c.ts_init,
-                )
-                return False
-
-        for i, (s, c) in enumerate(zip(tail_src, tail_cat)):
-            if not self._bars_match(s, c):
-                logger.warning(
-                    "sample_point_mismatch",
-                    ticker=ticker,
-                    position=f"tail[{i}]",
-                    source_ts=s.ts_init,
-                    catalog_ts=c.ts_init,
-                )
-                return False
-
-        return True
-
-    @staticmethod
-    def _bars_match(a: Bar, b: Bar) -> bool:
-        """Check if two bars have identical OHLCV and timestamp values."""
-        return (
-            a.ts_init == b.ts_init
-            and a.open == b.open
-            and a.high == b.high
-            and a.low == b.low
-            and a.close == b.close
-            and a.volume == b.volume
-        )
-
     def _qualify_ticker(self, ticker: str, catalog_name: str) -> "InstrumentId | None":
         """Resolve a ticker's Nautilus identity, venue-qualified from metadata (Story 3.1).
 
@@ -803,7 +731,7 @@ class ImportService:
         self,
         ticker: str,
         catalog_name: str,
-        bars: list[Bar],
+        tally: SeriesTally,
         timeframe: str = "1-DAY-LAST",
     ) -> bool:
         """Upsert catalog instrument metadata after verified import.
@@ -811,7 +739,7 @@ class ImportService:
         Args:
             ticker: Trading symbol.
             catalog_name: Catalog name.
-            bars: Successfully imported bars.
+            tally: What the verified streamed write produced (count, first and last bar).
             timeframe: Timeframe spec to determine which bar_count field.
 
         Returns:
@@ -826,26 +754,19 @@ class ImportService:
             )
             return False
 
-        # Stamp this timeframe's own first bar; the shared start is the earliest of
-        # them, not the first bar of whichever timeframe happened to import last.
-        setattr(existing, start_field_for_timeframe(timeframe), from_ns(bars[0].ts_init))
-        existing.date_range_start = earliest_start(existing)
-        tf_end = from_ns(bars[-1].ts_init)
-        existing.date_range_end = tf_end
-        # Stamp this timeframe's own end so idempotent re-runs compare like for
-        # like (see _classify_ticker). The shared date_range_end above stays for
-        # display/coverage; this per-timeframe column drives skip decisions.
-        setattr(existing, _date_range_end_field_for_timeframe(timeframe), tf_end)
-
-        # Determine bar count field from timeframe
-        field_name = _TIMEFRAME_FIELD_MAP.get(timeframe_key(timeframe), "bar_count_daily")
-        setattr(existing, field_name, len(bars))
+        # This timeframe's own first bar, last bar and count. The shared start is the
+        # earliest first bar, not the first bar of whichever timeframe happened to import
+        # last; the per-timeframe end (not the shared one) drives the skip decision (see
+        # _classify_ticker), and the shared end stays this timeframe's end for display.
+        record_timeframe(existing, timeframe, tally)
+        assert tally.last_ns is not None
+        existing.date_range_end = from_ns(tally.last_ns)
 
         self._metadata_service.upsert_instrument_sync(existing)
         logger.debug(
             "metadata_upserted",
             ticker=ticker,
-            bar_count=len(bars),
-            field=field_name,
+            bar_count=tally.count,
+            field=_bar_count_field_for_timeframe(timeframe),
         )
         return True

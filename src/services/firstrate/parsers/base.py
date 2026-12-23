@@ -6,9 +6,11 @@ OHLC validation logic.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Any
 
 from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.identifiers import InstrumentId
@@ -72,11 +74,12 @@ def register_parser(asset_class: AssetClass):
     return decorator
 
 
-def get_parser(asset_class: AssetClass) -> "BaseParser":
+def get_parser(asset_class: AssetClass, **options: Any) -> "BaseParser":
     """Return a new parser instance for the given asset class.
 
     Args:
         asset_class: The asset class to look up.
+        **options: Constructor options of the parser (``chunk_rows`` for the streamed ones).
 
     Returns:
         A fresh parser instance.
@@ -88,7 +91,7 @@ def get_parser(asset_class: AssetClass) -> "BaseParser":
         raise ValueError(
             f"No parser registered for {asset_class!r}. Registered: {list(_PARSER_REGISTRY.keys())}"
         )
-    return _PARSER_REGISTRY[asset_class]()
+    return _PARSER_REGISTRY[asset_class](**options)
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +135,17 @@ class BaseParser(ABC):
         Returns:
             List of Bar objects sorted by ts_init ascending.
         """
+
+    def iter_chunks(
+        self, file_path: Path, bar_type: BarType, price_precision: int | None = None
+    ) -> Iterator[BarChunk]:
+        """The file's bars in ascending, non-overlapping batches (one Parquet part each).
+
+        A parser that streams overrides this; the default parses the whole file into a
+        single batch, which is only right for a file that fits in memory.
+        """
+        bars = self.parse_file(file_path, bar_type.instrument_id, bar_type)
+        yield BarChunk(bars=bars, row_count=len(bars))
 
     @abstractmethod
     def map_instrument_id(

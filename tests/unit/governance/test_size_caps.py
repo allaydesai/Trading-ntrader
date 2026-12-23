@@ -218,8 +218,9 @@ SIZE_BASELINE: dict[str, int] = {
     "src/services/data_catalog.py::DataCatalogService.query_bars": 60,
     "src/services/database_repository.py::DatabaseRepository": 128,
     "src/services/firstrate/backtest_loader.py::load_from_catalog": 67,
-    "src/services/firstrate/import_service.py::ImportService": 370,
-    "src/services/firstrate/import_service.py::ImportService._import_ticker": 135,
+    # Stock/ETF importer streams, 370 -> 297: the whole-file verify and metadata steps went
+    # to series_writer, and `_import_ticker` (135) split into `_stream_ticker` (under its cap).
+    "src/services/firstrate/import_service.py::ImportService": 297,
     "src/services/firstrate/import_service.py::ImportService.import_directory": 59,
     "src/services/firstrate/venue_restamp_plan.py::build_restamp_plan": 71,
     "src/services/ibkr_client.py::IBKRHistoricalClient": 122,
