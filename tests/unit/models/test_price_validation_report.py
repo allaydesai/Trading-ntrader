@@ -28,7 +28,7 @@ _EASTERN = ZoneInfo("America/New_York")
 def _bar(instrument_id: str, trade_date: date, close: float) -> Bar:
     """Build a daily Bar whose ts_event is midnight-ET-in-UTC for trade_date.
 
-    Mirrors FirstRateCsvParser._parse_timestamp's daily-row transform exactly
+    Mirrors the FirstRate parser's daily-row transform exactly
     (localize midnight to America/New_York, convert to UTC) so alignment
     tests exercise the real inverse operation, not a hand-picked constant.
     """
