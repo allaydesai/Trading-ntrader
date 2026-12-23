@@ -17,6 +17,15 @@ from src.models.catalog import AssetClass, ImportResult
 from src.services.bar_timestamps import US_EQUITY_CLOSE, DailyClose, close_stamp
 from src.services.firstrate.catalog_manager import CatalogManager
 from src.services.firstrate.coverage import (
+    TIMEFRAME_COUNT_FIELDS as _TIMEFRAME_FIELD_MAP,
+)
+from src.services.firstrate.coverage import (
+    bar_count_field_for_timeframe as _bar_count_field_for_timeframe,
+)
+from src.services.firstrate.coverage import (
+    date_range_end_field_for_timeframe as _date_range_end_field_for_timeframe,
+)
+from src.services.firstrate.coverage import (
     earliest_start,
     from_ns,
     start_field_for_timeframe,
@@ -43,51 +52,8 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
-# Map timeframe "{step}-{aggregation}" to CatalogInstrument bar_count field.
-# Keys use the first two components of the full spec (e.g. "1-DAY" from
-# "1-DAY-LAST") so that 1-MINUTE and 5-MINUTE resolve to distinct columns.
-_TIMEFRAME_FIELD_MAP = {
-    "1-DAY": "bar_count_daily",
-    "1-HOUR": "bar_count_hourly",
-    "1-MINUTE": "bar_count_minute",
-    "5-MINUTE": "bar_count_5min",
-    "30-MINUTE": "bar_count_30min",
-}
-
-# Map timeframe "{step}-{aggregation}" to the per-timeframe
-# CatalogInstrument.date_range_end_* field. Mirrors _TIMEFRAME_FIELD_MAP so the
-# idempotent re-run classifier compares each timeframe against ITS OWN stored
-# end, not the single shared date_range_end (which after a full import holds the
-# finest timeframe's last bar and made coarser timeframes re-import every run).
-_TIMEFRAME_END_FIELD_MAP = {
-    "1-DAY": "date_range_end_daily",
-    "1-HOUR": "date_range_end_hourly",
-    "1-MINUTE": "date_range_end_minute",
-    "5-MINUTE": "date_range_end_5min",
-    "30-MINUTE": "date_range_end_30min",
-}
-
 #: Decisions returned by :meth:`ImportService._classify_ticker`.
 ClassifierDecision = Literal["new", "reimported", "skipped"]
-
-
-def _bar_count_field_for_timeframe(timeframe: str) -> str:
-    """Return the ``CatalogInstrument.bar_count_*`` attribute for a timeframe.
-
-    Mirrors the ``_TIMEFRAME_FIELD_MAP`` lookup used by ``_upsert_metadata``.
-    Unknown timeframes fall back to ``bar_count_daily`` so the classifier
-    behaves the same as the existing metadata-upsert code path.
-    """
-    return _TIMEFRAME_FIELD_MAP.get(timeframe_key(timeframe), "bar_count_daily")
-
-
-def _date_range_end_field_for_timeframe(timeframe: str) -> str:
-    """Return the ``CatalogInstrument.date_range_end_*`` attribute for a timeframe.
-
-    Mirrors :func:`_bar_count_field_for_timeframe`. Unknown timeframes fall back
-    to ``date_range_end_daily`` so behaviour matches the bar-count mapping.
-    """
-    return _TIMEFRAME_END_FIELD_MAP.get(timeframe_key(timeframe), "date_range_end_daily")
 
 
 class ImportService:

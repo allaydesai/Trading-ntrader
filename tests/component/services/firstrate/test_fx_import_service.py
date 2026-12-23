@@ -101,7 +101,7 @@ class TestUrisafe:
     def test_drops_the_slash_like_the_nautilus_catalog(self, identifier, expected):
         # Literal oracle: urisafe_identifier is absent before Nautilus 1.219. That the
         # installed Nautilus writes to this name is pinned by TestFirstImport (real parts).
-        from src.services.firstrate.futures_import_service import urisafe
+        from src.services.firstrate.series_writer import urisafe
 
         assert urisafe(identifier) == expected
         assert urisafe(BarType.from_str(identifier)) == expected

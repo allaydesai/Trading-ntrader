@@ -22,7 +22,6 @@ dated ``D`` at ``D 17:00`` New York, the end of CME trade date ``D``.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -34,7 +33,7 @@ from nautilus_trader.model.objects import PRICE_MAX, QUANTITY_MAX, Price, Quanti
 
 from src.models.catalog import AssetClass, ValidationResult
 from src.services.bar_timestamps import CME_CLOSE, DailyClose, close_stamps
-from src.services.firstrate.parsers.base import BaseParser, register_parser
+from src.services.firstrate.parsers.base import BarChunk, BaseParser, register_parser
 from src.services.futures.contract_specs import get_contract_spec
 from src.services.futures.instrument_builder import continuous_instrument_id
 
@@ -54,15 +53,8 @@ _NAMES = ["ts", "open", "high", "low", "close", "volume", "oi"]
 _PRICES = ["open", "high", "low", "close"]
 
 
-@dataclass
-class FuturesChunk:
-    """One parsed chunk: its bars plus what was dropped and why."""
-
-    bars: list[Bar]
-    row_count: int
-    invalid_rows: int = 0
-    out_of_order: int = 0
-    errors: list[str] = field(default_factory=list)
+#: A futures batch is the shared :class:`BarChunk`.
+FuturesChunk = BarChunk
 
 
 def naive_stamps(ts: pd.Series) -> pd.Series:

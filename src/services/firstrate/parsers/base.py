@@ -6,7 +6,7 @@ OHLC validation logic.
 """
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -31,6 +31,21 @@ class RawBarData:
     low: str
     close: str
     volume: str
+
+
+@dataclass
+class BarChunk:
+    """One parsed batch of a streamed file: its bars plus what was dropped and why.
+
+    ``iter_chunks`` parsers yield these in ascending, non-overlapping order; every batch is
+    written as its own Parquet part (:mod:`src.services.firstrate.series_writer`).
+    """
+
+    bars: list[Bar]
+    row_count: int
+    invalid_rows: int = 0
+    out_of_order: int = 0
+    errors: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
