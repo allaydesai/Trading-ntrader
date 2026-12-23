@@ -2,6 +2,7 @@
 
 import ast
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -31,3 +32,13 @@ def test_the_runbook_python_snippets_parse() -> None:
     assert blocks
     for block in blocks:
         ast.parse(block)
+
+
+def test_the_runbook_shell_blocks_are_valid_bash() -> None:
+    blocks = re.findall(r"```bash\n(.*?)```", RUNBOOK.read_text(), flags=re.DOTALL)
+    assert blocks
+    for block in blocks:
+        result = subprocess.run(
+            ["bash", "-n"], input=block, capture_output=True, text=True, timeout=30, check=False
+        )
+        assert result.returncode == 0, f"{result.stderr}\n{block}"

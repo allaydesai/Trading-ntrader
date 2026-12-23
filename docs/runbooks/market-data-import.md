@@ -23,12 +23,21 @@ root, `GLIBC_TUNABLES=glibc.rtld.execstack=2`, `uv` from `PATH`, log in
 
 It waits, then prints peak memory (`Memory peak:`, or `n/a` on a systemd too old to report it
 with `--wait`) and wall time, and exits
-with the import's status: `0` ok, `1` partial, `2` fatal, `137` killed at the memory cap
-(`systemd-run` itself reports that kill as `1`, so the wrapper remaps it).
+with the import's status: `0` ok, `1` partial, `2` fatal, `137` killed at the memory cap, `125`
+the unit never started (`systemd-run` reports both of those as `1`, the same as a partial
+import, so the wrapper remaps them).
+
+The unit does not inherit your shell's environment. The settings that choose the target
+(`DATABASE_URL`, `CATALOG_BASE_PATH`, `DEFAULT_CATALOG_NAME`, ... the full list is in `--help`)
+are forwarded by name when set, so the import writes where your backup looked, and the
+`target:` line says which; everything else comes from `<workdir>/.env`. Pass an extra variable
+as `--env NAME` (secret-looking names must be given this way, never as `NAME=VALUE`).
 
 - **`--user` (default)**: a unit under your own user manager. Needs no privileges; use it.
 - **`--system`**: `sudo -n systemd-run --uid=<you> --gid=<your group>`, for a host with no user
-  manager (no login session or linger). It needs a passwordless sudo rule for `systemd-run`,
+  manager (no login session or linger). sudo resets the environment, so it cannot forward the
+  settings above and refuses to start while any is set: unset them and let `<workdir>/.env`
+  decide. It needs a passwordless sudo rule for `systemd-run`,
   and such a rule is root-equivalent: `systemd-run` can start any unit, and a `*` in the rule
   does not pin `--uid`. Add one only where that user already has full sudo.
 
@@ -47,32 +56,67 @@ for the other sessions. Do not start a second capped import beside a running one
 
 ## 3. Backup (before a rebuild)
 
-A rebuild deletes and rewrites each series, so copy first, **on disk, never `/tmp`**:
+A rebuild deletes and rewrites each series, so snapshot first: **on disk, never `/tmp`**, and
+a new directory every time (`mkdir` without `-p` refuses an existing snapshot, so a second
+backup after a failed import cannot be mixed into the first). Save each block as a file and run
+it with `bash`: `set -e` is silently off inside a pasted `&&`/`||` list.
 
 ```bash
-CATALOG=firstrate-etf
+# backup.sh   run: CATALOG=firstrate-etf BACKUP_ROOT=/path/on/disk BAR_SPEC=1-MINUTE-LAST bash backup.sh
+# BAR_SPEC is what the import rewrites: 5-MINUTE-LAST, ..., 1-MINUTE-MID (fx), or '*' for a run
+# with no --timeframe (every series of the catalog).
+set -euo pipefail
+: "${CATALOG:?}" "${BACKUP_ROOT:?}" "${BAR_SPEC:?}" "${DATABASE_URL:?}"
 CATALOG_DIR="${CATALOG_BASE_PATH:-./data/catalogs}/$CATALOG"
-BACKUP="$BACKUP_ROOT/$CATALOG-1min-$(date -u +%F)"      # BACKUP_ROOT: a directory on disk
-mkdir -p "$BACKUP/data/bar"
-cp -a "$CATALOG_DIR"/data/bar/*-1-MINUTE-LAST-EXTERNAL "$BACKUP/data/bar/"   # the bar dirs you rebuild
-psql "$DATABASE_URL" -c "\copy (SELECT * FROM catalog_instruments WHERE catalog_name = '$CATALOG') TO '$BACKUP/catalog_instruments.csv' CSV HEADER"
-du -sh "$BACKUP"; wc -l "$BACKUP/catalog_instruments.csv"
+BACKUP="$BACKUP_ROOT/$CATALOG-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$BACKUP_ROOT"
+mkdir "$BACKUP"                                   # no -p: an existing snapshot is an error
+mkdir "$BACKUP/data" "$BACKUP/data/bar"
+cp -a "$CATALOG_DIR"/data/bar/*-$BAR_SPEC-EXTERNAL "$BACKUP/data/bar/"
+for t in catalog_instruments catalog_dividends catalog_stock_splits; do
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -c "\copy (SELECT * FROM $t WHERE catalog_name = '$CATALOG') TO '$BACKUP/$t.csv' CSV HEADER"
+done
+du -sh "$BACKUP"; wc -l "$BACKUP"/*.csv; echo "snapshot: $BACKUP"
 ```
 
 `catalog_instruments` is the gatekeeper for what counts as imported, so the bars and their rows
-must be restored together. Nothing references the table by foreign key.
+are restored together, and `BAR_SPEC` must cover every timeframe the import rewrites (the rows
+carry all of them). The import also replaces the catalog's dividend and split rows when it
+discovers supplementary files, hence the other two tables. None of the three is the target of
+a foreign key.
 
-**Rollback** (first make sure the import is gone: `systemctl --user list-units 'ntrader-import-*'`;
-the globs are the ones the backup used):
+**Rollback.** First make sure the import is gone: `systemctl --user is-active <unit>` with the
+unit name the wrapper printed (`sudo systemctl is-active <unit>` for `--system`) must not say
+`active`. The restore validates the snapshot, stages every copy beside the live directories,
+and only then swaps them and the rows:
 
 ```bash
-rm -rf "$CATALOG_DIR"/data/bar/*-1-MINUTE-LAST-EXTERNAL
-cp -a "$BACKUP"/data/bar/. "$CATALOG_DIR"/data/bar/
+# rollback.sh   run: CATALOG=firstrate-etf BACKUP=<the snapshot line> bash rollback.sh
+set -euo pipefail
+: "${CATALOG:?}" "${BACKUP:?}" "${DATABASE_URL:?}"
+CATALOG_DIR="${CATALOG_BASE_PATH:-./data/catalogs}/$CATALOG"
+shopt -s nullglob
+dirs=("$BACKUP"/data/bar/*/)
+((${#dirs[@]})) || { echo "no series in $BACKUP" >&2; exit 1; }
+for t in catalog_instruments catalog_dividends catalog_stock_splits; do
+  test -s "$BACKUP/$t.csv"                         # a mistyped BACKUP stops here
+done
+cd "$CATALOG_DIR/data/bar"
+for d in "${dirs[@]}"; do n=$(basename "$d"); rm -rf "$n.restore"; cp -a "$d" "$n.restore"; done
+for d in "${dirs[@]}"; do n=$(basename "$d"); rm -rf "$n"; mv "$n.restore" "$n"; done
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction <<SQL
-DELETE FROM catalog_instruments WHERE catalog_name = '$CATALOG';
-\copy catalog_instruments FROM '$BACKUP/catalog_instruments.csv' CSV HEADER
+DELETE FROM catalog_instruments  WHERE catalog_name = '$CATALOG';
+DELETE FROM catalog_dividends    WHERE catalog_name = '$CATALOG';
+DELETE FROM catalog_stock_splits WHERE catalog_name = '$CATALOG';
+\copy catalog_instruments  FROM '$BACKUP/catalog_instruments.csv'  CSV HEADER
+\copy catalog_dividends    FROM '$BACKUP/catalog_dividends.csv'    CSV HEADER
+\copy catalog_stock_splits FROM '$BACKUP/catalog_stock_splits.csv' CSV HEADER
 SQL
 ```
+
+A series the import created that the snapshot does not hold is not removed; delete it by hand.
+Then run section 4 on a restored series.
 
 ## 4. Verify from the Parquet footers
 
