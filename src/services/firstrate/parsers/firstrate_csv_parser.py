@@ -97,12 +97,13 @@ class _Rows:
     lines: list[int]
 
 
-def _read_rows(file_path: Path, chunk_rows: int, *, warn: bool) -> Iterator[_Rows]:
-    """The file's 6-column rows, ``chunk_rows`` at a time.
+def _read_rows(file_path: Path, chunk_rows: int, *, warn: bool) -> Iterator[tuple[_Rows, bool]]:
+    """The file's 6-column rows, ``chunk_rows`` at a time, each chunk flagged if it is the last.
 
     Blank lines are skipped (``line_num`` counts the others), CR and whitespace are stripped
     from each line and field, and a line that is not exactly 6 comma-separated fields is
-    skipped (logged when ``warn``).
+    skipped (logged when ``warn``). A full chunk is handed over when the next row arrives, so
+    "last" is known exactly while only one chunk is held.
     """
     rows: list[list[str]] = []
     lines: list[int] = []
@@ -118,13 +119,13 @@ def _read_rows(file_path: Path, chunk_rows: int, *, warn: bool) -> Iterator[_Row
                 if warn:
                     logger.warning("skipping_malformed_row", line_num=line_num, columns=len(parts))
                 continue
+            if len(rows) >= chunk_rows:
+                yield _Rows(rows, lines), False
+                rows, lines = [], []
             rows.append([part.strip() for part in parts])
             lines.append(line_num)
-            if len(rows) >= chunk_rows:
-                yield _Rows(rows, lines)
-                rows, lines = [], []
     if rows:
-        yield _Rows(rows, lines)
+        yield _Rows(rows, lines), True
 
 
 @dataclass
@@ -156,7 +157,7 @@ def _scan(file_path: Path, bar_type: BarType, daily: DailyClose, chunk_rows: int
     found = _FileScan()
     newest: int | None = None
     widest = 0
-    for chunk in _read_rows(file_path, chunk_rows, warn=False):
+    for chunk, _last in _read_rows(file_path, chunk_rows, warn=False):
         for column in _PRICE_COLUMNS:
             widest = max(widest, *(_decimals(raw) for raw in {r[column] for r in chunk.rows}))
         stamps, parsed = _stamps(chunk.rows, bar_type, daily)
@@ -220,14 +221,6 @@ def _build_bars(
     return bars
 
 
-def _flag_last(chunks: Iterator[_Rows]) -> Iterator[tuple[_Rows, bool]]:
-    """``chunks`` with a flag marking the final one (read one ahead; holds two at a time)."""
-    ahead = next(chunks, None)
-    while ahead is not None:
-        current, ahead = ahead, next(chunks, None)
-        yield current, ahead is None
-
-
 def _last_per_stamp(bars: list[Bar]) -> list[Bar]:
     """``bars`` (sorted by stamp, file order within a stamp) with one bar per stamp: the last."""
     unique: list[Bar] = []
@@ -282,12 +275,15 @@ class FirstRateCsvParser(BaseParser):
         newest: int | None = None
         written: int | None = None
         dropped = repeats = 0
-        for chunk, last in _flag_last(_read_rows(file_path, self.chunk_rows, warn=True)):
+        for chunk, last in _read_rows(file_path, self.chunk_rows, warn=True):
             summary = self._validate_chunk(chunk, totals)
             stamps, parsed = _stamps(chunk.rows, bar_type, self.daily_close)
             seen = [ts for ts, ok in zip(stamps, parsed) if ok]
             newest = max([*seen, *([newest] if newest is not None else [])], default=newest)
-            merged = held + _build_bars(chunk, bar_type, precision, stamps, parsed)
+            bars = _build_bars(chunk, bar_type, precision, stamps, parsed)
+            chunk.rows.clear()  # the bars hold everything now: free the text before the write
+            chunk.lines.clear()
+            merged = held + bars
             merged.sort(key=_by_stamp)
             unique = _last_per_stamp(merged)
             repeats += len(merged) - len(unique)
@@ -302,6 +298,7 @@ class FirstRateCsvParser(BaseParser):
             ready, held = unique[:cut], unique[cut:]
             ready, behind = self._after(ready, written)
             written = ready[-1].ts_init if ready else written
+            del stamps, parsed, seen  # per-row lists: not needed while the part is written
             dropped += behind
             yield BarChunk(ready, summary[0], summary[1], behind, summary[2])
         self._log_totals(file_path, totals, repeats, dropped)
