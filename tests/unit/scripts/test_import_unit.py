@@ -4,13 +4,14 @@ The real script runs here with stub ``systemd-run``, ``sudo`` and ``uv`` binarie
 ``PATH``, so nothing starts a unit. ``--dry-run`` prints the exact ``systemd-run`` command;
 the other tests let the stub record its argv and play back a systemd-style summary.
 
-Scratch files live under the repo's gitignored ``logs/`` rather than pytest's ``tmp_path``:
-the script refuses any log path on tmpfs (``/tmp``), and ``tmp_path`` is in ``/tmp``.
+Scratch files live under the repo's gitignored ``logs/`` (or ``~/.cache``) rather than pytest's
+``tmp_path``: the script refuses any log path on tmpfs (``/tmp``), and ``tmp_path`` is in there.
 """
 
 import getpass
 import grp
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -28,7 +29,23 @@ pytestmark = [
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "scripts" / "import-unit.sh"
-SCRATCH_ROOT = REPO_ROOT / "logs" / "pytest-import-unit"
+TMPFS_PREFIXES = ("/tmp", "/var/tmp", "/dev/shm", "/run")
+
+
+def _scratch_root() -> Path:
+    """A directory the script accepts for logs, wherever the checkout lives."""
+    for base in (REPO_ROOT / "logs", Path.home() / ".cache"):
+        if not str(base).startswith(TMPFS_PREFIXES):
+            return base / "pytest-import-unit"
+    pytest.skip("no scratch location outside tmpfs", allow_module_level=True)
+
+
+SCRATCH_ROOT = _scratch_root()
+# The variables the script forwards by name, read from the script so they cannot drift.
+FORWARDED = re.findall(
+    r"\b([A-Z][A-Z0-9_]+)\b",
+    re.search(r"FORWARD_NAMES=\((.*?)\)", SCRIPT.read_text(), re.DOTALL).group(1),  # type: ignore[union-attr]
+)
 IMPORT_ARGS = ["/srv/data/etf/bars", "--format", "firstrate", "--catalog", "firstrate-etf"]
 # Not under /tmp, /var/tmp, /dev/shm or /run: dry-run never creates it.
 FAKE_HOME = "/home/import-unit-test-user"
@@ -44,6 +61,10 @@ echo "               Service runtime: 8.371s"
 echo "             CPU time consumed: 8.857s"
 echo "                   Memory peak: ${STUB_PEAK:-330M} (swap: 0B)"
 exit "${STUB_RC:-0}"
+"""
+STUB_SYSTEMD_RUN_LAUNCH_FAILURE = """#!/usr/bin/env bash
+echo "Failed to connect to user scope bus" >&2
+exit 1
 """
 STUB_SUDO = """#!/usr/bin/env bash
 echo "sudo $*" >> "$STUB_LOG"
@@ -80,7 +101,11 @@ def stubs(scratch: Path) -> Path:
 def run(
     stubs: Path, *args: str, env: dict[str, str] | None = None, path: str | None = None
 ) -> subprocess.CompletedProcess[str]:
-    base = {k: v for k, v in os.environ.items() if not k.startswith(("IMPORT_UNIT_", "XDG_"))}
+    base = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("IMPORT_UNIT_", "XDG_")) and k not in FORWARDED
+    }
     base.pop("GLIBC_TUNABLES", None)
     full_env = {
         **base,
@@ -149,7 +174,9 @@ def test_default_unit_and_log_are_on_disk_never_in_tmp(stubs: Path) -> None:
     log = f"{FAKE_HOME}/.local/state/ntrader/import-logs/{unit}.log"
     assert f"--property=StandardOutput=append:{log}" in cmd
     assert f"--property=StandardError=append:{log}" in cmd
-    assert not any(a.startswith(("/tmp", "/var/tmp", "/dev/shm")) for a in cmd)
+    log_args = [a for a in cmd if a.startswith("--property=Standard")]
+    assert len(log_args) == 2
+    assert not any(a.split("append:")[1].startswith(TMPFS_PREFIXES) for a in log_args)
 
 
 def test_default_log_follows_xdg_state_home(stubs: Path) -> None:
@@ -318,3 +345,69 @@ def test_shellcheck_is_clean_when_installed() -> None:
         [shellcheck, "-x", str(SCRIPT)], capture_output=True, text=True, timeout=60, check=False
     )
     assert result.returncode == 0, result.stdout
+
+
+def test_selection_variables_are_forwarded_by_name_never_by_value(stubs: Path) -> None:
+    env = {"DATABASE_URL": "postgresql://u:s3cret@db/x", "CATALOG_BASE_PATH": "/data/cats"}
+    result = run(stubs, "--dry-run", "--", *IMPORT_ARGS, env=env)
+
+    assert result.returncode == 0, result.stderr
+    cmd = shlex.split(result.stdout.strip().splitlines()[-1])
+    assert "--setenv=DATABASE_URL" in cmd
+    assert "--setenv=CATALOG_BASE_PATH" in cmd
+    assert "s3cret" not in result.stdout + result.stderr
+    assert not any(a.startswith("--setenv=FMP_API_KEY") for a in cmd)
+
+
+def test_every_forwarded_name_is_a_setting_the_code_reads() -> None:
+    sources = "\n".join(p.read_text() for p in (REPO_ROOT / "src").rglob("*.py")).lower()
+
+    assert FORWARDED
+    for name in FORWARDED:
+        assert name.lower() in sources, name
+
+
+def test_system_mode_refuses_when_a_selection_variable_cannot_be_forwarded(stubs: Path) -> None:
+    result = run(
+        stubs, "--dry-run", "--system", "--", *IMPORT_ARGS, env={"CATALOG_BASE_PATH": "/data/cats"}
+    )
+
+    assert result.returncode == 2
+    assert "CATALOG_BASE_PATH" in result.stderr and "--system" in result.stderr
+
+
+def test_env_secrets_are_taken_by_name_so_they_stay_off_the_command_line(stubs: Path) -> None:
+    refused = run(stubs, "--dry-run", "--env", "MY_API_KEY=hunter2", "--", "x")
+    assert refused.returncode == 2
+    assert "secret" in refused.stderr and "hunter2" not in refused.stdout + refused.stderr
+
+    unset = run(stubs, "--dry-run", "--env", "MY_API_KEY", "--", "x")
+    assert unset.returncode == 2 and "not set" in unset.stderr
+
+    by_name = run(
+        stubs, "--dry-run", "--env", "MY_API_KEY", "--", "x", env={"MY_API_KEY": "hunter2"}
+    )
+    assert by_name.returncode == 0
+    assert "--setenv=MY_API_KEY " in by_name.stdout and "hunter2" not in by_name.stdout
+
+
+def test_a_log_on_a_memory_backed_filesystem_is_refused_wherever_it_is_mounted(
+    stubs: Path, scratch: Path
+) -> None:
+    (stubs / "stat").write_text("#!/usr/bin/env bash\necho tmpfs\n")
+    (stubs / "stat").chmod(0o755)
+    result = run(stubs, "--dry-run", "--log", str(scratch / "deep" / "x.log"), "--", "x")
+
+    assert result.returncode == 2
+    assert "memory-backed" in result.stderr
+
+
+def test_a_runner_that_cannot_start_the_unit_is_not_mistaken_for_a_partial_import(
+    stubs: Path, scratch: Path
+) -> None:
+    (stubs / "systemd-run").write_text(STUB_SYSTEMD_RUN_LAUNCH_FAILURE)
+    result = run(stubs, "--log", str(scratch / "i.log"), "--", "x")
+
+    assert result.returncode == 125
+    assert "could not start the unit" in result.stderr
+    assert "Failed to connect" in result.stderr

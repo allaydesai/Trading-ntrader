@@ -15,6 +15,14 @@ REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 # shellcheck source=scripts/glibc_env.sh
 source "$SCRIPT_DIR/glibc_env.sh"
 
+# Target-selection settings the import reads (src/config.py, src/services/data_catalog.py).
+FORWARD_NAMES=(
+  DATABASE_URL CATALOG_BASE_PATH DEFAULT_CATALOG_NAME NAUTILUS_PATH ENV
+  FMP_API_KEY FMP_BASE_URL
+  FIRSTRATE_SOURCE_PATH FIRSTRATE_CATALOG_NAME
+  FIRSTRATE_VENUE_OVERRIDES_PATH FIRSTRATE_VENUE_EXCLUSIONS_PATH
+)
+
 usage() {
   cat <<'EOF'
 Usage: scripts/import-unit.sh [options] [--] <import arguments...>
@@ -31,13 +39,24 @@ Wrapper options (must come before `--`) and their environment variables:
                                                                          i.e. ~/.local/state/...; /tmp, /var/tmp, /dev/shm, /run refused)
   --workdir DIR       working directory          IMPORT_UNIT_WORKDIR     (default: the repo root)
   --uv PATH           uv binary                  IMPORT_UNIT_UV          (default: `command -v uv`)
-  --env NAME=VALUE    extra unit environment variable (repeatable)
+  --env NAME[=VALUE]  extra unit environment variable (repeatable). A secret-looking name (KEY,
+                      SECRET, TOKEN, PASSWORD, URL...) is taken as NAME alone, with the value read
+                      from your environment, so it never lands on a command line (--user only)
   --system            run as a system unit: `sudo -n systemd-run --uid=<you> --gid=<your group>`
                       (needs passwordless sudo for systemd-run; see the runbook for the caveat)
   --dry-run           print the exact systemd-run command and exit; runs nothing
   -h, --help          this text
 
 SIZE is bytes with an optional K, M, G or T suffix, a percentage, or `infinity`.
+
+The unit does not inherit your shell's environment. These variables are forwarded by name
+when they are set, so the import targets the database and catalog your shell does:
+EOF
+  printf '%s\n' "${FORWARD_NAMES[*]}" | fold -s -w 88 | sed 's/^/  /;s/ *$//'
+  cat <<'EOF'
+Everything else, and anything unset, comes from <workdir>/.env as for a plain run. --system
+cannot forward them (sudo resets the environment) and refuses to start while any is set.
+
 The wrapper's --dry-run is not the importer's: put the importer's own flags after `--`.
 
 Examples:
@@ -55,8 +74,9 @@ Examples:
   # System unit run through sudo:
   scripts/import-unit.sh --system -- /data/bars --format firstrate --catalog firstrate-etf
 
-Exit status: the import's own (0 ok, 1 partial, 2 fatal), except 137 when the unit was killed at the memory cap,
-or 2 for a usage error and 127 for a missing tool.
+Exit status: the import's own (0 ok, 1 partial, 2 fatal), except 137 when the unit was killed
+at the memory cap and 125 when the unit could not be started; 2 for a usage error and 127 for a
+missing tool.
 EOF
 }
 
@@ -107,8 +127,29 @@ size_re='^([0-9]+[KMGT]?|[0-9]+%|infinity)$'
 [[ "$memory_max" =~ $size_re ]] || die "invalid --memory-max '$memory_max' (e.g. 2G, 1500M, 50%)"
 [[ "$swap_max" =~ $size_re ]] || die "invalid --swap-max '$swap_max' (e.g. 0, 512M)"
 [[ "$unit" =~ ^[A-Za-z0-9:_.-]{1,200}$ ]] || die "invalid --unit '$unit' (letters, digits, : _ . - only)"
+secret_re='KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|URL|DSN'
 for kv in "${extra_env[@]+"${extra_env[@]}"}"; do
-  [[ "$kv" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || die "invalid --env '$kv' (expected NAME=VALUE)"
+  [[ "$kv" =~ ^[A-Za-z_][A-Za-z0-9_]*(=.*)?$ ]] || die "invalid --env '$kv' (expected NAME or NAME=VALUE)"
+  name="${kv%%=*}"
+  if [[ "$kv" == *=* && "${name^^}" =~ $secret_re ]]; then
+    die "--env $name=... would put a secret on the command line; pass --env $name and export it"
+  fi
+  if [[ "$kv" != *=* ]]; then
+    ((system_mode == 0)) || die "--env $name (no value) cannot be forwarded with --system; give NAME=VALUE or use --user"
+    [[ -n "${!name:-}" ]] || die "--env $name: $name is not set in your environment"
+  fi
+done
+
+# The unit starts from the service manager's environment. Forward the settings that choose
+# the database and catalog by name (the value never appears on a command line); under sudo
+# they cannot be forwarded, and silently importing into another target is worse than refusing.
+forwarded_names=()
+for name in "${FORWARD_NAMES[@]}"; do
+  [[ -n "${!name:-}" ]] || continue
+  if ((system_mode)); then
+    die "$name is set in your environment, which --system cannot forward; unset it (the unit reads <workdir>/.env) or use --user"
+  fi
+  forwarded_names+=("$name")
 done
 
 if [[ -z "$log" ]]; then
@@ -118,6 +159,12 @@ log="$(realpath -m -- "$log")"
 case "$log" in
   /tmp | /tmp/* | /var/tmp | /var/tmp/* | /dev/shm | /dev/shm/* | /run | /run/*)
     die "log path $log is on tmpfs; pick a path on disk (--log FILE)" ;;
+esac
+# Refuse memory-backed filesystems wherever they are mounted, judged by the nearest existing parent.
+probe="$log"
+until [[ -e "$probe" ]]; do probe="$(dirname -- "$probe")"; done
+case "$(stat -f -c %T -- "$probe" 2>/dev/null || true)" in
+  tmpfs | ramfs) die "log path $log is on a memory-backed filesystem; pick a path on disk (--log FILE)" ;;
 esac
 workdir="$(realpath -m -- "$workdir")"
 
@@ -146,6 +193,9 @@ cmd=(
   "--property=StandardError=append:$log"
   "--setenv=GLIBC_TUNABLES=${GLIBC_TUNABLES:-glibc.rtld.execstack=2}"
 )
+for name in "${forwarded_names[@]+"${forwarded_names[@]}"}"; do
+  cmd+=("--setenv=$name")
+done
 for kv in "${extra_env[@]+"${extra_env[@]}"}"; do
   cmd+=("--setenv=$kv")
 done
@@ -169,12 +219,21 @@ mem_available_mib="$(awk '/^MemAvailable:/ {printf "%d", $2 / 1024}' /proc/memin
 psi_some="$(awk '/^some/ {print $2}' /proc/pressure/memory 2>/dev/null || true)"
 printf 'unit:      %s  (MemoryMax=%s, MemorySwapMax=%s)\n' "$unit" "$memory_max" "$swap_max"
 printf 'log:       %s\nfollow:    tail -f %q\n' "$log" "$log"
+printf 'target:    %s from your shell; the rest from %s/.env\n' \
+  "${forwarded_names[*]:-nothing}" "$workdir"
 printf 'headroom:  MemAvailable=%s MiB, memory pressure %s\n' "${mem_available_mib:-n/a}" "${psi_some:-n/a}"
 
 start="$(date +%s)"
 rc=0
 out="$("${cmd[@]}" 2>&1)" || rc=$?
 wall=$(($(date +%s) - start))
+
+# No "Running as unit" line: the runner failed before a unit existed (no user manager, sudo
+# refused, unit name taken), which says nothing about the import.
+if ((rc != 0)) && ! grep -q 'Running as unit' <<<"$out"; then
+  printf 'import-unit: could not start the unit (%s):\n%s\n' "$unit" "$out" >&2
+  exit 125
+fi
 
 # systemd-run reports a unit the kernel killed at MemoryMax as exit 1, which an import also
 # uses for "partial". Give the kill its own status.
