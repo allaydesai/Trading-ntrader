@@ -25,6 +25,10 @@ AI agent implementation reference docs (progressive disclosure by topic):
 
 Auto-generated implementation rules: [`_bmad-output/project-context.md`](../_bmad-output/project-context.md)
 
+## Runbooks
+
+- [Market-data import](runbooks/market-data-import.md) — memory-capped imports (`scripts/import-unit.sh`), backup and rollback, Parquet footer checks, re-runs after close-stamping
+
 ## Product
 
 - [PRD](product/PRD.md) — Product requirements (all implemented features, objectives, vNext)
