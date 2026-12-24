@@ -68,7 +68,7 @@ FUNCTION_CAP = 50
 #: ceiling it may not cross. To exceed a cap deliberately, add the entry with
 #: a one-line reason in the same commit (CLAUDE.md's disclose-and-record step).
 FILE_ALLOWLIST: dict[str, int] = {
-    "src/core/backtest_runner.py": 952,
+    "src/core/backtest_runner.py": 916,
     "src/services/data_catalog.py": 635,
     "src/api/ui/backtests.py": 524,
 }
@@ -130,11 +130,10 @@ SIZE_BASELINE: dict[str, int] = {
     # Slippage drag, 277 -> 272: `_make_fee_model` delegates to `IBKRCommissionModel.from_settings`.
     # Riptide, 272 -> 274: `bind_fill_model` registers a gap-aware model (single and multi).
     # Random-entry baseline, 273 -> 263: trade capture moved out (`_save_trades`), baseline saved.
-    "src/core/backtest_orchestrator.py::BacktestOrchestrator": 263,
-    "src/core/backtest_runner.py::MinimalBacktestRunner": 891,
+    "src/core/backtest_orchestrator.py::BacktestOrchestrator": 262,
+    "src/core/backtest_runner.py::MinimalBacktestRunner": 840,
     "src/core/backtest_runner.py::MinimalBacktestRunner._extract_results": 111,
-    "src/core/backtest_runner.py::MinimalBacktestRunner._persist_backtest_results": 95,
-    "src/core/backtest_runner.py::MinimalBacktestRunner.run_backtest_with_catalog_data": 118,
+    "src/core/backtest_runner.py::MinimalBacktestRunner.run_backtest_with_catalog_data": 116,
     "src/core/backtest_runner.py::MinimalBacktestRunner.run_backtest_with_database": 72,
     "src/core/backtest_runner.py::MinimalBacktestRunner.run_backtest_with_strategy_type": 70,
     "src/core/backtest_runner.py::MinimalBacktestRunner.run_from_config_object": 103,

@@ -146,7 +146,8 @@ async def test_execute_passes_the_reproduced_run_through(service):
 
     with (
         patch.object(orchestrator, "_setup_engine", side_effect=setup),
-        patch.object(orchestrator, "_create_strategy", return_value=MagicMock()),
+        # spec=[]: a strategy without the optional trade-annotation port
+        patch.object(orchestrator, "_create_strategy", return_value=MagicMock(spec=[])),
         patch.object(orchestrator, "_make_extractor", return_value=MagicMock()),
         patch.object(orchestrator, "_extract_results", return_value=MagicMock()),
         patch.object(orchestrator, "_persist_results", new_callable=AsyncMock) as persist,
