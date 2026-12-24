@@ -107,6 +107,8 @@ for timers, time-of-day cutoffs, session windows and mixed timeframes).
     only the span the new bars cover (their first to last close), so it suits a partial update
     of a close-stamped series, not a rebuild; `skip` (the default) keeps the old series and
     `merge` would mix conventions.
+  - Run large rebuilds capped, with a backup and footer checks:
+    [`docs/runbooks/market-data-import.md`](../runbooks/market-data-import.md).
   - Edge case: the classifier cannot tell an open-stamped series from a close-stamped one
     when the source file now ends exactly one bar earlier than the stored series (the new
     last close equals the old last open). Check a rebuilt catalog's stamps (an ETF 1-minute

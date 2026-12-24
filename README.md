@@ -207,6 +207,8 @@ Key options:
 
 Exit codes: `0` success · `1` partial (some bar files failed) · `2` fatal (bad path, DB not configured, missing profiles). Supplementary (dividend/split) failures are reported but never change the exit code.
 
+**Large imports** (1-minute series, whole-catalog rebuilds): run them through `scripts/import-unit.sh -- <import arguments>`, which caps the process in a transient systemd unit (`MemoryMax=2G`, no swap, log on disk) and prints peak memory and wall time. Backup, rollback, headroom and verification steps are in the [market-data import runbook](docs/runbooks/market-data-import.md).
+
 **Stocks and ETFs** (`--asset-class etf|stock`) are streamed too: a file is read in 250k-row
 chunks and written as one Parquet part per chunk (a 4.6M-row 1-minute series is ~19 parts), so
 an import stays well under 1 GB of RAM whatever the file size. Every price of a file is stored

@@ -107,6 +107,7 @@ unformatted (stage it in full or set the WIP aside).
 
 - `docs/agent/architecture.md`: source tree, data flow, index of the rest
 - `docs/agent/guard-lists.md`: hand-maintained guard lists and membership-pinned constants
+- `docs/runbooks/market-data-import.md`: capped large imports (`scripts/import-unit.sh`), backup/rollback, footer checks
 - `docs/agent/code-review.md`: what review treats as blocking, the high-risk invariants, and what
   to ignore
 - `docs/agent/nautilus.md`, `data-pipeline.md`, `web-ui.md`, `persistence.md`, `testing.md`,
