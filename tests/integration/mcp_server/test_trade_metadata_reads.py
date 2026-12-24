@@ -280,3 +280,20 @@ def test_the_export_does_not_read_trades_before_checking_the_budget(
         s for s in statements if "FROM trades" in s and "octet_length" not in s.lower()
     ]
     assert selects_of_trades == [], "trade rows were read before the budget was checked"
+
+
+def test_check_runs_metadata_refuses_an_oversized_run_and_ignores_unknown_ones(
+    mixed_run, monkeypatch
+):
+    from uuid import uuid4
+
+    from src.mcp_server import export
+    from src.mcp_server.errors import ToolFailure
+
+    export.check_runs_metadata([mixed_run])  # well under the cap
+    export.check_runs_metadata([str(uuid4())])  # a run that does not exist adds nothing
+
+    monkeypatch.setattr(export, "MAX_EXPORT_METADATA_BYTES", 10)
+    with pytest.raises(ToolFailure) as caught:
+        export.check_runs_metadata([mixed_run])
+    assert caught.value.code == "export_too_large"

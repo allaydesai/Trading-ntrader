@@ -80,6 +80,8 @@ successful run with trades missing.
   `MAX_EXPORT_METADATA_BYTES` (32 MiB, measured with `octet_length`), checked in SQL before any
   trade row is loaded; export fewer runs per call, or page one run with `get_trades` (500 rows a
   page).
+- A paper-session export that also exports its compare-to run checks that run's budget
+  (`check_runs_metadata`) before writing any session file, so a refusal leaves nothing behind.
 - `Trade.trade_metadata` is a *deferred* column: every read that eager-loads a run's trades
   (`get_run`, comparisons, the web UI) skips the field. Only `get_trades` (`undefer`) and the
   export select it.

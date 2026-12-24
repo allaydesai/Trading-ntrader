@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone, tzinfo
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -415,3 +416,63 @@ class TestPortPresence:
 
     def test_a_missing_attribute_is_a_strategy_without_the_port(self):
         assert collect_annotations([object()]) == {}
+
+
+class TestBrokenPorts:
+    """A malformed strategy must fail the run with a storage-safe error, never pass silently."""
+
+    def test_a_property_that_raises_attribute_error_is_not_a_missing_port(self):
+        class Uninitialised:
+            @property
+            def trade_annotations(self):
+                return self._recorder.snapshot  # _recorder was never set: AttributeError
+
+        with pytest.raises(AnnotationError, match="Uninitialised.*AttributeError"):
+            collect_annotations([Uninitialised()])
+
+    def test_a_snapshot_whose_iteration_raises_is_refused_and_storage_safe(self):
+        class Lazy(Mapping):
+            def __getitem__(self, key):
+                raise KeyError(key)
+
+            def __iter__(self):
+                raise RuntimeError("bad\x00text")
+
+            def __len__(self):
+                return 1
+
+        with pytest.raises(AnnotationError) as caught:
+            collect_annotations([_Strategy(Lazy())])
+        assert "RuntimeError" in str(caught.value)
+        assert str(caught.value).isascii() and "\x00" not in str(caught.value)
+
+    def test_an_annotation_that_cannot_be_read_is_refused_with_its_order_id(self):
+        class Lazy(Mapping):
+            def __getitem__(self, key):
+                raise KeyError(key)
+
+            def __iter__(self):
+                raise RuntimeError("boom\x00")
+
+            def __len__(self):
+                return 1
+
+        with pytest.raises(AnnotationError, match=r"O-1.*RuntimeError") as caught:
+            collect_annotations([_Strategy({"O-1": Lazy()})])
+        assert "\x00" not in str(caught.value)
+
+    def test_a_recorder_attribute_shadowing_the_method_is_refused(self):
+        class Shadow:
+            def __init__(self):
+                self.trade_annotations = TradeAnnotations()
+
+        with pytest.raises(AnnotationError, match="Shadow.*method"):
+            collect_annotations([Shadow()])
+
+
+class TestBoundedEscaping:
+    def test_a_huge_key_is_not_escaped_in_full_to_build_the_message(self):
+        key = "\U0001f600" * 1_000_000
+        with pytest.raises(AnnotationError) as caught:
+            normalize_metadata({key: 1})
+        assert len(str(caught.value)) < 600

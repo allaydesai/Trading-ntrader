@@ -14,6 +14,7 @@ The module imports nothing from Nautilus, so it is unit-testable and safe in any
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import math
 from collections.abc import Iterable, Mapping
@@ -67,9 +68,12 @@ class TradeAnnotationSource(Protocol):
 
 
 def _escape(text: str) -> str:
-    """``ascii()``-style escaping without the quotes, shortened: always safe to store."""
-    escaped = ascii(text)[1:-1]
-    if len(escaped) > _MAX_SEGMENT_CHARS:
+    """``ascii()``-style escaping without the quotes, shortened: always safe to store.
+
+    Only a bounded prefix is escaped, so an enormous key never costs memory just to name it.
+    """
+    escaped = ascii(text[: _MAX_SEGMENT_CHARS + 1])[1:-1]
+    if len(text) > _MAX_SEGMENT_CHARS or len(escaped) > _MAX_SEGMENT_CHARS:
         escaped = escaped[:_MAX_SEGMENT_CHARS] + "..."
     return escaped
 
@@ -229,7 +233,14 @@ def normalize_metadata(value: Mapping[str, Any], *, path: Path = ()) -> dict[str
     """The JSON-storable form of an annotation, or ``AnnotationError`` naming the key path."""
     if not isinstance(value, Mapping):
         _fail(path, f"annotation must be a mapping, got {type(value).__name__}")
-    result = _walk(value, path, 1, _Budget(), set())
+    try:
+        result = _walk(value, path, 1, _Budget(), set())
+    except AnnotationError:
+        raise
+    except Exception as exc:  # a lazy mapping or a odd subclass that raises while it is read
+        raise AnnotationError(
+            f"{render_path(path)}: value could not be read ({type(exc).__name__}: {exc})"
+        ) from exc
     assert isinstance(result, dict)
     return result
 
@@ -272,30 +283,35 @@ class TradeAnnotations:
         return copy.deepcopy(self._items)
 
 
-def _snapshot_of(strategy: object) -> Mapping[Any, Any]:
-    """What a strategy's port returns, or an ``AnnotationError`` saying how it is wrong."""
+def _snapshot_of(strategy: object) -> list[tuple[Any, Any]]:
+    """What a strategy's port returns as ``(order id, metadata)`` pairs, or an
+    ``AnnotationError`` saying how it is wrong.
+
+    Presence is decided statically, so a property that raises ``AttributeError`` is a broken
+    port, not a missing one; every failure while resolving, calling or reading the snapshot is
+    reported as an ``AnnotationError`` (storage-safe) so it fails the run.
+    """
     label = type(strategy).__name__
-    port = getattr(strategy, "trade_annotations", _MISSING)
-    if port is _MISSING:
-        return {}  # the strategy does not implement the optional port
-    if not callable(port):
-        raise AnnotationError(f"{label}.trade_annotations must be a method returning a mapping")
+    if inspect.getattr_static(strategy, "trade_annotations", _MISSING) is _MISSING:
+        return []  # the strategy does not implement the optional port
     try:
+        port = getattr(strategy, "trade_annotations")
+        if not callable(port):
+            raise AnnotationError(f"{label}.trade_annotations must be a method returning a mapping")
         snapshot = port()
+        if snapshot is None:
+            return []
+        if not isinstance(snapshot, Mapping):
+            raise AnnotationError(
+                f"{label}.trade_annotations() must return a mapping, got {type(snapshot).__name__}"
+            )
+        return list(snapshot.items())
     except AnnotationError:
         raise
     except Exception as exc:
-        detail = _escape(str(exc))
         raise AnnotationError(
-            f"{label}.trade_annotations() raised {type(exc).__name__}: {detail}"
+            f"{label}.trade_annotations() raised {type(exc).__name__}: {exc}"
         ) from exc
-    if snapshot is None:
-        return {}
-    if not isinstance(snapshot, Mapping):
-        raise AnnotationError(
-            f"{label}.trade_annotations() must return a mapping, got {type(snapshot).__name__}"
-        )
-    return snapshot
 
 
 def collect_annotations(strategies: Iterable[object]) -> dict[str, dict[str, Any]]:
@@ -307,7 +323,7 @@ def collect_annotations(strategies: Iterable[object]) -> dict[str, dict[str, Any
     """
     merged: dict[str, dict[str, Any]] = {}
     for strategy in strategies:
-        for key, metadata in _snapshot_of(strategy).items():
+        for key, metadata in _snapshot_of(strategy):
             order_id = validate_order_id(key)
             if order_id in merged:
                 raise AnnotationError(

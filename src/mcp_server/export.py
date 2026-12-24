@@ -237,6 +237,22 @@ def _check_export_metadata(session: Any, run_pks: list[int]) -> None:
     check_metadata_budget(0, int(size or 0))
 
 
+def check_runs_metadata(run_ids: list[str]) -> None:
+    """Refuse (``export_too_large``) before anything is written if these runs' metadata is too big.
+
+    For exports made of several steps (a paper session also exports its compare-to run): call
+    it first, so a refusal cannot leave the earlier steps' files behind.
+    """
+    with get_sync_session() as session:
+        pks = list(
+            session.scalars(
+                select(BacktestRun.id).where(BacktestRun.run_id.in_([UUID(r) for r in run_ids]))
+            )
+        )
+        if pks:
+            _check_export_metadata(session, pks)
+
+
 def _run_trades(session: Any, run_pk: int) -> list[dict[str, Any]]:
     """A run's trades in entry order. Metadata is read as text and kept as compact JSON text,
     so the export never holds the parsed objects, and rows stream from the database."""

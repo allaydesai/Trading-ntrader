@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from alembic import command
 
 PREVIOUS_HEAD = "5b2e8d1c7a94"
+THIS_REVISION = "e4a1b7c3d9f2"  # pinned, so a later migration does not move these steps
 
 _RUN = (
     "INSERT INTO backtest_runs (run_id, strategy_name, strategy_type, instrument_symbol, "
@@ -112,20 +113,20 @@ def main() -> int:
                     conn.execute(text(_OLD_TRADE), {"run": run_id, "tid": tid, "oid": tid})
             before = _describe(engine)
 
-            command.upgrade(config, "head")
+            command.upgrade(config, THIS_REVISION)
             upgraded = _describe(engine)
             _insert_new_rows(engine, run_id)
             after_inserts = _describe(engine)
 
-            command.downgrade(config, "-1")
+            command.downgrade(config, PREVIOUS_HEAD)
             downgraded = _describe(engine)
 
             # A schema that already has the column (built from the models) must still upgrade.
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE trades ADD COLUMN trade_metadata JSONB"))
-            command.upgrade(config, "head")
+            command.upgrade(config, THIS_REVISION)
             over_existing = _describe(engine)
-            command.downgrade(config, "-1")
+            command.downgrade(config, PREVIOUS_HEAD)
         finally:
             engine.dispose()
         print(

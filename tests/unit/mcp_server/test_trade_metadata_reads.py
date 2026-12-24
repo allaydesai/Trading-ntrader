@@ -193,3 +193,40 @@ class TestBudget:
     def test_the_cap_is_modest_for_a_four_gigabyte_host(self):
         assert MAX_EXPORT_METADATA_BYTES <= 64 * 1024 * 1024
         assert export.MAX_EXPORT_METADATA_BYTES == MAX_EXPORT_METADATA_BYTES
+
+
+class TestPaperSessionExport:
+    """A linked run over the metadata budget must refuse before any session file is written."""
+
+    def test_nothing_is_written_when_the_linked_run_is_too_big(self, vault, monkeypatch):
+        from contextlib import contextmanager
+
+        from src.mcp_server.paper import record
+
+        @contextmanager
+        def session():
+            yield object()
+
+        monkeypatch.setattr(record.reads, "read_only_session", session)
+        monkeypatch.setattr(record.reads, "resolve_session", lambda db, key: SimpleNamespace(id=1))
+        monkeypatch.setattr(
+            record,
+            "session_report",
+            lambda *a, **k: {"link": {"compare_to": "r-1"}, "session": {"name": "s"}},
+        )
+        monkeypatch.setattr(record, "g4_thresholds", lambda settings: None)
+        monkeypatch.setattr(record.reads, "trade_rows", lambda db, pk: [{"instrument_id": "X"}])
+
+        def too_big(run_ids):
+            raise ToolFailure("export_too_large", "too big", fix="fewer runs")
+
+        monkeypatch.setattr(record, "check_runs_metadata", too_big)
+        settings = McpSettings(_env_file=None, vault_path=vault)
+
+        with pytest.raises(ToolFailure) as caught:
+            record.export_session(
+                settings, "s", slug="paper", folder="Lab/results", overwrite=False
+            )
+
+        assert caught.value.code == "export_too_large"
+        assert list((vault / "Lab" / "results").iterdir()) == []
