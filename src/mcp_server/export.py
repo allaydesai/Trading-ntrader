@@ -14,12 +14,13 @@ import csv
 import json
 import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import Text, cast, func, select
 
 from src.db.models.backtest import BacktestRun
 from src.db.models.trade import Trade
@@ -50,6 +51,14 @@ TRADE_COLUMNS = (
     "entry_timestamp",
     "exit_timestamp",
 )
+# Backtest reads (``get_trades``, the run export) add the strategy's per-trade metadata. It is a
+# separate tuple because ``TRADE_COLUMNS`` also shapes the paper-session reads, which must keep
+# their keys.
+BACKTEST_TRADE_COLUMNS = (*TRADE_COLUMNS, "trade_metadata")
+# The most JSONB text one export may read: each annotation is capped at 16 KiB, so without a
+# bound 200 runs of trades could be pulled into memory on a 4 GB host. Checked in SQL, before
+# any trade row is loaded.
+MAX_EXPORT_METADATA_BYTES = 32 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -191,11 +200,65 @@ def git_info() -> dict[str, Any]:
     }
 
 
+def metadata_cell(value: Any) -> str:
+    """The CSV cell for a trade's metadata: compact, key-sorted JSON text, ``null`` when absent.
+
+    Text is taken as already encoded (an annotation is always an object, never a string), so
+    the loader can hold the compact text instead of the parsed object.
+    """
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def check_metadata_budget(used: int, additional: int) -> int:
+    """``used + additional`` bytes of metadata, or ``export_too_large`` past the export cap."""
+    total = used + additional
+    if total > MAX_EXPORT_METADATA_BYTES:
+        raise ToolFailure(
+            "export_too_large",
+            f"The runs' trade metadata is {total / 2**20:.0f} MiB; one export reads at most "
+            f"{MAX_EXPORT_METADATA_BYTES // 2**20} MiB.",
+            fix="Export fewer runs per call, or page one run's trades with get_trades.",
+        )
+    return total
+
+
+def _check_export_metadata(session: Any, run_pks: list[int]) -> None:
+    """Refuse an export whose metadata would not fit, before loading any trade row."""
+    size = session.scalar(
+        select(func.coalesce(func.sum(func.length(cast(Trade.trade_metadata, Text))), 0)).where(
+            Trade.backtest_run_id.in_(run_pks)
+        )
+    )
+    check_metadata_budget(0, int(size or 0))
+
+
+def _run_trades(session: Any, run_pk: int) -> list[dict[str, Any]]:
+    """A run's trades in entry order. Metadata is read as text and kept as compact JSON text,
+    so the export never holds the parsed objects, and rows stream from the database."""
+    columns = [getattr(Trade, c) for c in TRADE_COLUMNS]
+    stmt = (
+        select(*columns, cast(Trade.trade_metadata, Text).label("trade_metadata"))
+        .where(Trade.backtest_run_id == run_pk)
+        .order_by(Trade.entry_timestamp, Trade.id)
+        .execution_options(yield_per=1000)
+    )
+    trades = []
+    for row in session.execute(stmt):
+        trade = dict(row._mapping)
+        raw = trade["trade_metadata"]
+        trade["trade_metadata"] = metadata_cell(None if raw is None else json.loads(raw))
+        trades.append(trade)
+    return trades
+
+
 def load_runs(run_ids: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Runs (all columns, metrics, trade_stats) and their trades, in requested order."""
     with get_sync_session() as session:
         found = SyncBacktestRepository(session).find_by_run_ids([UUID(r) for r in run_ids])
         by_id = {str(r.run_id): r for r in found}
+        _check_export_metadata(session, [r.id for r in found])
         runs, all_trades = [], []
         for run_id in (r for r in run_ids if r in by_id):
             run = by_id[run_id]
@@ -208,10 +271,7 @@ def load_runs(run_ids: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, 
             )
             for key in ("id", "backtest_run_id", "created_at"):
                 row["metrics"].pop(key, None)
-            stmt = (
-                select(Trade).where(Trade.backtest_run_id == run.id).order_by(Trade.entry_timestamp)
-            )
-            trades = [{c: getattr(t, c) for c in TRADE_COLUMNS} for t in session.scalars(stmt)]
+            trades = _run_trades(session, run.id)
             row["trade_stats"] = trade_stats(trades, row)
             trades = futures_trade_fields(row, run.config_snapshot, trades)
             trades = fx_trade_fields(row, run.config_snapshot, trades)
@@ -224,6 +284,15 @@ def load_runs(run_ids: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, 
 
 def _tmp(path: Path) -> Path:
     return path.with_name(f".{path.name}.tmp")
+
+
+def _csv_rows(trades: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """The CSV rows one at a time (no second copy of the list), metadata as JSON text."""
+    for trade in trades:
+        row = to_jsonable({k: v for k, v in trade.items() if k != "trade_metadata"})
+        if "trade_metadata" in trade:
+            row["trade_metadata"] = metadata_cell(trade["trade_metadata"])
+        yield row
 
 
 def write_export(
@@ -264,7 +333,7 @@ def write_export(
                 columns = list(dict.fromkeys(k for t in trades for k in t))
                 writer = csv.DictWriter(handle, fieldnames=columns, restval="")
                 writer.writeheader()
-                writer.writerows(to_jsonable(trades))
+                writer.writerows(_csv_rows(trades))
             os.replace(csv_tmp, target.csv_path)
         else:
             target.csv_path.unlink(missing_ok=True)
