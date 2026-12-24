@@ -11,7 +11,7 @@ from uuid import UUID
 
 import pandas as pd
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, noload
+from sqlalchemy.orm import Session, noload, undefer
 
 from src.db.models.backtest import BacktestRun
 from src.db.models.trade import Trade
@@ -21,7 +21,7 @@ from src.mcp_server.analysis.bars import daily_closes
 from src.mcp_server.analysis.regimes import WARMUP_CALENDAR_DAYS, TradePoint, breakdown
 from src.mcp_server.analysis.series import downsample, drawdown, equity_series
 from src.mcp_server.errors import ToolFailure
-from src.mcp_server.export import TRADE_COLUMNS
+from src.mcp_server.export import BACKTEST_TRADE_COLUMNS
 from src.mcp_server.jsonable import to_jsonable
 from src.mcp_server.runs import parse_run_ids
 
@@ -60,7 +60,10 @@ def run_catalog(run: BacktestRun) -> str | None:
 
 
 def get_trades(run_id: str, offset: int, limit: int, *, max_limit: int) -> dict[str, Any]:
-    """One page of a run's trades, in entry order."""
+    """One page of a run's trades, in entry order.
+
+    Each trade carries ``trade_metadata``: the strategy's annotation object, or ``None``.
+    """
     limit = max(1, min(limit, max_limit))
     offset = max(0, offset)
     with get_sync_session() as session:
@@ -70,12 +73,13 @@ def get_trades(run_id: str, offset: int, limit: int, *, max_limit: int) -> dict[
         )
         stmt = (
             select(Trade)
+            .options(undefer(Trade.trade_metadata))
             .where(Trade.backtest_run_id == run.id)
             .order_by(Trade.entry_timestamp, Trade.id)
             .offset(offset)
             .limit(limit)
         )
-        trades = [{c: getattr(t, c) for c in TRADE_COLUMNS} for t in session.scalars(stmt)]
+        trades = [{c: getattr(t, c) for c in BACKTEST_TRADE_COLUMNS} for t in session.scalars(stmt)]
     end = offset + len(trades)
     return to_jsonable(
         {

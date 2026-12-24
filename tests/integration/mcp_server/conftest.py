@@ -142,6 +142,7 @@ def isolated_results(request, monkeypatch):
     for module in _modules_binding_sync_session():
         monkeypatch.setattr(module, "get_sync_session", sync_session)
     monkeypatch.setattr("src.core.backtest_orchestrator.get_session", async_session)
+    monkeypatch.setattr("src.core.backtest_runner.get_session", async_session)
     yield sync_maker
 
     sync_engine.dispose()

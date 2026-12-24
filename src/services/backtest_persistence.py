@@ -5,11 +5,12 @@ This module provides the business logic layer for persisting backtest results
 to the database, handling metric extraction, validation, and error scenarios.
 """
 
+import copy
 import math
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 import pandas as pd
@@ -87,6 +88,27 @@ def _optional_str(value) -> Optional[str]:
     if value is None or pd.isna(value):
         return None
     return str(value)
+
+
+def commission_from_report(commissions) -> tuple[Decimal, str]:
+    """A positions-report ``commissions`` cell as ``(amount, currency)``.
+
+    The cell is normally a list of ``Money`` (``["1.50 USD"]``); only its first entry is
+    stored. A bare string such as ``"[3.25 USD]"`` is parsed too, and an absent or empty cell
+    is ``0.00 USD``. A missing currency defaults to USD.
+    """
+    amount, currency = Decimal("0.00"), "USD"
+    if not commissions:
+        return amount, currency
+    if isinstance(commissions, list) and commissions:
+        parts = str(commissions[0]).split()
+    else:
+        parts = str(commissions).strip("[]").split()
+    if parts:
+        amount = Decimal(parts[0])
+    if len(parts) >= 2:
+        currency = parts[1]
+    return amount, currency
 
 
 class BacktestPersistenceService:
@@ -429,6 +451,7 @@ class BacktestPersistenceService:
         backtest_run_id: int,
         positions_report_df,
         usd_pnls: Mapping[str, Decimal] | None = None,
+        annotations: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> int:
         """
         Save trades from Nautilus Trader positions report to database.
@@ -441,6 +464,9 @@ class BacktestPersistenceService:
             positions_report_df: Pandas DataFrame from trader.generate_positions_report()
             usd_pnls: Each FX position's realised P&L in USD, by position id
                 (``src/core/fx_results.usd_realised_pnls``); stored for non-USD P&L
+            annotations: Validated per-trade metadata by opening order id
+                (``src/core/trade_annotations.collect_annotations``); an order with none
+                stores SQL NULL, and an annotation for an order that opened nothing is ignored
 
         Returns:
             Number of trades saved
@@ -499,30 +525,9 @@ class BacktestPersistenceService:
                 entry_timestamp = _to_utc(row["ts_opened"])
                 exit_timestamp = None if is_open else _to_utc(row["ts_closed"])
 
-                # Extract commission from commissions list
-                commission_amount = Decimal("0.00")
-                commission_currency = "USD"
-                if "commissions" in row and row["commissions"]:
-                    # commissions is a list of Money objects
-                    commissions_list = row["commissions"]
-                    if isinstance(commissions_list, list) and len(commissions_list) > 0:
-                        # Take first commission from list and convert to string
-                        comm_str = str(commissions_list[0])
-                        parts = comm_str.split()
-                        if len(parts) >= 2:
-                            commission_amount = Decimal(parts[0])
-                            commission_currency = parts[1]
-                        elif len(parts) == 1:
-                            commission_amount = Decimal(parts[0])
-                    else:
-                        # If it's not a list, try parsing as string directly
-                        commissions_str = str(commissions_list).strip("[]")
-                        parts = commissions_str.split()
-                        if len(parts) >= 2:
-                            commission_amount = Decimal(parts[0])
-                            commission_currency = parts[1]
-                        elif len(parts) == 1 and parts[0]:
-                            commission_amount = Decimal(parts[0])
+                commission_amount, commission_currency = commission_from_report(
+                    row["commissions"] if "commissions" in row else None
+                )
 
                 # Calculate holding period in seconds from duration_ns.
                 # NOTE: `if row["duration_ns"]` does NOT filter NaN — float('nan')
@@ -584,6 +589,9 @@ class BacktestPersistenceService:
                     profit_loss=profit_loss,
                     profit_pct=profit_pct,
                     holding_period_seconds=holding_period_seconds,
+                    trade_metadata=copy.deepcopy(annotations.get(trade_data.venue_order_id))
+                    if annotations
+                    else None,
                 )
 
                 trades_to_save.append(trade_db)

@@ -7,7 +7,7 @@ executions from Nautilus Trader backtests.
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
     from src.db.models.backtest import BacktestRun
@@ -22,7 +22,7 @@ from sqlalchemy import (
     String,
     func,
 )
-from sqlalchemy.dialects.postgresql import TIMESTAMP
+from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db.base import Base
@@ -57,6 +57,7 @@ class Trade(Base):
         fees_amount: Additional fees (exchange, regulatory)
         profit_loss: Realized P&L in base currency (calculated)
         profit_pct: P&L as percentage of entry value (calculated)
+        trade_metadata: Per-trade strategy metadata (JSON object), SQL NULL when absent
         holding_period_seconds: Time between entry and exit (calculated)
         entry_timestamp: When trade was entered (UTC)
         exit_timestamp: When trade was exited (UTC)
@@ -129,6 +130,17 @@ class Trade(Base):
     profit_loss: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 8), nullable=True)
     profit_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
     holding_period_seconds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+    # Per-trade strategy metadata (openspec change ``add-trade-metadata``). SQL NULL when a
+    # strategy gave none (``none_as_null``: a Python None is NULL, not JSON ``null``); ``{}``
+    # is a stored empty object. Backtest saves only; the live recorder never sets it. Not on
+    # ``TradeBase``/``TradeCreate``, so the REST trade models keep their shape.
+    # ``deferred``: a run's trades are eager-loaded by many reads (``BacktestRun.trades`` is
+    # ``selectin``) that never use the field, and an annotation can be 16 KiB. The reads that
+    # want it (``get_trades``, the run export) ask with ``undefer`` or select the column.
+    trade_metadata: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, deferred=True
+    )
 
     # Timestamps (UTC with timezone)
     entry_timestamp: Mapped[datetime] = mapped_column(

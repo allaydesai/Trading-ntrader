@@ -1,6 +1,7 @@
 """Minimal backtest engine wrapper for Nautilus Trader."""
 
 import time
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, Literal, Optional
@@ -22,6 +23,7 @@ from src.core.metrics import net_profit_factor
 from src.core.strategies.sma_crossover import SMAConfig, SMACrossover
 from src.core.strategy_factory import StrategyFactory
 from src.core.strategy_registry import StrategyRegistry
+from src.core.trade_annotations import collect_annotations
 from src.db.repositories.backtest_repository import BacktestRepository
 from src.db.session import get_session
 from src.models.backtest_request import DEFAULT_FILL_SEED
@@ -45,6 +47,78 @@ def _runtime_config_snapshot(
         "config": strategy_config,
         **(cost_snapshot(engine.cache) if engine else {}),
     }
+
+
+async def _insert_trades(
+    session: Any,
+    service: Any,
+    positions_df: Any,
+    backtest_run_id: int,
+    annotations: Mapping[str, Mapping[str, Any]] | None,
+) -> int:
+    """Save the positions report as trades inside a savepoint; returns how many were saved.
+
+    A failed flush inside ``bulk_create_trades`` poisons the session, so without the savepoint
+    the caller's commit would raise and take the run and its metrics down with it.
+    """
+    async with session.begin_nested():
+        return await service.save_trades_from_positions(
+            backtest_run_id=backtest_run_id,
+            positions_report_df=positions_df,
+            annotations=annotations,
+        )
+
+
+async def _capture_trades(
+    session: Any,
+    service: Any,
+    engine: Any,
+    backtest_run_id: int,
+    run_id: UUID,
+    annotations: Mapping[str, Mapping[str, Any]] | None,
+) -> None:
+    """Capture the run's trades, best-effort: a failure is logged and the run stays committed.
+
+    ``annotations`` were validated before this step (``collect_annotations``), so a bad
+    annotation fails the run before it gets here and is never swallowed by this handler.
+    """
+    try:
+        positions_df = engine.trader.generate_positions_report()
+        if positions_df is None or positions_df.empty:
+            logger.warning(
+                "No positions to capture - positions report empty or None", run_id=str(run_id)
+            )
+            return
+        logger.info(
+            "Positions report has data, saving trades",
+            run_id=str(run_id),
+            row_count=len(positions_df),
+        )
+        trade_count = await _insert_trades(
+            session, service, positions_df, backtest_run_id, annotations
+        )
+        logger.info("Trades captured from backtest", run_id=str(run_id), trade_count=trade_count)
+    except Exception as trade_error:
+        # Log but don't fail the backtest if trade capture fails: the run and its metrics
+        # remain committed by the caller.
+        logger.error(
+            "Failed to capture trades",
+            run_id=str(run_id),
+            error=str(trade_error),
+            error_type=type(trade_error).__name__,
+            exc_info=True,
+        )
+
+
+def _run_labels(
+    strategy_type: str, start: datetime, end: datetime
+) -> tuple[str, datetime, datetime]:
+    """The display name and timezone-aware (UTC when naive) dates a run is stored under."""
+    return (
+        strategy_type.replace("_", " ").title(),
+        start if start.tzinfo else start.replace(tzinfo=timezone.utc),
+        end if end.tzinfo else end.replace(tzinfo=timezone.utc),
+    )
 
 
 class MinimalBacktestRunner:
@@ -103,6 +177,7 @@ class MinimalBacktestRunner:
         execution_duration_seconds: Decimal,
         strategy_config: Dict[str, Any],
         reproduced_from_run_id: Optional[UUID] = None,
+        annotations: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> Optional[UUID]:
         """
         Persist backtest results to database.
@@ -117,6 +192,8 @@ class MinimalBacktestRunner:
             execution_duration_seconds: Time taken to execute
             strategy_config: Strategy configuration parameters
             reproduced_from_run_id: Optional UUID of original backtest if reproduction
+            annotations: Validated per-trade metadata by opening order id
+                (``collect_annotations``), stored with each matching trade
 
         Returns:
             UUID of created backtest run, or None if persistence fails
@@ -154,72 +231,9 @@ class MinimalBacktestRunner:
                 )
                 await store_equity_curve(session, backtest_run.id, equity_curve)
 
-                # Capture individual trades from fills report
-                try:
-                    logger.info(
-                        "Starting trade capture",
-                        run_id=str(run_id),
-                        has_engine=bool(self.engine),
-                    )
-
-                    if self.engine:
-                        # Generate positions report from Nautilus Trader
-                        logger.info(
-                            "Calling generate_positions_report",
-                            run_id=str(run_id),
-                        )
-                        positions_report_df = self.engine.trader.generate_positions_report()
-
-                        logger.info(
-                            "Positions report generated",
-                            run_id=str(run_id),
-                            report_type=type(positions_report_df).__name__,
-                            is_none=positions_report_df is None,
-                            is_empty=positions_report_df.empty
-                            if positions_report_df is not None
-                            else "N/A",
-                            row_count=len(positions_report_df)
-                            if positions_report_df is not None
-                            else 0,
-                        )
-
-                        if positions_report_df is not None and not positions_report_df.empty:
-                            logger.info(
-                                "Positions report has data, saving trades",
-                                run_id=str(run_id),
-                                columns=list(positions_report_df.columns)
-                                if hasattr(positions_report_df, "columns")
-                                else "N/A",
-                            )
-
-                            # Savepoint: a failed flush inside bulk_create_trades
-                            # poisons the session, so without this the commit below
-                            # would raise and take the run and metrics down with it.
-                            async with session.begin_nested():
-                                trade_count = await service.save_trades_from_positions(
-                                    backtest_run_id=backtest_run.id,
-                                    positions_report_df=positions_report_df,
-                                )
-
-                            logger.info(
-                                "Trades captured from backtest",
-                                run_id=str(run_id),
-                                trade_count=trade_count,
-                            )
-                        else:
-                            logger.warning(
-                                "No positions to capture - positions report empty or None",
-                                run_id=str(run_id),
-                            )
-                except Exception as trade_error:
-                    # Log but don't fail the backtest if trade capture fails —
-                    # the run and its metrics remain committed below.
-                    logger.error(
-                        "Failed to capture trades",
-                        run_id=str(run_id),
-                        error=str(trade_error),
-                        error_type=type(trade_error).__name__,
-                        exc_info=True,
+                if self.engine:
+                    await _capture_trades(
+                        session, service, self.engine, backtest_run.id, run_id, annotations
                     )
 
                 # Commit the transaction
@@ -1678,18 +1692,16 @@ class MinimalBacktestRunner:
             # Reason: Run the backtest
             self.engine.run()
 
+            # Validated here, outside the best-effort persistence below: a bad annotation fails
+            # the run (recorded by the handler at the end) instead of dropping its trades.
+            annotations = collect_annotations([strategy])
+
             # Reason: Extract and return results
             self._results = self._extract_results()
 
             # Persist results to database
             execution_duration = Decimal(str(time.time() - execution_start_time))
-
-            # Ensure start and end are timezone-aware
-            start_tz = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
-            end_tz = end if end.tzinfo else end.replace(tzinfo=timezone.utc)
-
-            # Determine strategy name from type
-            strategy_display_name = strategy_type.replace("_", " ").title()
+            strategy_display_name, start_tz, end_tz = _run_labels(strategy_type, start, end)
 
             # For persistence, we can now use the resolved config_params directly
             # but we filter out the base objects (instrument_id, bar_type)
@@ -1710,6 +1722,7 @@ class MinimalBacktestRunner:
                 execution_duration_seconds=execution_duration,
                 strategy_config=strategy_config_dict,
                 reproduced_from_run_id=reproduced_from_run_id,
+                annotations=annotations,
             )
 
             if run_id:
@@ -1727,12 +1740,7 @@ class MinimalBacktestRunner:
             # Calculate execution duration at failure point
             execution_duration = Decimal(str(time.time() - execution_start_time))
 
-            # Ensure start and end are timezone-aware
-            start_tz = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
-            end_tz = end if end.tzinfo else end.replace(tzinfo=timezone.utc)
-
-            # Determine strategy name from type
-            strategy_display_name = strategy_type.replace("_", " ").title()
+            strategy_display_name, start_tz, end_tz = _run_labels(strategy_type, start, end)
 
             # Build strategy config for persistence
             strategy_config_dict = {

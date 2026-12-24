@@ -14,7 +14,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.mcp_server.export import export_results, refuse_existing, vault_directory
+from src.mcp_server.export import (
+    check_runs_metadata,
+    export_results,
+    refuse_existing,
+    vault_directory,
+)
 from src.mcp_server.jobs.store import utc_now
 from src.mcp_server.jsonable import to_jsonable
 from src.mcp_server.paper import reads
@@ -42,16 +47,23 @@ def _csv(trades: list[dict[str, Any]]):
     return write
 
 
+def _already_filed(settings: McpSettings, *, slug: str, folder: str, overwrite: bool):
+    """The files an earlier reading already wrote for the compare-to run, else ``None``."""
+    directory = vault_directory(settings, folder, slug)
+    json_path, csv_path = directory / f"{slug}.json", directory / f"{slug}.trades.csv"
+    if json_path.exists() and not overwrite:
+        return {"json": str(json_path), "trades_csv": str(csv_path) if csv_path.exists() else None}
+    return None
+
+
 def _run_files(settings: McpSettings, linked, *, slug: str, folder: str, overwrite: bool):
     """Export the compare-to run, unless an earlier reading already filed it."""
     empty: dict[str, Any] = {"files": {}, "runs": 0, "trades": 0, "missing": []}
     if not linked:
         return empty
-    directory = vault_directory(settings, folder, slug)
-    json_path, csv_path = directory / f"{slug}.json", directory / f"{slug}.trades.csv"
-    if json_path.exists() and not overwrite:
-        files = {"json": str(json_path), "trades_csv": str(csv_path) if csv_path.exists() else None}
-        return {**empty, "files": files, "run_already_filed": True}
+    filed = _already_filed(settings, slug=slug, folder=folder, overwrite=overwrite)
+    if filed is not None:
+        return {**empty, "files": filed, "run_already_filed": True}
     return export_results(settings, [linked], slug, folder, True)
 
 
@@ -74,6 +86,9 @@ def export_session(
         row = reads.resolve_session(db, key)
         report = to_jsonable(session_report(db, row, g4=g4_thresholds(settings), now=now, recent=0))
         trades = reads.trade_rows(db, row.id)
+    linked = report["link"]["compare_to"]
+    if linked and _already_filed(settings, slug=slug, folder=folder, overwrite=overwrite) is None:
+        check_runs_metadata([linked])  # refuse before any file of this export is written
     record = {"kind": "paper-session", "source": "ntrader-mcp", "exported_at": utc_now()}
     payload = json.dumps(to_jsonable({**record, **report, "trades": trades}), indent=2)
     _write(json_path, lambda tmp: tmp.write_text(payload, encoding="utf-8"))
@@ -81,7 +96,6 @@ def export_session(
         _write(csv_path, _csv(trades))
     else:
         csv_path.unlink(missing_ok=True)
-    linked = report["link"]["compare_to"]
     out = _run_files(settings, linked, slug=slug, folder=folder, overwrite=overwrite)
     files = {**out["files"], "session": str(json_path)}
     files["session_trades_csv"] = str(csv_path) if trades else None

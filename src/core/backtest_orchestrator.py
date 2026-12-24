@@ -7,7 +7,7 @@ persistence, regardless of whether the request comes from CLI arguments or YAML 
 
 import asyncio
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -33,6 +33,7 @@ from src.core.fx_results import usd_realised_pnls
 from src.core.results_extractor import ResultsExtractor, metrics_basis
 from src.core.strategy_factory import StrategyFactory, StrategyLoader
 from src.core.strategy_registry import StrategyRegistry
+from src.core.trade_annotations import collect_annotations
 from src.db.repositories.backtest_repository import BacktestRepository
 from src.db.repositories.baseline_repository import BaselineRepository
 from src.db.session import get_session
@@ -127,7 +128,13 @@ def _attach_baseline(
         result.baseline = status_only(request, "error", f"{type(e).__name__}: {e}")
 
 
-async def _save_trades(session: Any, service: Any, engine: Any, backtest_run_id: int) -> None:
+async def _save_trades(
+    session: Any,
+    service: Any,
+    engine: Any,
+    backtest_run_id: int,
+    annotations: Mapping[str, Mapping[str, Any]] | None = None,
+) -> None:
     """Capture trades from the positions report, best-effort.
 
     The run and its metrics are the primary record, but the failure must be contained: if a
@@ -143,6 +150,7 @@ async def _save_trades(session: Any, service: Any, engine: Any, backtest_run_id:
                     backtest_run_id=backtest_run_id,
                     positions_report_df=positions_df,
                     usd_pnls=usd_realised_pnls(engine),
+                    annotations=annotations,
                 )
     except Exception as e:
         logger.warning(
@@ -165,6 +173,26 @@ async def _save_baseline(
             f"Failed to save the random-entry baseline (run and trades still persisted): {e}",
             exc_info=True,
         )
+
+
+def _finish_run(
+    orchestrator: "BacktestOrchestrator",
+    strategy: Any,
+    request: BacktestRequest,
+    bars: list[Bar],
+    instrument: Instrument,
+) -> tuple[BacktestResult, dict[str, dict[str, Any]]]:
+    """Steps after ``engine.run()``: the strategy's annotations, then the results.
+
+    The annotations are collected and validated first and outside persistence, so a bad one
+    fails the run (``execute`` records it as failed) instead of vanishing inside the
+    best-effort trade capture and leaving a "successful" run without trades.
+    """
+    annotations = collect_annotations([strategy])
+    orchestrator._extractor = orchestrator._make_extractor({instrument.id: bars})
+    result = orchestrator._extract_results(float(request.starting_balance))
+    _attach_baseline(result, orchestrator.engine, request, bars, instrument)
+    return result, annotations
 
 
 class BacktestOrchestrator:
@@ -254,10 +282,8 @@ class BacktestOrchestrator:
             # Run backtest
             self.engine.run()
 
-            # Extract results
-            self._extractor = self._make_extractor({instrument.id: bars})
-            result = self._extract_results(self._starting_balance)
-            _attach_baseline(result, self.engine, request, bars, instrument)
+            # Annotations first (a bad one fails the run), then the results
+            result, annotations = _finish_run(self, strategy, request, bars, instrument)
 
             # Persist if requested
             if request.persist and run_id:
@@ -269,6 +295,7 @@ class BacktestOrchestrator:
                     execution_duration=execution_duration,
                     provenance=provenance,
                     reproduced_from_run_id=reproduced_from_run_id,
+                    annotations=annotations,
                 )
                 logger.info(
                     "Backtest completed and persisted",
@@ -615,6 +642,7 @@ class BacktestOrchestrator:
         execution_duration: Decimal,
         provenance: RunProvenance | None = None,
         reproduced_from_run_id: UUID | None = None,
+        annotations: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         """Persist successful backtest results to database."""
         try:
@@ -641,7 +669,7 @@ class BacktestOrchestrator:
                 await store_equity_curve(session, backtest_run.id, equity_curve)
 
                 if self.engine:
-                    await _save_trades(session, service, self.engine, backtest_run.id)
+                    await _save_trades(session, service, self.engine, backtest_run.id, annotations)
                 await _save_baseline(session, backtest_run.id, result.baseline)
 
                 await session.commit()

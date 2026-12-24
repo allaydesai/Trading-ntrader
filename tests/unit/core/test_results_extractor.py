@@ -651,11 +651,12 @@ class TestNoParallelResultsVocabulary:
         to ``3f56b46c78eb`` (futures columns on ``catalog_instruments``); regime attribution phase 1
         (2026-11-26) to ``a7c3e91d5b20`` (the regime calendar tables); regime attribution
         phase 2 (2026-11-27) to ``c81e5a4d9f27`` (``regime_reports``); the random-entry
-        baseline (2026-12-13) to ``5b2e8d1c7a94`` (``run_baselines``); still one head."""
+        baseline (2026-12-13) to ``5b2e8d1c7a94`` (``run_baselines``); trade metadata (2026-12-24)
+        to ``e4a1b7c3d9f2`` (``trades.trade_metadata``); still one head."""
         from alembic.config import Config
         from alembic.script import ScriptDirectory
 
         script = ScriptDirectory.from_config(Config(str(REPO_ROOT / "alembic.ini")))
 
-        assert script.get_heads() == ["5b2e8d1c7a94"]
+        assert script.get_heads() == ["e4a1b7c3d9f2"]
         assert "85c949ac0374" in {rev.revision for rev in script.walk_revisions()}
