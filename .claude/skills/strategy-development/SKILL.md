@@ -8,7 +8,8 @@ description: >
 
 # Strategy Development Guide
 
-> See also: `docs/agent/nautilus.md` (engine lifecycle, LogGuard, strategy config pattern)
+> See also: `docs/agent/nautilus.md` (engine lifecycle, LogGuard, strategy config pattern);
+> `docs/agent/trade-metadata.md` (optionally attach per-trade metadata for log-first analysis)
 
 ## The 4-File Registration Pattern
 

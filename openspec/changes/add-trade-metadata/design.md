@@ -81,6 +81,10 @@ check. Duplicates are checked on these string keys. So the lookup inside the bes
 capture only ever sees `str` keys and cannot raise there (a `TypeError` in the savepoint would
 otherwise be swallowed and leave a "successful" run without trade rows).
 
+The port is validated too: a `trade_annotations` attribute that is not callable, a call that
+raises, or a result that is not a mapping (or `None`, meaning none) raises `AnnotationError`
+naming the strategy class, so a malformed strategy fails the run like any other bad annotation.
+
 A port rather than Nautilus order tags: tags are a list of strings on the order, so structured
 values would have to be encoded into strings and joined back from the orders report.
 
@@ -105,8 +109,9 @@ values would have to be encoded into strings and joined back from the orders rep
   integer unequal to the float written; larger floats are refused (use a `Decimal`). Small
   magnitudes (`1e-05`) read back as the same float. NaN and ±infinity, as `float` or
   `Decimal`, are refused.
-- `None` → JSON `null` inside the object; `datetime` → ISO 8601 string; any other type is
-  refused.
+- `None` → JSON `null` inside the object; `datetime` → ISO 8601 string **as written**: an aware
+  value keeps its own offset, a naive value gets none (no zone is assumed or converted), `NaT` and
+  a `tzinfo` that raises are refused with the key path; any other type is refused.
 - **Limits are enforced during the traversal, not after it:** nesting depth at most 32, a
   container already on the current path is refused as a cycle (no `RecursionError`), and the
   running size of the compact JSON (`sort_keys=True, separators=(",", ":")`) is counted as
@@ -145,7 +150,9 @@ boundary, so:
 ### D4. Storage: a nullable JSONB column, SQL NULL when absent
 
 `trades.trade_metadata`, declared `JSONB(none_as_null=True)`, nullable; migration
-`ADD COLUMN`, no backfill, downgrade drops it. No index. The value is passed to `TradeDB(...)`
+`ADD COLUMN`, no backfill, downgrade drops it. No index. The upgrade is a catalog-only change
+in PostgreSQL (nullable, no default), so a large `trades` table is not rewritten; it skips a column
+that already exists (a schema built with `create_all`) and the downgrade drops it only if present. The value is passed to `TradeDB(...)`
 as an extra keyword (as `profit_loss` already is), **not** added to `TradeBase`/`TradeCreate`,
 so `src.models.trade.Trade` and both REST trade endpoints keep their shape. A trade without an
 annotation stores SQL `NULL` (tested with `trade_metadata IS NULL`); an annotation that is an
@@ -204,6 +211,12 @@ as the line it makes room for, and the baseline is lowered to the final measured
   separators=(",", ":"))`, so an absent value is the literal text `null` and every cell in the
   column parses with `json.loads`, in fully, partly or un-annotated runs alike. The encoding is
   applied before `DictWriter`. The run `<slug>.json` keeps its current fields.
+- **Export memory bound.** Each annotation is capped at 16 KiB, so the export would otherwise
+  load up to 200 runs of parsed objects. It reads `trade_metadata` as text, keeps the compact JSON
+  text per trade (never the parsed object), streams CSV rows from a generator, and refuses with
+  `export_too_large` when the runs' metadata (`length(trade_metadata::text)`, summed in SQL before
+  any trade row is loaded) exceeds `MAX_EXPORT_METADATA_BYTES` (32 MiB). `get_trades` is bounded
+  by its page size (500).
 - No new tool; `REGISTERED_TOOLS` unchanged.
 
 ## Risks / Trade-offs

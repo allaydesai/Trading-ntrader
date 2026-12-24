@@ -22,8 +22,9 @@ PostgreSQL 16+ with TimescaleDB. Four Alembic migrations in `alembic/versions/`:
 | `0937d13` | Additional Nautilus Trader fields on above |
 | `7d28f3a` | `market_data` |
 | `34f3c8e` | `trades` (individual trade tracking) |
+| `e4a1b7c` | `trades.trade_metadata` JSONB column (current head) |
 
-Run migrations: `alembic upgrade head`. Current single head: `5b2e8d1c7a94` (`run_baselines`).
+Run migrations: `alembic upgrade head`. Current single head: `e4a1b7c3d9f2` (`trades.trade_metadata`).
 
 ## ORM Models
 
@@ -42,6 +43,11 @@ All models inherit `Base` + `TimestampMixin`.
   owned the position, written by all three writers (backtest positions report, live trade sink,
   seal's open rows). Rows written earlier have none; nothing backfills it, and the read model
   `src.models.trade.Trade` (the frozen trades API, AR44) does not expose it
+- `trade_metadata` (nullable `JSONB(none_as_null=True)`, migration `e4a1b7c3d9f2`) — the
+  strategy's per-trade annotation, written by both backtest saving paths; SQL `NULL` when absent
+  (and always for live/paper trades), `{}` for an empty object. Like `strategy_id` it is not on
+  `src.models.trade.Trade`, so the REST trade endpoints do not change. See
+  `docs/agent/trade-metadata.md`
 - Constraints: `positive_quantity`, `positive_entry_price`, `positive_exit_price`
 - Composite index: `(backtest_run_id, entry_timestamp)` for range queries
 - P&L: `(exit_price - entry_price) * quantity - commission - fees`
