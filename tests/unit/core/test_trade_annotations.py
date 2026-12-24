@@ -378,3 +378,40 @@ def test_module_imports_no_nautilus_module():
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module)
     assert not [name for name in imported if name.split(".")[0] == "nautilus_trader"]
+
+
+class TestStorageSafeErrors:
+    """Messages end up in ``backtest_runs.error_message`` (PostgreSQL text: no NUL, UTF-8)."""
+
+    def test_an_annotation_error_raised_by_a_strategy_is_made_storage_safe(self):
+        class Raises:
+            def trade_annotations(self):
+                raise AnnotationError("bad\x00key \ud800 caf\u00e9")
+
+        with pytest.raises(AnnotationError) as caught:
+            collect_annotations([Raises()])
+        message = str(caught.value)
+        assert message.isascii() and "\x00" not in message
+        assert "bad\\x00key" in message
+
+    def test_already_escaped_key_paths_are_not_escaped_twice(self):
+        with pytest.raises(AnnotationError) as caught:
+            normalize_metadata({"bad\x00key": 1})
+        assert "bad\\x00key" in str(caught.value)
+        assert "\\\\x00" not in str(caught.value)
+        assert str(AnnotationError(str(caught.value))) == str(caught.value)
+
+    def test_a_very_long_message_is_shortened(self):
+        assert len(str(AnnotationError("x" * 50_000))) <= 1_100
+
+
+class TestPortPresence:
+    def test_a_none_attribute_is_a_shadowed_method_not_a_missing_port(self):
+        class Shadowed:
+            trade_annotations = None
+
+        with pytest.raises(AnnotationError, match="Shadowed.*method"):
+            collect_annotations([Shadowed()])
+
+    def test_a_missing_attribute_is_a_strategy_without_the_port(self):
+        assert collect_annotations([object()]) == {}

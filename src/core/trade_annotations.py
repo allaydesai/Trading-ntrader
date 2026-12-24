@@ -32,8 +32,29 @@ _MAX_PATH_CHARS = 200
 Path = tuple[str | int, ...]
 
 
+_MAX_MESSAGE_CHARS = 1000
+_MISSING = object()
+
+
+def _storage_safe(message: str) -> str:
+    """Plain ASCII without NUL, shortened: PostgreSQL ``text`` rejects NUL and bad Unicode.
+
+    Text that is already escaped (an ``ascii()``-style key path) is left as it is.
+    """
+    safe = message.replace("\x00", "\\x00").encode("ascii", "backslashreplace").decode("ascii")
+    return safe if len(safe) <= _MAX_MESSAGE_CHARS else safe[:_MAX_MESSAGE_CHARS] + "..."
+
+
 class AnnotationError(ValueError):
-    """An annotation cannot be stored. The message is plain ASCII and names the key path."""
+    """An annotation cannot be stored.
+
+    The message is plain ASCII, free of NUL and short, and names the key path: it is stored in
+    ``backtest_runs.error_message``, so it is made storage-safe here, whoever raises it (a
+    strategy's own ``AnnotationError`` included).
+    """
+
+    def __init__(self, message: object = "") -> None:
+        super().__init__(_storage_safe(str(message)))
 
 
 @runtime_checkable
@@ -254,9 +275,9 @@ class TradeAnnotations:
 def _snapshot_of(strategy: object) -> Mapping[Any, Any]:
     """What a strategy's port returns, or an ``AnnotationError`` saying how it is wrong."""
     label = type(strategy).__name__
-    port = getattr(strategy, "trade_annotations", None)
-    if port is None:
-        return {}
+    port = getattr(strategy, "trade_annotations", _MISSING)
+    if port is _MISSING:
+        return {}  # the strategy does not implement the optional port
     if not callable(port):
         raise AnnotationError(f"{label}.trade_annotations must be a method returning a mapping")
     try:

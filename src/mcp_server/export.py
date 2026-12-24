@@ -21,10 +21,10 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Text, cast, func, select
+from sqlalchemy.orm import noload, selectinload
 
 from src.db.models.backtest import BacktestRun
 from src.db.models.trade import Trade
-from src.db.repositories.backtest_repository_sync import SyncBacktestRepository
 from src.db.session_sync import get_sync_session
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.jobs.store import utc_now
@@ -55,9 +55,9 @@ TRADE_COLUMNS = (
 # separate tuple because ``TRADE_COLUMNS`` also shapes the paper-session reads, which must keep
 # their keys.
 BACKTEST_TRADE_COLUMNS = (*TRADE_COLUMNS, "trade_metadata")
-# The most JSONB text one export may read: each annotation is capped at 16 KiB, so without a
-# bound 200 runs of trades could be pulled into memory on a 4 GB host. Checked in SQL, before
-# any trade row is loaded.
+# The most JSONB text (UTF-8 bytes) one export may read. Each annotation is capped at 16 KiB, so
+# without a bound 200 runs of trades could be pulled into memory on a 4 GB host. Checked in SQL
+# (``octet_length``), before any trade row is loaded.
 MAX_EXPORT_METADATA_BYTES = 32 * 1024 * 1024
 
 
@@ -204,11 +204,14 @@ def metadata_cell(value: Any) -> str:
     """The CSV cell for a trade's metadata: compact, key-sorted JSON text, ``null`` when absent.
 
     Text is taken as already encoded (an annotation is always an object, never a string), so
-    the loader can hold the compact text instead of the parsed object.
+    the loader can hold the compact text instead of the parsed object. Non-ASCII characters are
+    kept as they are (the CSV is UTF-8), so the held text is no bigger than the stored JSONB.
     """
     if isinstance(value, str):
         return value
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
 
 
 def check_metadata_budget(used: int, additional: int) -> int:
@@ -227,9 +230,9 @@ def check_metadata_budget(used: int, additional: int) -> int:
 def _check_export_metadata(session: Any, run_pks: list[int]) -> None:
     """Refuse an export whose metadata would not fit, before loading any trade row."""
     size = session.scalar(
-        select(func.coalesce(func.sum(func.length(cast(Trade.trade_metadata, Text))), 0)).where(
-            Trade.backtest_run_id.in_(run_pks)
-        )
+        select(
+            func.coalesce(func.sum(func.octet_length(cast(Trade.trade_metadata, Text))), 0)
+        ).where(Trade.backtest_run_id.in_(run_pks))
     )
     check_metadata_budget(0, int(size or 0))
 
@@ -253,10 +256,26 @@ def _run_trades(session: Any, run_pk: int) -> list[dict[str, Any]]:
     return trades
 
 
+def _find_runs(session: Any, run_ids: list[UUID]) -> list[BacktestRun]:
+    """The runs with their metrics and *without* their trades.
+
+    ``BacktestRun.trades`` is ``selectin``, so the repository's ``find_by_run_ids`` would read
+    every trade of every run before the metadata budget is checked, and again below. The
+    trades are read once, by ``_run_trades``.
+    """
+    stmt = (
+        select(BacktestRun)
+        .options(selectinload(BacktestRun.metrics), noload(BacktestRun.trades))
+        .where(BacktestRun.run_id.in_(run_ids))
+        .order_by(BacktestRun.created_at.desc())
+    )
+    return list(session.scalars(stmt))
+
+
 def load_runs(run_ids: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Runs (all columns, metrics, trade_stats) and their trades, in requested order."""
     with get_sync_session() as session:
-        found = SyncBacktestRepository(session).find_by_run_ids([UUID(r) for r in run_ids])
+        found = _find_runs(session, [UUID(r) for r in run_ids])
         by_id = {str(r.run_id): r for r in found}
         _check_export_metadata(session, [r.id for r in found])
         runs, all_trades = [], []

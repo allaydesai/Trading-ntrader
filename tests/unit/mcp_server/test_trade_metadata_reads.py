@@ -115,12 +115,16 @@ class TestMetadataCell:
             (None, "null"),
             ({}, "{}"),
             ({"b": 1, "a": {"z": 1, "y": [1, 2]}}, '{"a":{"y":[1,2],"z":1},"b":1}'),
-            ({"note": "é"}, '{"note":"\\u00e9"}'),
+            ({"note": "é"}, '{"note":"é"}'),
         ],
     )
     def test_compact_key_sorted_json_and_null(self, value, expected):
         assert metadata_cell(value) == expected
         assert json.loads(metadata_cell(value)) == value
+
+    def test_non_ascii_text_is_not_expanded_to_escapes(self):
+        # Escaping would cost 6-12 bytes a character against 2-4 in UTF-8, past the byte budget.
+        assert len(metadata_cell({"note": "é" * 100}).encode("utf-8")) < 220
 
     def test_already_encoded_text_is_kept(self):
         assert metadata_cell('{"a":1}') == '{"a":1}'

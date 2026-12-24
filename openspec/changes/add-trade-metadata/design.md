@@ -152,7 +152,9 @@ boundary, so:
 `trades.trade_metadata`, declared `JSONB(none_as_null=True)`, nullable; migration
 `ADD COLUMN`, no backfill, downgrade drops it. No index. The upgrade is a catalog-only change
 in PostgreSQL (nullable, no default), so a large `trades` table is not rewritten; it skips a column
-that already exists (a schema built with `create_all`) and the downgrade drops it only if present. The value is passed to `TradeDB(...)`
+that already exists (a schema built with `create_all`) and the downgrade drops it only if present;
+both are plain `IF [NOT] EXISTS` DDL, so offline `--sql` generation still works. The ORM column is
+`deferred`, so the eager `BacktestRun.trades` loads other reads do never fetch annotations. The value is passed to `TradeDB(...)`
 as an extra keyword (as `profit_loss` already is), **not** added to `TradeBase`/`TradeCreate`,
 so `src.models.trade.Trade` and both REST trade endpoints keep their shape. A trade without an
 annotation stores SQL `NULL` (tested with `trade_metadata IS NULL`); an annotation that is an
@@ -212,9 +214,9 @@ as the line it makes room for, and the baseline is lowered to the final measured
   column parses with `json.loads`, in fully, partly or un-annotated runs alike. The encoding is
   applied before `DictWriter`. The run `<slug>.json` keeps its current fields.
 - **Export memory bound.** Each annotation is capped at 16 KiB, so the export would otherwise
-  load up to 200 runs of parsed objects. It reads `trade_metadata` as text, keeps the compact JSON
-  text per trade (never the parsed object), streams CSV rows from a generator, and refuses with
-  `export_too_large` when the runs' metadata (`length(trade_metadata::text)`, summed in SQL before
+  load up to 200 runs of parsed objects. It loads the runs without their (eager) trades, reads `trade_metadata` as text, keeps the compact
+  JSON text per trade (never the parsed object), streams CSV rows from a generator, and refuses with
+  `export_too_large` when the runs' metadata (`octet_length(trade_metadata::text)`, summed in SQL before
   any trade row is loaded) exceeds `MAX_EXPORT_METADATA_BYTES` (32 MiB). `get_trades` is bounded
   by its page size (500).
 - No new tool; `REGISTERED_TOOLS` unchanged.

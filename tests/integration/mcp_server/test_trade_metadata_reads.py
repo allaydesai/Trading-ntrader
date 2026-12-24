@@ -216,3 +216,67 @@ def test_reading_and_exporting_leave_the_study_trial_ledger_unchanged(isolated_r
     export_results(settings, [run_id], "study-export", "Lab/results", False)
 
     assert _ledger() == before
+
+
+def test_loading_a_run_with_its_trades_does_not_read_their_metadata(isolated_results, mixed_run):
+    """``BacktestRun.trades`` is eager: the field is deferred so those reads stay light."""
+    from uuid import UUID
+
+    from sqlalchemy import inspect
+
+    from src.db.repositories.backtest_repository_sync import SyncBacktestRepository
+
+    with isolated_results() as session:
+        (run,) = SyncBacktestRepository(session).find_by_run_ids([UUID(mixed_run)])
+        assert len(run.trades) == 3
+        for trade in run.trades:
+            assert "trade_metadata" in inspect(trade).unloaded
+
+
+def test_the_export_budget_counts_bytes_not_characters(isolated_results, tmp_path, monkeypatch):
+    from src.mcp_server import export
+    from src.mcp_server.errors import ToolFailure
+
+    note = "é" * 3000  # 3000 characters, 6000 bytes
+    with isolated_results.begin() as session:
+        run = _run(session)
+        session.add(_trade(run, 1, {"note": note}))
+        run_id = str(run.run_id)
+    settings, _folder = _settings(tmp_path)
+
+    monkeypatch.setattr(export, "MAX_EXPORT_METADATA_BYTES", 5000)  # between chars and bytes
+    with pytest.raises(ToolFailure) as caught:
+        export_results(settings, [run_id], "bytes", "Lab/results", False)
+    assert caught.value.code == "export_too_large"
+
+    monkeypatch.setattr(export, "MAX_EXPORT_METADATA_BYTES", 8000)
+    export_results(settings, [run_id], "bytes", "Lab/results", False)
+    cell = list(
+        csv.DictReader(
+            (tmp_path / "vault" / "Lab" / "results" / "bytes.trades.csv").open(encoding="utf-8")
+        )
+    )[0]["trade_metadata"]
+    assert json.loads(cell) == {"note": note}
+
+
+def test_the_export_does_not_read_trades_before_checking_the_budget(
+    isolated_results, mixed_run, tmp_path, monkeypatch
+):
+    from sqlalchemy import event
+
+    from src.mcp_server import export
+    from src.mcp_server.errors import ToolFailure
+
+    statements = []
+    engine = isolated_results.kw["bind"]
+    event.listen(engine, "before_cursor_execute", lambda *a: statements.append(a[2]))
+    monkeypatch.setattr(export, "MAX_EXPORT_METADATA_BYTES", 10)
+    settings, _folder = _settings(tmp_path)
+
+    with pytest.raises(ToolFailure):
+        export_results(settings, [mixed_run], "early", "Lab/results", False)
+
+    selects_of_trades = [
+        s for s in statements if "FROM trades" in s and "octet_length" not in s.lower()
+    ]
+    assert selects_of_trades == [], "trade rows were read before the budget was checked"

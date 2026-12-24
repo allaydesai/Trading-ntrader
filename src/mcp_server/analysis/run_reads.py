@@ -11,7 +11,7 @@ from uuid import UUID
 
 import pandas as pd
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, noload
+from sqlalchemy.orm import Session, noload, undefer
 
 from src.db.models.backtest import BacktestRun
 from src.db.models.trade import Trade
@@ -73,6 +73,7 @@ def get_trades(run_id: str, offset: int, limit: int, *, max_limit: int) -> dict[
         )
         stmt = (
             select(Trade)
+            .options(undefer(Trade.trade_metadata))
             .where(Trade.backtest_run_id == run.id)
             .order_by(Trade.entry_timestamp, Trade.id)
             .offset(offset)

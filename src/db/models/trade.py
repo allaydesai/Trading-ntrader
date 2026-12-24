@@ -135,8 +135,11 @@ class Trade(Base):
     # strategy gave none (``none_as_null``: a Python None is NULL, not JSON ``null``); ``{}``
     # is a stored empty object. Backtest saves only; the live recorder never sets it. Not on
     # ``TradeBase``/``TradeCreate``, so the REST trade models keep their shape.
+    # ``deferred``: a run's trades are eager-loaded by many reads (``BacktestRun.trades`` is
+    # ``selectin``) that never use the field, and an annotation can be 16 KiB. The reads that
+    # want it (``get_trades``, the run export) ask with ``undefer`` or select the column.
     trade_metadata: Mapped[Optional[dict[str, Any]]] = mapped_column(
-        JSONB(none_as_null=True), nullable=True
+        JSONB(none_as_null=True), nullable=True, deferred=True
     )
 
     # Timestamps (UTC with timezone)

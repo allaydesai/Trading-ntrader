@@ -26,7 +26,7 @@ from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 from nautilus_trader.trading.strategy import Strategy
 
-from src.core.trade_annotations import TradeAnnotations
+from src.core.trade_annotations import AnnotationError, TradeAnnotations
 
 FIRST_ANNOTATION = {
     "setup": "breakout",
@@ -48,7 +48,7 @@ STORED_FIRST_ANNOTATION = {
     "seen": "2024-01-02T14:30:00+00:00",
     "missing": None,
 }
-BAD_MODES = ("nan", "native_key", "nul_key", "not_a_mapping")
+BAD_MODES = ("nan", "native_key", "nul_key", "not_a_mapping", "raises_nul")
 
 
 class ProbeConfig(StrategyConfig, frozen=True):
@@ -105,6 +105,8 @@ class AnnotatingProbe(Strategy):
             return {"O-1": {"bad\x00key": 1}}
         if mode == "not_a_mapping":
             return [("O-1", {})]
+        if mode == "raises_nul":  # the strategy's own error, with text PostgreSQL cannot store
+            raise AnnotationError("bad\x00key")
         return self.recorder.snapshot()
 
 

@@ -146,6 +146,7 @@ async def test_an_invalid_annotation_fails_the_run_not_the_trades(
         "native_key": "ClientOrderId",
         "nul_key": "bad\\x00key",
         "not_a_mapping": "mapping",
+        "raises_nul": "bad\\x00key",
     }[mode]
     assert expected in message
 

@@ -86,3 +86,27 @@ def test_downgrade_drops_only_the_column(probed):
 def test_upgrade_over_an_existing_column_succeeds_and_keeps_it(probed):
     assert probed["over_existing"]["column"] == ["jsonb", "YES", None]
     assert len(probed["over_existing"]["rows"]) == 6
+
+
+def _offline_sql(revisions: str) -> str:
+    """The SQL ``alembic upgrade|downgrade <range> --sql`` renders, with no database connection."""
+    direction = "downgrade" if revisions.startswith("e4a1b7c3d9f2:") else "upgrade"
+    completed = subprocess.run(
+        [sys.executable, "-m", "alembic", direction, revisions, "--sql"],
+        cwd=_REPO_ROOT,
+        env={**os.environ, "DATABASE_URL": "postgresql://offline:offline@127.0.0.1:1/offline"},
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return completed.stdout
+
+
+def test_offline_upgrade_sql_can_still_be_generated():
+    sql = _offline_sql("5b2e8d1c7a94:e4a1b7c3d9f2")
+    assert "ALTER TABLE trades ADD COLUMN IF NOT EXISTS trade_metadata JSONB" in sql
+
+
+def test_offline_downgrade_sql_can_still_be_generated():
+    sql = _offline_sql("e4a1b7c3d9f2:5b2e8d1c7a94")
+    assert "ALTER TABLE trades DROP COLUMN IF EXISTS trade_metadata" in sql

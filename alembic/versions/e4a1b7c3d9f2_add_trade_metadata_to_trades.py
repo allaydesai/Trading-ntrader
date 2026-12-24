@@ -10,16 +10,14 @@ backfill and no index. Adding a nullable column with no default is a catalog-onl
 PostgreSQL, so it does not rewrite the table and is safe on a large ``trades`` table.
 
 The upgrade skips the column when it is already there (a database whose schema was built from
-the ORM models with ``create_all``), and the downgrade drops it only when it exists, so either
-direction can be re-run. The migration must be applied before this revision is deployed
-anywhere trades are written: both ``insert_trade_if_absent`` implementations enumerate the
-model's columns.
+the ORM models with ``create_all``) and the downgrade drops it only when it exists, so either
+direction can be re-run; both are plain conditional DDL, so ``alembic ... --sql`` still works.
+
+The migration must be applied before this revision is deployed anywhere trades are written:
+both ``insert_trade_if_absent`` implementations enumerate the model's columns.
 """
 
 from typing import Sequence, Union
-
-import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
@@ -30,21 +28,13 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
-def _has_column() -> bool:
-    columns = sa.inspect(op.get_bind()).get_columns("trades")
-    return any(column["name"] == "trade_metadata" for column in columns)
-
-
 def upgrade() -> None:
     """Upgrade schema."""
-    if not _has_column():
-        op.add_column(
-            "trades",
-            sa.Column("trade_metadata", postgresql.JSONB(none_as_null=True), nullable=True),
-        )
+    # IF NOT EXISTS: skips a column that is already there (a schema built from the models) and,
+    # being plain DDL, still renders under ``alembic upgrade --sql`` (offline mode).
+    op.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS trade_metadata JSONB")
 
 
 def downgrade() -> None:
     """Downgrade schema: drops only the column; the trades themselves are untouched."""
-    if _has_column():
-        op.drop_column("trades", "trade_metadata")
+    op.execute("ALTER TABLE trades DROP COLUMN IF EXISTS trade_metadata")
