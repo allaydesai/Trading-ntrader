@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 from nautilus_trader.backtest.models import FillModel
-from nautilus_trader.model.enums import OrderSide, OrderType
+from nautilus_trader.model.enums import OrderSide, OrderStatus, OrderType
 from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.objects import Price
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
@@ -28,7 +28,9 @@ from src.core.fill_models import (
     MOO_EXIT_TAG,
     NEXT_OPEN_TAG,
     NEXT_OPEN_TAGS,
+    RUN_END_TAG,
     GapAwareFillModel,
+    _due_at_run_end,
     bind_fill_model,
     snap_against,
     snap_to_tick,
@@ -590,3 +592,32 @@ def _crypto_like() -> SimpleNamespace:
     return SimpleNamespace(
         **{name: getattr(instrument, name) for name in fields}, info={"asset_class": "CRYPTO"}
     )
+
+
+@pytest.mark.component
+class TestDueAtRunEnd:
+    """Only a live ``RUN_END`` market order is filled at the last bar's close."""
+
+    @staticmethod
+    def _due(now: int = 200, **changes) -> bool:
+        model = GapAwareFillModel()
+        model.register_bars([_bar(100, 10.0), _bar(200, 11.0)])
+        order = {**vars(_market([RUN_END_TAG])), "status": OrderStatus.SUBMITTED, **changes}
+        return _due_at_run_end(model, SimpleNamespace(**order), now)
+
+    def test_a_submitted_market_order_on_the_last_bar(self):
+        assert self._due()
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"now": 100},
+            {"tags": None},
+            {"status": OrderStatus.PENDING_CANCEL},
+            {"order_type": OrderType.LIMIT},
+            {"order_type": OrderType.STOP_MARKET},
+        ],
+        ids=["earlier-bar", "untagged", "cancel-requested", "limit", "stop"],
+    )
+    def test_anything_else_is_not(self, changes):
+        assert not self._due(**changes)

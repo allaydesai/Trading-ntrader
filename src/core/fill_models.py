@@ -421,7 +421,13 @@ def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Inst
 
 
 def _due_at_run_end(model: GapAwareFillModel, order: Order, now: int) -> bool:
-    """A ``RUN_END`` order at (or past) its instrument's last bar: no later bar fills it."""
+    """A ``RUN_END`` market order at (or past) its instrument's last bar: no later bar fills it.
+
+    Only a live one (``SUBMITTED``): the in-flight orders the caller scans include those whose
+    cancel is already requested. Any other order type waits for a bar, which never comes.
+    """
+    if order.order_type != OrderType.MARKET or order.status != OrderStatus.SUBMITTED:
+        return False
     stamps = model._bar_ts.get(str(order.instrument_id))
     return stamps is not None and now >= stamps[-1] and RUN_END_TAG in (order.tags or ())
 
