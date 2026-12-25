@@ -14,6 +14,7 @@ from src.mcp_server.jobs.runner import JobRunner
 from src.mcp_server.studies.batch import cancel_batch
 from src.mcp_server.studies.submit import prepare_in_sample, queue_study_job
 from src.mcp_server.tools import build_spec, call
+from src.models.backtest_request import DEFAULT_FILL_MODEL
 
 TOOL_NAMES = ("submit_backtest", "get_job", "list_jobs", "cancel_job")
 
@@ -42,6 +43,7 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         contracts: StrictInt | None = None,
         fee_tier: StrictInt | None = None,
         spread_bps: StrictInt | StrictFloat | None = None,
+        fill_model: str | None = None,
     ) -> dict[str, Any]:
         """Validate and queue one backtest; returns a job id at once. Poll get_job.
 
@@ -60,6 +62,9 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         tier 1-17; default 2) and spread_bps (the coin's modelled full spread, finite >= 0)
         set the run's costs and are part of its config hash only when given; refused for any
         other instrument and, for now, in a study.
+        fill_model: default, or gap_aware (orders tagged NEXT_OPEN fill at the next bar's
+        open, and a stop gapped through fills at the open instead of its trigger). A study
+        run takes the study's; naming a different one is refused.
         """
         fields = dict(
             strategy=strategy,
@@ -74,6 +79,7 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
             contracts=contracts,
             fee_tier=fee_tier,
             spread_bps=spread_bps,
+            fill_model=fill_model,
         )
         if study is not None:
             return await _submit_in_study(runner(), study, fields, over_budget_reason)
@@ -115,9 +121,11 @@ def _unattributed(default_catalog: str, fields: dict[str, Any]) -> dict[str, Any
             f"Missing {', '.join(missing)}.",
             fix="Give them, or pass study to take them from a study.",
         )
+    fill_model = fields["fill_model"]
     spec = build_spec(
         **{
             **fields,
+            "fill_model": DEFAULT_FILL_MODEL if fill_model is None else fill_model,
             "timeframe": fields["timeframe"] or "1-DAY",
             "starting_balance": fields["starting_balance"] or Decimal("1000000"),
         }

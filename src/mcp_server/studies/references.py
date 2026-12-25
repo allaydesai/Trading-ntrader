@@ -23,6 +23,7 @@ from src.mcp_server.studies.lifecycle import load_study
 from src.mcp_server.studies.split import Split, require_in_sample, require_out_of_sample
 from src.mcp_server.studies.submit import StudyJob, require_status
 from src.mcp_server.tools import build_spec
+from src.models.backtest_request import DEFAULT_FILL_MODEL
 from src.services.crypto.cost_overrides import CryptoOverrideError, apply_crypto_overrides
 from src.services.fx.symbols import without_price_type
 from src.services.provenance import compute_config_hash, git_provenance
@@ -74,6 +75,7 @@ def prepare_benchmark(
             catalog=study.catalog,
             params=params,
             starting_balance=study.starting_balance,
+            fill_model=study.fill_model,
         )
         slug = study.slug
     payload = service.prepare_backtest(spec, default_catalog=spec.catalog or "")
@@ -109,6 +111,7 @@ def _reproducible_spec(run: Any) -> BacktestSpec:
         params=snapshot.get("config") or {},
         starting_balance=run.initial_capital,
         fill_seed=snapshot.get("fill_seed"),
+        fill_model=snapshot.get("fill_model") or DEFAULT_FILL_MODEL,
         cost_multiplier=snapshot.get("cost_multiplier") or 1.0,
     )
     return _with_crypto_costs(spec, snapshot, run.config_hash)

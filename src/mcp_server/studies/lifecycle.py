@@ -57,6 +57,7 @@ def _check_data(spec: StudySpec, strategy: str, catalog: str, timeframe: str) ->
                 timeframe=timeframe,
                 catalog=catalog,
                 starting_balance=spec.starting_balance,
+                fill_model=spec.fill_model,
             ),
             default_catalog=catalog,
         )
@@ -109,6 +110,7 @@ def _new_study(spec: StudySpec, strategy: str, split: Split, criteria: list[str]
         timeframe=spec.timeframe,
         catalog=spec.catalog,
         starting_balance=spec.starting_balance,
+        fill_model=spec.fill_model,
         param_space={k: v.model_dump(exclude_none=True) for k, v in spec.param_space.items()},
         is_start=split.is_start,
         is_end=split.is_end,

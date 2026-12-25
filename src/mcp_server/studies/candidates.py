@@ -26,7 +26,7 @@ from src.mcp_server.studies.status import move
 from src.mcp_server.studies.submit import StudyJob, require_status
 from src.mcp_server.studies.views import candidate_view, study_view
 from src.mcp_server.tools import build_spec
-from src.models.backtest_request import DEFAULT_FILL_SEED
+from src.models.backtest_request import DEFAULT_FILL_MODEL, DEFAULT_FILL_SEED
 from src.services.fx.symbols import without_price_type
 from src.services.provenance import compute_candidate_hash, git_provenance
 
@@ -69,6 +69,7 @@ def _candidate_spec(
         params={**candidate.params, **(changes or {})},
         starting_balance=candidate.starting_balance,
         fill_seed=candidate.fill_seed,
+        fill_model=candidate.fill_model or DEFAULT_FILL_MODEL,
     )
 
 
@@ -100,6 +101,8 @@ def _new_candidate(study: ResearchStudy, run: Any) -> tuple[ResearchCandidate, l
         params=snapshot.get("config") or {},
         starting_balance=run.initial_capital,
         fill_seed=snapshot.get("fill_seed") or DEFAULT_FILL_SEED,
+        # Set here, not left to the column default: that applies at flush, after the hash below.
+        fill_model=snapshot.get("fill_model") or DEFAULT_FILL_MODEL,
     )
     resolved = resolve(_candidate_spec(candidate, split.is_start, split.is_end), default_catalog="")
     candidate.candidate_hash = compute_candidate_hash(resolved.request)

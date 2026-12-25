@@ -29,6 +29,7 @@ from src.mcp_server.studies.lifecycle import load_study
 from src.mcp_server.studies.spec import outside_space
 from src.mcp_server.studies.split import Split, require_in_sample
 from src.mcp_server.tools import build_spec
+from src.models.backtest_request import FILL_MODELS
 from src.services.fx.symbols import without_price_type
 
 #: Called with the locked study and its repository before a job is reserved.
@@ -142,6 +143,26 @@ def _same(given: str | None, expected: str, what: str, study: ResearchStudy) -> 
         )
 
 
+def _require_study_terms(
+    study: ResearchStudy, timeframe: str | None, catalog: str | None, fill_model: str | None
+) -> None:
+    """A run may repeat the study's timeframe, catalog and fill model, never change them."""
+    bare_timeframe = timeframe and without_price_type(timeframe)
+    _same(bare_timeframe, study.timeframe, "timeframe", study)
+    _same(catalog, study.catalog, "catalog", study)
+    _same(fill_model, study.fill_model, "fill_model", study)
+
+
+def _require_known_fill_model(given: str | None) -> None:
+    """Refuse an unknown model as such, before it is compared with the study's."""
+    if given is not None and given not in FILL_MODELS:
+        raise ToolFailure(
+            "invalid_request",
+            f"fill_model must be one of {', '.join(FILL_MODELS)}, not {given!r}.",
+            fix="Omit fill_model to use the study's.",
+        )
+
+
 def prepare_in_sample(
     study_key: str,
     *,
@@ -156,8 +177,10 @@ def prepare_in_sample(
     over_budget_reason: str | None,
     units: int | float | None = None,
     contracts: int | None = None,
+    fill_model: str | None = None,
 ) -> tuple[StudyJob, list[str]]:
     """A study's in-sample backtest, resolved and validated; the study fills the gaps."""
+    _require_known_fill_model(fill_model)
     with get_sync_session() as session:
         study = load_study(SyncResearchRepository(session), study_key)
         require_status(study, frozenset({"exploring"}), "in-sample runs")
@@ -174,9 +197,7 @@ def prepare_in_sample(
                 f"{symbol} is not one of the study's symbols ({', '.join(study.symbols)}).",
                 fix="Use a study symbol; submit_breadth runs untuned symbols.",
             )
-        bare_timeframe = timeframe and without_price_type(timeframe)
-        _same(bare_timeframe, study.timeframe, "timeframe", study)
-        _same(catalog, study.catalog, "catalog", study)
+        _require_study_terms(study, timeframe, catalog, fill_model)
         split = Split.of(study)
         start, end = start or split.is_start, end or split.is_end
         require_in_sample(split, start, end)
@@ -189,6 +210,7 @@ def prepare_in_sample(
             catalog=study.catalog,
             params=params,
             starting_balance=starting_balance or study.starting_balance,
+            fill_model=study.fill_model,
             units=units,
             contracts=contracts,
         )
