@@ -46,6 +46,26 @@ before its entry's fill.
   opens at 240.00 with a high of 242.00
 - **THEN** the entry fills at 240.00 and the target keeps working
 
+### Requirement: A timer between bars does not fill a limit at the previous close
+A limit released with no bar at the clock (a time alert drained the queue between bars) SHALL NOT
+fill at the previous close. It SHALL rest until the next bar and fill at that bar's open if
+marketable there, also when the open equals the previous close. An IOC or FOK limit cannot rest and
+SHALL be cancelled.
+
+#### Scenario: an unrelated alert
+- **WHEN** a sell limit at 243.50 is sent on a bar closing at 245.00, an unrelated time alert fires
+  an hour later, and the next bar opens at 250.00
+- **THEN** the limit fills at 250.00 with that bar's timestamp, as it does without the alert
+
+### Requirement: A tagged IOC or FOK limit is cancelled on arrival
+A limit tagged `NEXT_OPEN` with time in force IOC or FOK SHALL be cancelled when it reaches the
+venue ahead of its bar's prices, also when that bar opens beyond it.
+
+#### Scenario: an IOC target gapped through
+- **WHEN** a tagged IOC sell limit at 114.00 is sent on a bar closing at 116.00 and the next bar
+  opens at 118.00
+- **THEN** it is `CANCELED` with no fill
+
 ### Requirement: Run-end fills are for live market orders
 On the run's last bar only a `SUBMITTED` market order tagged `RUN_END` SHALL fill at that bar's
 close.

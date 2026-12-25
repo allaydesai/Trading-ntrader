@@ -6,3 +6,5 @@
 - [x] 3. Limits cancelled, modified or sent after the open: engine tests (failing first), then the
       fix.
 - [x] 4. Docs: `docs/agent/nautilus.md`, `README.md`, module docstrings.
+- [x] 5. Limits released by a timer between bars, and tagged IOC/FOK targets gapped through: engine
+      tests (failing first), then the fix.

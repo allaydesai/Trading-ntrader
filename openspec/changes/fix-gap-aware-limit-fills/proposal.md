@@ -14,11 +14,14 @@ orders it should not: one whose cancel was already requested, and limit orders.
     never past its limit. Which orders were live at the open is tracked, so no order gets an open
     that predates it.
   - A limit whose cancel or modify is queued behind its submit rests until that is processed.
+  - A limit a timer releases between bars rests until the next bar instead of filling at the
+    previous close (an IOC/FOK one is cancelled).
+  - A `NEXT_OPEN`-tagged IOC/FOK limit is still cancelled on arrival, also across a gap.
   - The limit child of a `NEXT_OPEN` entry is not matched against the signal bar's close.
   - `RUN_END` fills only `SUBMITTED` market orders.
 
 The default fill model, stop-limit, if-touched and trailing orders do not change. An untagged limit
-that is not marketable at the open is still matched on arrival at the previous close
+that arrives with a bar and is not marketable at its open is still matched at the previous close
 (`add-next-open-entries`).
 
 ## Impact

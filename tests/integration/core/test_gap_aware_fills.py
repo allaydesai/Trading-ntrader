@@ -23,6 +23,7 @@ from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.model.data import Bar, BarType
 from nautilus_trader.model.enums import (
     ContingencyType,
+    LiquiditySide,
     OrderSide,
     OrderStatus,
     OrderType,
@@ -365,6 +366,89 @@ def test_a_queued_cancel_holds_when_a_timer_drains_the_queue_between_bars(run, t
 
     def action(s: Script) -> None:
         s.cancel_order(s.limit(OrderSide.SELL, "243.50", tags=tags))
+        s.after(1, lambda _s: None)
+
+    out = run(245, [UP], action)
+
+    assert out.resting.status == OrderStatus.CANCELED
+    assert out.resting.filled_qty == 0
+
+
+@pytest.mark.parametrize(
+    "close, bar, side, price",
+    [(245, UP, OrderSide.SELL, "243.50"), (255, DOWN, OrderSide.BUY, "256.50")],
+    ids=["sell", "buy"],
+)
+@pytest.mark.parametrize("alert", [False, True], ids=["no-alert", "alert"])
+def test_an_unrelated_alert_between_bars_does_not_fill_a_limit_at_the_stale_close(
+    run, close, bar, side, price, alert
+):
+    """The alert drains the queue an hour after the close: no market to match until the open."""
+
+    def action(s: Script) -> None:
+        s.limit(side, price)
+        if alert:
+            s.after(1, lambda _s: None)
+
+    out = run(close, [bar], action)
+
+    fill = out.fill(out.resting)
+    assert fill.last_px == out.next_bar.open
+    assert fill.ts_event == out.next_bar.ts_init
+    assert fill.liquidity_side == LiquiditySide.TAKER
+
+
+@pytest.mark.parametrize("tags", [None, [NEXT_OPEN_TAG]], ids=["untagged", "tagged"])
+@pytest.mark.parametrize("price", ["243.50", "245.00"], ids=["beyond-the-open", "at-the-open"])
+@pytest.mark.parametrize("alert", [False, True], ids=["no-alert", "alert"])
+def test_an_alert_does_not_cost_a_limit_an_open_equal_to_the_last_close(run, tags, price, alert):
+    """Nautilus matches nothing at an unchanged open, and this bar only falls away from it."""
+
+    def action(s: Script) -> None:
+        s.limit(OrderSide.SELL, price, tags=tags)
+        if alert:
+            s.after(1, lambda _s: None)
+
+    out = run(245, [(245, 245, 240, 241)], action)
+
+    assert out.fill(out.resting).last_px == out.next_bar.open
+
+
+@pytest.mark.parametrize("alert", [False, True], ids=["no-alert", "alert"])
+def test_an_alert_does_not_change_a_limit_entry_whose_bar_opens_beyond_its_stop(run, alert):
+    def action(s: Script) -> None:
+        price = Price.from_str("246.00")
+        options = {"entry_order_type": OrderType.LIMIT, "entry_price": price}
+        s.bracket(OrderSide.BUY, "242.00", "255.00", **options)
+        if alert:
+            s.after(1, lambda _s: None)
+
+    out = run(245, [(240, 243, 239, 241)], action)
+
+    assert out.fill(out.resting).last_px == out.next_bar.open
+    stop = out.order(OrderType.STOP_MARKET, child=True)
+    assert out.fill(stop).last_px == out.next_bar.open
+    assert out.target.status == OrderStatus.CANCELED
+
+
+def test_a_limit_an_alert_released_early_rests_when_the_bar_opens_short_of_it(run):
+    def action(s: Script) -> None:
+        s.limit(OrderSide.SELL, "243.50")
+        s.after(1, lambda _s: None)
+
+    out = run(245, [(240, 242, 239, 241), (241, 244, 240, 242)], action)
+
+    fill = out.fill(out.resting)
+    assert fill.last_px == Price.from_str("243.50")
+    assert fill.ts_event == out.bars[-1].ts_init
+
+
+@pytest.mark.parametrize("tif", [TimeInForce.IOC, TimeInForce.FOK])
+def test_an_immediate_limit_an_alert_releases_between_bars_is_cancelled(run, tif):
+    """It cannot rest until the open, and the last close is not its price."""
+
+    def action(s: Script) -> None:
+        s.limit(OrderSide.SELL, "243.50", tif)
         s.after(1, lambda _s: None)
 
     out = run(245, [UP], action)

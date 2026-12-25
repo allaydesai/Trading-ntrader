@@ -168,6 +168,10 @@ and limits arriving with the bar. Pinned in `tests/integration/core/test_gap_awa
   was sent is unknown: if marketable at the open, it fills at the worst price of the bar, bounded
   by its limit (on a flat bar at the previous close Nautilus matches nothing, so it waits for the
   next bar).
+- A time alert between bars makes Nautilus release queued commands with no bar to match. A limit
+  released that way rests until the next bar and fills at its open if marketable there, as it
+  would without the alert. One that is not marketable there keeps resting (without the alert, an
+  untagged one is matched on arrival at the previous close), and an IOC/FOK one is cancelled.
 - A cancel or modify sent on the signal bar is queued behind the submit. The limit rests until
   that command is processed, so a cancelled one does not fill first (one "no fills from book"
   error is logged).
@@ -220,7 +224,8 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   it. An IOC/FOK tagged target is cancelled on arrival, even if N+2 opens beyond it. Nautilus logs one `Cannot fill order:
   no fills from book` error for that arrival (expected, not a data problem). An untagged limit
   keeps the venue's existing behaviour: matched on arrival against N+1's close, a price that can
-  lie outside N+2's range. Tagged or not, a target already marketable at N+2's open fills there.
+  lie outside N+2's range. Tagged or not, a resting (GTC) target already marketable at N+2's
+  open fills there.
 - **To protect the entry bar, send the stop with the entry.** The children of an order list whose
   entry is tagged `NEXT_OPEN` are released with it and matched against N+1's own prices, so the
   one-bar gap above does not apply. Use `order_factory.bracket(..., entry_tags=[NEXT_OPEN_TAG])`,
