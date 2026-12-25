@@ -514,6 +514,22 @@ class TestCoincidentTimeframes:
         assert model.open_at(equity.id, self.CLOSE) == Decimal("110.0")
         assert model.opened_by(equity, self.CLOSE) == self.CLOSE - 60_000_000_000
 
+    @pytest.mark.parametrize("daily_first", [True, False], ids=["daily-first", "minute-first"])
+    def test_a_limit_sent_after_the_open_takes_the_minute_bars_worst_price(self, daily_first):
+        equity, minute, daily = self._bars()
+        minute.low, daily.low = Price.from_str("109.00"), Price.from_str("99.00")
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(self.CLOSE))
+        model.register_bars([daily, minute])
+        order = SimpleNamespace(
+            order_type=OrderType.LIMIT, client_order_id="O-1", instrument_id=equity.id,
+            side=OrderSide.SELL, price=Price.from_str("98.00"), tags=None, events=[],
+            ts_init=self.CLOSE - 30_000_000_000, time_in_force=TimeInForce.GTC,
+        )  # fmt: skip
+        model.start_bar(daily if daily_first else minute, [order])
+        book = model.get_orderbook_for_fill_simulation(equity, order, None, None)
+        assert book is not None and book.best_bid_price() == Price.from_str("109.00")
+
     def test_registering_the_series_separately_keeps_the_finer_one(self):
         equity, minute, daily = self._bars()
         model = GapAwareFillModel()

@@ -36,12 +36,19 @@ there it SHALL fill at the worst price the bar traded, bounded by its limit.
 
 ### Requirement: A command sent after the open does not undo a fill at it
 A cancel or modify requested after a bar opened SHALL NOT prevent the fill, at that open, of a limit
-that was live and marketable there. A GTD limit that expired before the open SHALL NOT fill at it.
+that was live and marketable there, when the bar's open time is certain (a daily bar stamped at its
+session close, or an intraday bar that directly follows the last one). Otherwise the command SHALL
+hold: no fill uses an open that may not have been known. A GTD limit that expired before the open SHALL NOT fill at it.
 
 #### Scenario: an afternoon cancel
 - **WHEN** a sell limit at 243.50 is live, the next bar opens at 250.00 at 09:30, and a time alert at
   14:00 cancels the limit
 - **THEN** it is `FILLED` at 250.00
+
+#### Scenario: a cancel before an open of uncertain time
+- **WHEN** the next daily bar is stamped just before UTC midnight (as IBKR does) and a time alert at
+  08:00 New York cancels the limit
+- **THEN** it is `CANCELED` with no fill
 
 #### Scenario: an expired limit
 - **WHEN** a sell limit at 243.50 expires in the evening and the next bar opens at 250.00

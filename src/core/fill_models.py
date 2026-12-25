@@ -195,7 +195,9 @@ class GapAwareFillModel(FillModel):
         self._exchanges: dict[str, Any] = {}  # venue -> SimulatedExchange
         self._started: dict[str, Bar] = {}  # instrument -> its bar being matched
         self._resting: dict[str, set[ClientOrderId]] = {}  # instrument -> working at that open
-        self._waiting: set[ClientOrderId] = set()  # limits withheld on arrival until their bar
+        self._bars: dict[tuple[str, int], Bar] = {}  # (instrument, stamp) -> that open's bar
+        # instrument -> its limits withheld on arrival until its next bar
+        self._waiting: dict[str, set[ClientOrderId]] = defaultdict(set)
         self._priced: dict[ClientOrderId, Price] = {}  # limits the module fills, and where
 
     def register_clock(self, clock: Clock) -> None:
@@ -217,6 +219,7 @@ class GapAwareFillModel(FillModel):
             held = opens_by_ts[key].get(bar.ts_init)
             if held is None or _finer(entry[1], held[1]):
                 opens_by_ts[key][bar.ts_init] = entry
+                self._bars[key, bar.ts_init] = bar
         for key, by_ts in opens_by_ts.items():
             ordered = sorted(by_ts.items())
             self._bar_ts[key] = [ts for ts, _ in ordered]
@@ -505,7 +508,7 @@ def _price_when_marketable(
         arriving = order.liquidity_side == LiquiditySide.TAKER  # resting ones match as makers
         if not arriving or market is None or market.as_decimal() != bar_open:
             return None
-    return bar_open if in_time else _worst(order, model._started[key])
+    return bar_open if in_time else _worst(order, model._bars[key, now])
 
 
 @dataclass(frozen=True)
@@ -591,7 +594,7 @@ def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Inst
         if _immediate(order):
             model._cancel_at_venue(order)
         else:
-            model._waiting.add(order.client_order_id)
+            model._waiting[str(order.instrument_id)].add(order.client_order_id)
         return True
     return False
 
@@ -615,17 +618,34 @@ def _due_at_open(model: GapAwareFillModel, engine: Any, bar: Bar) -> list[tuple[
     """
     instrument, now = engine.instrument, bar.ts_init
     bar_open, opened = model.open_at(instrument.id, now), model.opened_by(instrument, now)
+    waiting = model._waiting.pop(str(instrument.id), set())
+    if bar_open is None:
+        return []
     due = []
     for order in engine.get_open_orders():
-        if order.client_order_id not in model._waiting:
+        if order.client_order_id not in waiting or _expired(order, opened):
             continue
-        model._waiting.discard(order.client_order_id)
-        if bar_open is None or not _marketable(order, bar_open) or _expired(order, opened):
-            continue
-        if _crosses(order, engine):
-            traded = bar_open if _commands(order).sent <= opened else _worst(order, bar)
+        if _marketable(order, bar_open) and _crosses(order, engine):
+            in_time = _commands(order).sent <= opened
+            executed = model._bars[str(instrument.id), now]
+            traded = bar_open if in_time else _worst(order, executed)
             due.append((order, _bounded(order, traded, instrument)))
     return due
+
+
+def _known_open(model: GapAwareFillModel, instrument: Instrument, last: int, ts: int) -> int | None:
+    """When the bar stamped ``ts`` opened, if that is certain; ``last`` is the stamp before it.
+
+    ``opened_by`` is the earliest it can have opened, so a fill from then on could use an open
+    nobody knew yet. Certain: an intraday bar that follows its predecessor directly, and a daily
+    bar stamped at its session close (never before ``last``: clocks change).
+    """
+    opened = model.opened_by(instrument, ts)
+    if _lead_at(model._bar_ts[str(instrument.id)], model._bar_leads, instrument, ts) is not None:
+        return opened if opened == last else None
+    rule = _daily_rule(instrument)
+    certain = rule is not None and at_session_close(ts, rule)
+    return max(opened, last) if certain else None
 
 
 def _due_before_late_commands(
@@ -633,30 +653,25 @@ def _due_before_late_commands(
 ) -> list[tuple[Order, Price]]:
     """The limits at ``engine`` that filled at an open before their cancel or modify was sent.
 
-    Between two bar stamps the next bar may already have opened. A limit live and marketable at
-    that open traded there, so a command a timer sent afterwards comes too late. The venue
-    would process it before the bar's prices, so the limit is filled first.
+    Between two bar stamps the next bar may already have opened (``_known_open``). A limit live
+    and marketable at that open traded there, so a command a timer sent afterwards comes too
+    late. The venue would process it before the bar's prices, so the limit is filled first.
     """
     instrument = engine.instrument
     stamps = model._bar_ts.get(str(instrument.id), [])
     i = bisect_left(stamps, now)
-    if i == len(stamps) or stamps[i] == now:
+    if i in (0, len(stamps)) or stamps[i] == now:
         return []
-    opened, bar_open = (
-        model.opened_by(instrument, stamps[i]),
-        model.open_at(instrument.id, stamps[i]),
-    )
-    if opened > now or bar_open is None:
+    opened = _known_open(model, instrument, stamps[i - 1], stamps[i])
+    bar_open = model.open_at(instrument.id, stamps[i])
+    if opened is None or opened > now or bar_open is None:
         return []
-    # ``opened`` can precede the last stamp (a clock change, a coarser bar next): a command sent by
-    # then belongs to the last bar, so it is not late.
-    last = max(opened, stamps[i - 1]) if i else opened
     due = []
     for order in engine.get_open_orders():
         if order.order_type != OrderType.LIMIT or not _marketable(order, bar_open):
             continue
         commands = _commands(order)
-        late = bool(commands.queued) and not commands.queued_by(last)
+        late = bool(commands.queued) and not commands.queued_by(opened)
         if late and commands.sent <= opened and not _expired(order, opened):
             touch = order.price.as_decimal() == bar_open and not _crosses(order, engine)
             if not touch or model.is_limit_filled():  # a resting limit just touched may not fill
@@ -750,7 +765,6 @@ class NextBarExecutionModule(SimulationModule):
     def pre_process(self, data: Data) -> None:
         """Process every command due by this bar before its prices are matched."""
         self._fill_model.register_exchange(self.exchange)
-        self._fill_before_late_commands(data.ts_init - 1)  # not yet drained by the timer
         self.exchange.process(data.ts_init)
         if isinstance(data, Bar):  # from here on, this instrument trades at this bar's prices
             engine = self.exchange.get_matching_engine(data.bar_type.instrument_id)

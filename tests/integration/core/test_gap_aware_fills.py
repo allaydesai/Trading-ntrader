@@ -103,14 +103,18 @@ class Script(Strategy):
 
 
 def _bars(
-    instrument: Instrument, series: list[Ohlc], volume: int, last_early: int = 0
+    instrument: Instrument,
+    series: list[Ohlc],
+    volume: int,
+    last_early: int = 0,
+    close: str = "21:00",
 ) -> list[Bar]:
-    """Weekday daily bars from (open, high, low, close), stamped at 21:00 UTC (the close).
+    """Weekday daily bars from (open, high, low, close), stamped at ``close`` UTC.
 
     The last one is stamped ``last_early`` hours before that, as across a clock change.
     """
     bar_type = BarType.from_str(f"{instrument.id}-1-DAY-LAST-EXTERNAL")
-    days = pd.bdate_range("2024-01-01 21:00", periods=len(series), tz="UTC", normalize=False)
+    days = pd.bdate_range(f"2024-01-01 {close}", periods=len(series), tz="UTC", normalize=False)
     days = [*days[:-1], days[-1] - pd.Timedelta(hours=last_early)]
     return [
         Bar(
@@ -173,28 +177,35 @@ def run():
         volume: int = 1_000_000,
         increment: str = "0.01",
         last_early: int = 0,
+        stamp: str = "21:00",
+        other: bool = False,
     ) -> Outcome:
         instrument = _instrument(increment)
         quiet = (close, close + 0.5, close - 0.5, close)
-        bars = _bars(instrument, [quiet, quiet, *nexts], volume, last_early)
+        bars = _bars(instrument, [quiet, quiet, *nexts], volume, last_early, stamp)
         engine = BacktestEngine(
             BacktestEngineConfig(
                 trader_id=TraderId("GAPLIMIT-001"), logging=LoggingConfig(bypass_logging=True)
             )
         )
         engines.append(engine)
+        instruments, data = [instrument], bars
+        if other:  # a quiet instrument on the same venue, its bars processed after each of these
+            instruments.append(_instrument(symbol="MSFT"))
+            data = bars + _bars(instruments[1], [quiet] * len(bars), volume, last_early, stamp)
         model = fill_model or GapAwareFillModel()
-        bind_fill_model(model, engine, bars)
+        bind_fill_model(model, engine, data)
         add_backtest_venue(
             engine,
             instrument.id.venue,
-            [instrument],
+            instruments,
             starting_balance=1_000_000,
             fill_model=model,
             equity_fee_model=MakerTakerFeeModel(),
         )
-        engine.add_instrument(instrument)
-        engine.add_data(bars)
+        for traded in instruments:
+            engine.add_instrument(traded)
+            engine.add_data([b for b in data if b.bar_type.instrument_id == traded.id])
         engine.add_strategy(Script(bars[0].bar_type, instrument, action))
         engine.run()
         return Outcome(engine, bars)
@@ -649,6 +660,36 @@ def test_a_cancel_sent_on_the_last_bar_holds_when_the_next_is_stamped_early(run)
 
     assert out.resting.status == OrderStatus.CANCELED
     assert out.resting.filled_qty == 0
+
+
+def test_a_premarket_cancel_holds_when_the_bars_stamp_does_not_say_when_it_opened(run):
+    """IBKR stamps daily bars just before UTC midnight. At 08:00 New York the open is unknown."""
+
+    def action(s: Script) -> None:
+        order = s.limit(OrderSide.SELL, "243.50")
+        s.after(13, lambda _s: s.cancel_order(order))
+
+    out = run(240, [UP], action, stamp="23:59:59.999999999")
+
+    assert out.resting.status == OrderStatus.CANCELED
+    assert out.resting.filled_qty == 0
+
+
+def test_a_target_cancelled_as_its_bar_ends_is_not_filled_at_that_bars_open(run):
+    """The next instrument's bar, at the same stamp, must not replay this one's open."""
+
+    def action(s: Script) -> None:
+        options = {"entry_order_type": OrderType.LIMIT, "entry_price": Price.from_str("99.00")}
+        target = s.bracket(OrderSide.BUY, "90.00", "103.00", **options)
+        s.on_order_accepted = lambda event: (
+            s.cancel_order(target) if event.client_order_id == target.client_order_id else None
+        )
+
+    out = run(104, [(105, 106, 98, 100), (100, 101, 99, 100)], action, other=True)
+
+    assert out.fill(out.resting).last_px == Price.from_str("99.00")
+    assert out.target.status == OrderStatus.CANCELED
+    assert out.target.filled_qty == 0
 
 
 def test_a_target_sent_after_the_open_does_not_fill_at_it_with_its_entry(run):

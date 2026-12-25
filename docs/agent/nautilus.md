@@ -168,8 +168,10 @@ and limits arriving with the bar. Pinned in `tests/integration/core/test_gap_awa
   was sent is unknown: if marketable at the open, it fills at the worst price of the bar, bounded
   by its limit. So does the target of a stop entry sent that way.
 - A cancel or modify a timer sends after the open is too late for a limit that was live and
-  marketable at it: the limit fills at that open first, stamped with the timer's time (or the
-  bar's). A GTD limit that expired before the open does not fill at it.
+  marketable at it: the limit fills at that open first, stamped with the timer's time. This needs
+  a certain open time: a daily bar stamped at its session close, or an intraday bar that directly
+  follows the last one. Otherwise (IBKR's daily stamp, the first intraday bar after a break) the
+  command holds, since the open may not have been known yet. A GTD limit that expired before the open does not fill at it.
 - A time alert between bars makes Nautilus release queued commands with no bar to match. A limit
   released that way rests until the next bar and fills at its open if marketable there, as it
   would without the alert. One that is not marketable there keeps resting (without the alert, an
