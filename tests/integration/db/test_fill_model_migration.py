@@ -80,6 +80,17 @@ def test_a_downgrade_that_would_lose_a_model_is_refused(probed):
         assert probed["kept"][table]["rows"] == ["default", "gap_aware"]
 
 
+def test_the_downgrade_guard_reads_the_tables_the_drop_would_change(probed):
+    assert probed["guarded_behind_another_schema"] is True
+
+
+def test_the_downgrade_locks_both_tables_before_it_checks_them():
+    """Otherwise a study opened between the check and the drop would lose its model."""
+    sql = _offline_sql("downgrade", "c5f8d2a6b1e7:e4a1b7c3d9f2")
+    lock = sql.index(f"LOCK TABLE {_STUDIES}, {_CANDIDATES} IN ACCESS EXCLUSIVE MODE")
+    assert sql.index("BEGIN;") < lock < sql.index("RAISE EXCEPTION") < sql.index("DROP COLUMN")
+
+
 def test_downgrade_drops_the_columns_and_keeps_the_rows(probed):
     for table in (_STUDIES, _CANDIDATES):
         after = probed["downgraded"][table]
@@ -102,6 +113,12 @@ def test_it_can_be_applied_again_and_over_existing_columns(probed):
     ],
 )
 def test_offline_sql_can_be_generated(direction, revisions, expected):
+    sql = _offline_sql(direction, revisions)
+    for table in (_STUDIES, _CANDIDATES):
+        assert f"ALTER TABLE {table} {expected}" in sql
+
+
+def _offline_sql(direction: str, revisions: str) -> str:
     completed = subprocess.run(
         [sys.executable, "-m", "alembic", direction, revisions, "--sql"],
         cwd=_REPO_ROOT,
@@ -110,5 +127,4 @@ def test_offline_sql_can_be_generated(direction, revisions, expected):
         text=True,
     )
     assert completed.returncode == 0, completed.stderr
-    for table in (_STUDIES, _CANDIDATES):
-        assert f"ALTER TABLE {table} {expected}" in completed.stdout
+    return completed.stdout

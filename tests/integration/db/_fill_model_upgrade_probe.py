@@ -17,6 +17,7 @@ from datetime import date
 from uuid import uuid4
 
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
@@ -151,6 +152,22 @@ def _downgrade_refused(config: Config, engine) -> list[str]:
     return refused
 
 
+def _guard_sees_past_another_schema(schema: str, engine) -> bool:
+    """The guard finds the tables where the ``DROP COLUMN`` would: anywhere on the search path."""
+    front = f"{schema}_front"
+    guard = ScriptDirectory("alembic").get_revision(THIS_REVISION).module.REFUSE_IF_USED
+    with engine.connect() as conn, conn.begin() as transaction:
+        conn.execute(text(f"CREATE SCHEMA {front}"))
+        conn.execute(text(f"SET LOCAL search_path = {front}, {schema}"))
+        try:
+            conn.execute(text(guard))
+        except DBAPIError as e:
+            return "fill_model is not default" in str(e)
+        finally:
+            transaction.rollback()  # drops the extra schema too
+    return False
+
+
 def main() -> int:
     schema, base_url = os.environ["MIGTEST_SCHEMA"], os.environ["MIGTEST_BASE_URL"]
     config = Config("alembic.ini")
@@ -171,6 +188,7 @@ def main() -> int:
             out["written"] = _describe(engine)
             out["refused"] = _refused(engine)
             out["downgrade_refused"] = _downgrade_refused(config, engine)
+            out["guarded_behind_another_schema"] = _guard_sees_past_another_schema(schema, engine)
             out["kept"] = _describe(engine)
             for table in TABLES:
                 with engine.begin() as conn:

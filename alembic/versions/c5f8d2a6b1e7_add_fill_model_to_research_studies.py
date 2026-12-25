@@ -36,18 +36,29 @@ _COLUMNS = (
 )
 
 
-def _refuse_if_used(table: str) -> str:
-    """SQL (so it also guards an ``--sql`` script) that fails if a row is not ``default``."""
-    return f"""
+# Keeps out writers until the drop commits, so no study can slip in after the check.
+_LOCK = f"LOCK TABLE {', '.join(table for table, _ in _COLUMNS)} IN ACCESS EXCLUSIVE MODE"
+
+# Fails if a row is not ``default``. SQL, so it also guards an ``--sql`` script. ``to_regclass``
+# resolves each table as the ``ALTER TABLE`` does, over the whole search path; a table without
+# the column has nothing to lose.
+REFUSE_IF_USED = """
 DO $$
+DECLARE
+    target text;
+    used boolean;
 BEGIN
-    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
-               AND table_name = '{table}' AND column_name = 'fill_model') THEN
-        IF EXISTS (SELECT 1 FROM {table} WHERE fill_model <> 'default') THEN
-            RAISE EXCEPTION '{table} has rows whose fill_model is not default; '
-                'downgrading would lose it';
+    FOREACH target IN ARRAY ARRAY['research_studies', 'research_candidates'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(target)
+                   AND attname = 'fill_model' AND NOT attisdropped) THEN
+            EXECUTE 'SELECT EXISTS (SELECT 1 FROM ' || target
+                || ' WHERE fill_model <> ''default'')' INTO used;
+            IF used THEN
+                RAISE EXCEPTION USING MESSAGE = target
+                    || ' has rows whose fill_model is not default; downgrading would lose it';
+            END IF;
         END IF;
-    END IF;
+    END LOOP;
 END $$
 """
 
@@ -64,7 +75,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Downgrade schema: drops only the columns; refused if that would lose a fill model."""
-    for table, _ in _COLUMNS:
-        op.execute(_refuse_if_used(table))
+    op.execute(_LOCK)
+    op.execute(REFUSE_IF_USED)
     for table, _ in reversed(_COLUMNS):
         op.execute(f"ALTER TABLE {table} DROP COLUMN IF EXISTS fill_model")
