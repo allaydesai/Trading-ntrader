@@ -359,6 +359,52 @@ def test_a_limit_repriced_on_its_signal_bar_is_matched_at_its_new_price(run, pri
         assert out.resting.status == OrderStatus.ACCEPTED
 
 
+@pytest.mark.parametrize("tags", [None, [NEXT_OPEN_TAG]], ids=["untagged", "tagged"])
+def test_a_queued_cancel_holds_when_a_timer_drains_the_queue_between_bars(run, tags):
+    """The venue releases both commands an hour after the close, with no bar at the clock."""
+
+    def action(s: Script) -> None:
+        s.cancel_order(s.limit(OrderSide.SELL, "243.50", tags=tags))
+        s.after(1, lambda _s: None)
+
+    out = run(245, [UP], action)
+
+    assert out.resting.status == OrderStatus.CANCELED
+    assert out.resting.filled_qty == 0
+
+
+def test_a_limit_repriced_then_cancelled_on_its_signal_bar_does_not_fill(run):
+    """The modify is applied first and is still marketable; the cancel behind it holds."""
+
+    def action(s: Script) -> None:
+        order = s.limit(OrderSide.SELL, "243.50")
+        s.modify_order(order, price=Price.from_str("244.00"))
+        s.cancel_order(order)
+
+    out = run(245, [UP], action)
+
+    assert out.resting.status == OrderStatus.CANCELED
+    assert out.resting.filled_qty == 0
+
+
+def test_a_modify_not_yet_at_the_venue_does_not_cost_a_resting_limit_the_open(run):
+    """An entry's fill callback, at the open, asks to modify the limit: that is for N+2."""
+
+    def action(s: Script) -> None:
+        resting = s.limit(OrderSide.SELL, "243.50")
+        entry = s.order_factory.market(s.instrument.id, OrderSide.BUY, QTY, tags=[NEXT_OPEN_TAG])
+        s.on_order_filled = lambda event: (
+            s.modify_order(resting, price=Price.from_str("244.00"))
+            if event.client_order_id == entry.client_order_id
+            else None
+        )
+        s.submit_order(entry)
+
+    out = run(240, [UP], action)
+
+    assert out.fill(out.resting).last_px == out.next_bar.open
+
+
 def test_a_target_cancelled_with_its_bracket_still_queued_does_not_fill(run):
     def action(s: Script) -> None:
         options = {"entry_tags": [NEXT_OPEN_TAG], "tp_post_only": False}
@@ -375,6 +421,7 @@ def test_a_target_cancelled_with_its_bracket_still_queued_does_not_fill(run):
     [
         (240, UP, OrderSide.SELL, "243.50", "249.00"),
         (240, UP, OrderSide.SELL, "249.50", "249.50"),
+        (245, UP, OrderSide.SELL, "243.50", "249.00"),  # also marketable at the last close
         (260, DOWN, OrderSide.BUY, "256.50", "251.00"),
         (260, DOWN, OrderSide.BUY, "250.50", "250.50"),
     ],

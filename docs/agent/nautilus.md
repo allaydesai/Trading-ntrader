@@ -170,6 +170,8 @@ and limits arriving with the bar. Pinned in `tests/integration/core/test_gap_awa
 - A cancel or modify sent on the signal bar is queued behind the submit. The limit rests until
   that command is processed, so a cancelled one does not fill first (one "no fills from book"
   error is logged).
+- A limit *exactly at* the open is a touch, so `prob_fill_on_limit` (0.95 in `make_fill_model`)
+  still decides it, as Nautilus draws that before asking the model for a price.
 - An IOC/FOK limit not marketable at the signal bar's close is cancelled on arrival by Nautilus
   before the fill model is asked, even if the bar opens beyond it.
 - The limit child of a `NEXT_OPEN` entry is never matched against the signal bar's close; if not

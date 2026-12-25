@@ -4,7 +4,8 @@
 On a gap-aware venue a `LIMIT` order that was live when a bar opened and is marketable at that open
 SHALL fill at the open, in full, snapped to the instrument's tick and never past its limit price.
 The venue's configured slippage MAY apply on top. A limit passive at the open SHALL fill at its limit
-price when touched. The default fill model SHALL be unchanged.
+price when touched. A limit exactly at the open is a touch, subject to `prob_fill_on_limit`. The
+default fill model SHALL be unchanged.
 
 #### Scenario: a bracket gapped through its target
 - **WHEN** a long bracket whose entry is tagged `NEXT_OPEN` has a 243.50 target, and the next bar
@@ -27,7 +28,7 @@ there it SHALL fill at the worst price the bar traded, bounded by its limit.
 #### Scenario: a timer sends a limit after the open
 - **WHEN** a time alert during a bar that opened at 250.00 and trades 249.00-252.00 sends a sell
   limit at 243.50
-- **THEN** it fills at 249.00
+- **THEN** it fills at 249.00, also when the previous bar closed at 245.00
 
 ### Requirement: Queued commands and earlier prices do not fill a limit
 A limit whose cancel or modify was requested before the bar opened SHALL NOT fill before that command
@@ -37,7 +38,8 @@ before its entry's fill.
 #### Scenario: a limit cancelled on its signal bar
 - **WHEN** a sell limit at 243.50 is sent and cancelled on a bar closing at 245.00, and the next
   bar opens at 250.00
-- **THEN** it ends `CANCELED` with no fill
+- **THEN** it ends `CANCELED` with no fill, also when a timer drains the queue between the bars or
+  the limit was modified before it was cancelled
 
 #### Scenario: a target the signal bar closed beyond
 - **WHEN** a long bracket's 243.50 target is sent on a bar closing at 245.00, and the next bar

@@ -72,6 +72,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections import defaultdict
+from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from typing import Any, Iterable, Sequence
 
@@ -92,10 +93,12 @@ from nautilus_trader.model.enums import (
     TimeInForce,
 )
 from nautilus_trader.model.events import (
-    OrderAccepted,
+    OrderCancelRejected,
+    OrderModifyRejected,
     OrderPendingCancel,
     OrderPendingUpdate,
     OrderSubmitted,
+    OrderUpdated,
 )
 from nautilus_trader.model.identifiers import ClientOrderId
 from nautilus_trader.model.instruments import Equity, FuturesContract, Instrument
@@ -348,12 +351,10 @@ class GapAwareFillModel(FillModel):
 
 
 _SUBMIT, _CANCEL = OrderSubmitted, OrderPendingCancel
-_SENT = (OrderSubmitted, OrderPendingUpdate)  # the order as it stands: its submit or last modify
-_QUEUED = (OrderPendingCancel, OrderPendingUpdate)
 _DAY_NS = 86_400_000_000_000
 
 
-def _by(order: Order, event_type: type[Any] | tuple[type[Any], ...], opened: int) -> bool:
+def _by(order: Order, event_type: type[Any], opened: int) -> bool:
     """The order's last ``event_type`` event (submit, cancel request) came by ``opened``.
 
     A ``NEXT_OPEN`` order fills, and is cancelled, only at an open that had not happened when
@@ -363,7 +364,7 @@ def _by(order: Order, event_type: type[Any] | tuple[type[Any], ...], opened: int
     """
     stamps = [e.ts_event for e in order.events if isinstance(e, event_type)]
     if not stamps:
-        return event_type is not _CANCEL and order.ts_init <= opened
+        return event_type is _SUBMIT and order.ts_init <= opened
     return bool(stamps[-1] <= opened)
 
 
@@ -440,7 +441,8 @@ def _gapped_limit_price(
 
     The engine would fill it at its limit price, or on arrival at the previous close: with a gap,
     prices this bar never traded. The price is snapped to the tick like a ``NEXT_OPEN`` fill, so a
-    bracket gapped through its target enters and exits at one price, but never past the limit.
+    bracket gapped through its target enters and exits at one price (on an exact half tick, each
+    leg rounds against itself), but never past the limit.
     (The venue's configured slippage applies on top, as to every fill.)
     """
     bar_open = model.open_at(order.instrument_id, now)
@@ -472,13 +474,14 @@ def _price_when_marketable(
       is unknown, so the worst the bar traded.
     - Activated during the bar by its entry's fill: the open if it arrives marketable at that
       price (the entry triggered there); otherwise None: the engine fills it when touched.
-    - Arriving with a bar that opened before it was sent (a mixed-timeframe run releasing it on a
-      coarser bar), or with its cancel or modify queued behind it: None.
+    - Arriving with a bar that opened before it was sent (a timer, or a mixed-timeframe run
+      releasing it on a coarser bar), or with its cancel or modify queued: None, it waits.
     """
     opened = model.opened_by(instrument, now)
-    in_time = _by(order, _SENT, opened)
+    commands = _commands(order)
+    in_time = commands.sent <= opened
     if _before_its_bar(model, order, now):
-        return bar_open if in_time and not _change_queued(order, opened) else None
+        return bar_open if in_time and not commands.queued_by(opened) else None
     key = str(order.instrument_id)
     if order.client_order_id not in model._resting[key]:
         arriving = order.liquidity_side == LiquiditySide.TAKER  # resting ones match as makers
@@ -491,15 +494,55 @@ def _price_when_marketable(
     return worst.as_decimal()
 
 
-def _change_queued(order: Order, opened: int) -> bool:
-    """A limit's cancel or modify, requested by ``opened``, is in flight behind its submit.
+@dataclass(frozen=True)
+class _Commands:
+    """An order's commands, from its events (its status is reset when the venue accepts it)."""
 
-    Read from the events: the venue has just accepted the order, which resets its status.
+    sent: int  # the submit, or the last modify the venue applied: the order as it works now
+    queued: tuple[int, ...]  # modifies and a cancel requested but not yet processed
+
+    def queued_by(self, ts: int) -> bool:
+        """A modify or cancel requested by ``ts`` is still in flight."""
+        return any(requested <= ts for requested in self.queued)
+
+
+def _commands(order: Order) -> _Commands:
+    """When ``order``, as it works now, was sent, and what is in flight behind it."""
+    sent, updates, cancels = order.ts_init, [], []
+    for event in order.events:
+        if isinstance(event, OrderSubmitted):
+            sent = event.ts_event
+        elif isinstance(event, OrderPendingUpdate):
+            updates.append(event.ts_event)
+        elif isinstance(event, OrderUpdated) and updates:  # without a request: the venue's own
+            sent = updates.pop(0)
+        elif isinstance(event, OrderModifyRejected) and updates:
+            updates.pop(0)
+        elif isinstance(event, OrderPendingCancel):
+            cancels = [event.ts_event]
+        elif isinstance(event, OrderCancelRejected):
+            cancels = []
+    return _Commands(sent, (*updates, *cancels))
+
+
+def _limit_waits(model: GapAwareFillModel, order: Order, now: int, instrument: Instrument) -> bool:
+    """Whether a limit arriving before its bar's prices rests instead of matching the book.
+
+    It waits if it was sent after the bar at the clock (or the next one, when a timer drained the
+    queue with none there) opened: neither the previous close nor that open is its price. It
+    also waits for a cancel or modify queued behind it, unless requested after that open.
     """
-    if order.order_type != OrderType.LIMIT:
+    if order.order_type != OrderType.LIMIT or not _before_its_bar(model, order, now):
         return False
-    sent = [e for e in order.events if not isinstance(e, OrderAccepted)]
-    return bool(sent) and isinstance(sent[-1], _QUEUED) and bool(sent[-1].ts_event <= opened)
+    if _tagged_limit(order) or _next_open_child(model, order):
+        return True
+    commands = _commands(order)
+    stamps = model._bar_ts.get(str(order.instrument_id), [])
+    i = bisect_left(stamps, now)
+    if i == len(stamps):  # no bar to wait for
+        return commands.queued_by(now)
+    opened = model.opened_by(instrument, stamps[i])
+    return commands.sent > opened or commands.queued_by(opened if stamps[i] == now else now)
 
 
 def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Instrument) -> bool:
@@ -509,7 +552,8 @@ def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Inst
     or in a drain with no bar at the clock (cancelled at its venue here); no bar now; or sent
     after its bar opened. A ``NEXT_OPEN``-tagged limit (a target placed from the fill), or the
     limit child of a ``NEXT_OPEN`` entry (which filled at this bar's open), or any limit whose
-    cancel or modify is queued behind it (the queued command then finds it resting), while its
+    cancel or modify is queued behind it (the queued command then finds it resting) or that a
+    timer sent while its bar was already trading (``_limit_waits``), while its
     instrument's current bar has not started (``start_bar``; the book still holds an
     earlier bar, whichever venue or timer drained the queue): it rests, or is cancelled if
     IOC/FOK, so it is matched only against prices of a bar it was live for. "Its bar opened"
@@ -525,12 +569,7 @@ def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Inst
             model._cancel_at_venue(order)
             return True
         return no_open or not _by(order, _SUBMIT, opened)
-    waits = (
-        _tagged_limit(order)
-        or _next_open_child(model, order)
-        or _change_queued(order, model.opened_by(instrument, now))
-    )
-    if waits and _before_its_bar(model, order, now):
+    if _limit_waits(model, order, now, instrument):
         if order.time_in_force in (TimeInForce.IOC, TimeInForce.FOK):
             model._cancel_at_venue(order)
         return True
