@@ -1,0 +1,57 @@
+## ADDED Requirements
+
+### Requirement: A limit marketable at the open fills at the open
+On a gap-aware venue a `LIMIT` order that was live when a bar opened and is marketable at that open
+SHALL fill at the open, in full, snapped to the instrument's tick and never past its limit price.
+The venue's configured slippage MAY apply on top. A limit passive at the open SHALL fill at its limit
+price when touched. The default fill model SHALL be unchanged.
+
+#### Scenario: a bracket gapped through its target
+- **WHEN** a long bracket whose entry is tagged `NEXT_OPEN` has a 243.50 target, and the next bar
+  opens at 250.00 and trades 249.00-252.00
+- **THEN** the entry and the target both fill at 250.00 and the stop is cancelled
+
+#### Scenario: a resting limit across a gap
+- **WHEN** a buy limit at 256.50 rests and the next bar opens at 250.00
+- **THEN** it fills at 250.00
+
+#### Scenario: a target activated during the bar
+- **WHEN** a buy limit entry at 99.00 is touched after a 105.00 open, and the bar then trades back
+  through its 103.00 target
+- **THEN** the target fills at 103.00, not at 105.00
+
+### Requirement: No limit fills at an open that predates it
+A limit sent or modified while a bar trades SHALL NOT fill at that bar's open. If it is marketable
+there it SHALL fill at the worst price the bar traded, bounded by its limit.
+
+#### Scenario: a timer sends a limit after the open
+- **WHEN** a time alert during a bar that opened at 250.00 and trades 249.00-252.00 sends a sell
+  limit at 243.50
+- **THEN** it fills at 249.00
+
+### Requirement: Queued commands and earlier prices do not fill a limit
+A limit whose cancel or modify was requested before the bar opened SHALL NOT fill before that command
+is processed. The limit child of a `NEXT_OPEN` entry SHALL NOT be matched against a price from
+before its entry's fill.
+
+#### Scenario: a limit cancelled on its signal bar
+- **WHEN** a sell limit at 243.50 is sent and cancelled on a bar closing at 245.00, and the next
+  bar opens at 250.00
+- **THEN** it ends `CANCELED` with no fill
+
+#### Scenario: a target the signal bar closed beyond
+- **WHEN** a long bracket's 243.50 target is sent on a bar closing at 245.00, and the next bar
+  opens at 240.00 with a high of 242.00
+- **THEN** the entry fills at 240.00 and the target keeps working
+
+### Requirement: Run-end fills are for live market orders
+On the run's last bar only a `SUBMITTED` market order tagged `RUN_END` SHALL fill at that bar's
+close.
+
+#### Scenario: cancelled on the last bar
+- **WHEN** a `RUN_END` market order is sent and cancelled on the last bar
+- **THEN** it does not fill
+
+#### Scenario: a tagged limit
+- **WHEN** a limit tagged `RUN_END` and marketable at the last close is sent on the last bar
+- **THEN** it does not fill

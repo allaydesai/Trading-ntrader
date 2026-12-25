@@ -161,12 +161,22 @@ price. When the bar opens beyond it (a long's 243.50 target on a bar that opens 
 at the open fills at the open, in full, snapped to the tick but never past its limit. That holds
 for resting limits, bracket targets on their entry bar (entry and target both fill at the open)
 and limits arriving with the bar. Pinned in `tests/integration/core/test_gap_aware_fills.py`.
-- A limit passive at the open fills at its limit price when touched. So does one activated during
-  the bar (the target of a limit or stop entry triggered intrabar): it was not live at the open.
+- A limit passive at the open fills at its limit price when touched. So does one activated later
+  in the bar (the target of an entry triggered intrabar): it was not live at the open. The target
+  of a stop entry that triggers *at* the open fills at the open too.
+- A limit a timer sends while the bar trades cannot have that earlier open, and the price when it
+  was sent is unknown: if marketable at the open, it fills at the worst price of the bar, bounded
+  by its limit.
+- A cancel or modify sent on the signal bar is queued behind the submit. The limit rests until
+  that command is processed, so a cancelled one does not fill first (one "no fills from book"
+  error is logged).
+- An IOC/FOK limit not marketable at the signal bar's close is cancelled on arrival by Nautilus
+  before the fill model is asked, even if the bar opens beyond it.
 - The limit child of a `NEXT_OPEN` entry is never matched against the signal bar's close; if not
   marketable at the open it rests. `OrderFactory.bracket` makes the target post-only by default,
-  and Nautilus rejects a post-only limit that the signal bar's close is already beyond, before the
-  fill model is asked: pass `tp_post_only=False` if a target can sit there.
+  and Nautilus rejects a post-only limit that is marketable on arrival (the signal bar's close is
+  already beyond it, or its entry triggered beyond it) before the fill model is asked: pass
+  `tp_post_only=False` if a target can sit there.
 - Stop-limit, limit-if-touched and trailing orders keep Nautilus' logic, as does every order on
   the default fill model. The configured one tick of slippage still applies on top.
 
@@ -203,7 +213,8 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   a target N+1 closed through does not fill at that stale close; it fills only if N+2 reaches
   it. An IOC/FOK tagged target is cancelled on arrival. Nautilus logs one `Cannot fill order:
   no fills from book` error for that arrival (expected, not a data problem). An untagged limit
-  keeps the venue's existing behaviour: matched on arrival against N+1's close.
+  keeps the venue's existing behaviour: matched on arrival against N+1's close, a price that can
+  lie outside N+2's range. Tagged or not, a target already marketable at N+2's open fills there.
 - **To protect the entry bar, send the stop with the entry.** The children of an order list whose
   entry is tagged `NEXT_OPEN` are released with it and matched against N+1's own prices, so the
   one-bar gap above does not apply. Use `order_factory.bracket(..., entry_tags=[NEXT_OPEN_TAG])`,

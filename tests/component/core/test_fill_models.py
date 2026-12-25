@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 from nautilus_trader.backtest.models import FillModel
-from nautilus_trader.model.enums import OrderSide, OrderStatus, OrderType
+from nautilus_trader.model.enums import LiquiditySide, OrderSide, OrderStatus, OrderType
 from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.objects import Price
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
@@ -626,6 +626,7 @@ class TestLimitMarketableAtTheOpen:
             tags=None,
             events=[],
             ts_init=sent,
+            liquidity_side=LiquiditySide.MAKER,
         )
         if started:
             model.start_bar(bar, [order] if resting else [])

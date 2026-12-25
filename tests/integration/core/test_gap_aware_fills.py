@@ -19,13 +19,21 @@ import pytest
 from nautilus_trader.backtest.engine import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.backtest.models import FillModel, MakerTakerFeeModel
 from nautilus_trader.config import LoggingConfig
+from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.model.data import Bar, BarType
-from nautilus_trader.model.enums import OrderSide, OrderStatus, OrderType, TimeInForce
+from nautilus_trader.model.enums import (
+    ContingencyType,
+    OrderSide,
+    OrderStatus,
+    OrderType,
+    TimeInForce,
+    TriggerType,
+)
 from nautilus_trader.model.events import OrderFilled
 from nautilus_trader.model.identifiers import TraderId
 from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.model.objects import Price, Quantity
-from nautilus_trader.model.orders import Order
+from nautilus_trader.model.orders import LimitOrder, Order, OrderList, StopMarketOrder
 from nautilus_trader.trading.strategy import Strategy
 
 from src.core.backtest_venue import add_backtest_venue
@@ -57,29 +65,37 @@ class Script(Strategy):
             self.action(self)
         self.bars_seen += 1
 
-    def limit(self, side: OrderSide, price: str, tif: TimeInForce = TimeInForce.GTC) -> None:
+    def limit(self, side: OrderSide, price: str, tif=TimeInForce.GTC, tags=None) -> Order:
         order = self.order_factory.limit(
-            self.instrument.id, side, QTY, Price.from_str(price), time_in_force=tif
+            self.instrument.id, side, QTY, Price.from_str(price), time_in_force=tif, tags=tags
         )
         self.submit_order(order)
+        return order
 
-    def bracket(self, side: OrderSide, stop: str, target: str, **options) -> None:
-        self.submit_order_list(
-            self.order_factory.bracket(
-                instrument_id=self.instrument.id,
-                order_side=side,
-                quantity=QTY,
-                sl_trigger_price=Price.from_str(stop),
-                tp_price=Price.from_str(target),
-                **options,
-            )
+    def after(self, hours: float, action: Action) -> None:
+        """Run ``action`` from a time alert ``hours`` after now."""
+        self.clock.set_time_alert(
+            "later", self.clock.utc_now() + pd.Timedelta(hours=hours), lambda _event: action(self)
         )
+
+    def bracket(self, side: OrderSide, stop: str, target: str, **options) -> Order:
+        """Sends the bracket; returns its target."""
+        orders = self.order_factory.bracket(
+            instrument_id=self.instrument.id,
+            order_side=side,
+            quantity=QTY,
+            sl_trigger_price=Price.from_str(stop),
+            tp_price=Price.from_str(target),
+            **options,
+        )
+        self.submit_order_list(orders)
+        return orders.orders[2]
 
 
 def _bars(instrument: Instrument, series: list[Ohlc], volume: int) -> list[Bar]:
     """Weekday daily bars from (open, high, low, close), stamped at 21:00 UTC (the close)."""
     bar_type = BarType.from_str(f"{instrument.id}-1-DAY-LAST-EXTERNAL")
-    days = pd.bdate_range("2024-01-01 21:00", periods=len(series), tz="UTC")
+    days = pd.bdate_range("2024-01-01 21:00", periods=len(series), tz="UTC", normalize=False)
     return [
         Bar(
             bar_type,
@@ -272,8 +288,9 @@ def test_a_limit_exactly_at_the_open_fills_there(run, close, bar, side, price):
     [
         (104, (105, 106, 98, 104), OrderSide.BUY, "99.00", "90.00", "103.00"),
         (96, (95, 102, 94, 96), OrderSide.SELL, "101.00", "110.00", "97.00"),
+        (104, (105, 106, 98, 105), OrderSide.BUY, "99.00", "90.00", "103.00"),
     ],
-    ids=["long", "short"],
+    ids=["long", "short", "long-closing-at-the-open"],
 )
 def test_a_target_activated_during_the_bar_does_not_fill_at_its_earlier_open(
     run, close, bar, side, entry, stop, target
@@ -309,15 +326,112 @@ def test_a_resting_limit_fills_in_one_fill_at_the_open_of_a_thin_bar(run):
 def test_a_tagged_limit_fills_at_an_open_the_bar_never_trades_back_to(run):
     """N+1 opens at N's close (Nautilus then has no price change to match) and falls away."""
 
-    def action(s: Script) -> None:
-        order = s.order_factory.limit(
-            s.instrument.id, OrderSide.SELL, QTY, Price.from_str("243.50"), tags=[NEXT_OPEN_TAG]
-        )
-        s.submit_order(order)
-
-    out = run(245, [(245, 245, 240, 241)], action)
+    out = run(
+        245,
+        [(245, 245, 240, 241)],
+        lambda s: s.limit(OrderSide.SELL, "243.50", tags=[NEXT_OPEN_TAG]),
+    )
 
     assert out.fill(out.resting).last_px == out.next_bar.open
+
+
+@pytest.mark.parametrize("tags", [None, [NEXT_OPEN_TAG]], ids=["untagged", "tagged"])
+@pytest.mark.parametrize("close", [240, 245], ids=["passive-at-close", "marketable-at-close"])
+def test_a_limit_cancelled_on_its_signal_bar_does_not_fill(run, tags, close):
+    """The cancel is queued behind the submit, which must not fill at the open first."""
+    out = run(close, [UP], lambda s: s.cancel_order(s.limit(OrderSide.SELL, "243.50", tags=tags)))
+
+    assert out.resting.status == OrderStatus.CANCELED
+    assert out.resting.filled_qty == 0
+
+
+@pytest.mark.parametrize("price, filled", [("260.00", False), ("244.00", True)])
+def test_a_limit_repriced_on_its_signal_bar_is_matched_at_its_new_price(run, price, filled):
+    def action(s: Script) -> None:
+        s.modify_order(s.limit(OrderSide.SELL, "243.50"), price=Price.from_str(price))
+
+    out = run(245, [UP], action)
+
+    assert out.resting.price == Price.from_str(price)
+    if filled:
+        assert out.fill(out.resting).last_px == out.next_bar.open
+    else:
+        assert out.resting.status == OrderStatus.ACCEPTED
+
+
+def test_a_target_cancelled_with_its_bracket_still_queued_does_not_fill(run):
+    def action(s: Script) -> None:
+        options = {"entry_tags": [NEXT_OPEN_TAG], "tp_post_only": False}
+        s.cancel_order(s.bracket(OrderSide.BUY, "200.00", "243.50", **options))
+
+    out = run(245, [UP], action)
+
+    assert out.fill(out.entry).last_px == out.next_bar.open
+    assert out.target.status == OrderStatus.CANCELED
+
+
+@pytest.mark.parametrize(
+    "close, bar, side, price, expected",
+    [
+        (240, UP, OrderSide.SELL, "243.50", "249.00"),
+        (240, UP, OrderSide.SELL, "249.50", "249.50"),
+        (260, DOWN, OrderSide.BUY, "256.50", "251.00"),
+        (260, DOWN, OrderSide.BUY, "250.50", "250.50"),
+    ],
+)
+def test_a_limit_sent_while_the_bar_trades_never_fills_at_its_earlier_open(
+    run, close, bar, side, price, expected
+):
+    """A timer sends it after the 09:30 open. The price then is unknown, so it fills at the
+    worst price the bar traded, bounded by its limit: neither the open nor out of range."""
+    out = run(close, [bar], lambda s: s.after(22, lambda s: s.limit(side, price)))
+
+    assert out.fill(out.resting).last_px == Price.from_str(expected)
+
+
+def _stop_entry(s: Script, trigger: str, target: str) -> OrderList:
+    """A buy-stop entry and its sell target (``OrderFactory.bracket`` builds no stop entries)."""
+    entry_id = s.order_factory.generate_client_order_id()
+    target_id = s.order_factory.generate_client_order_id()
+    list_id = s.order_factory.generate_order_list_id()
+    common = dict(
+        trader_id=s.trader_id,
+        strategy_id=s.id,
+        instrument_id=s.instrument.id,
+        quantity=QTY,
+        ts_init=s.clock.timestamp_ns(),
+        order_list_id=list_id,
+    )
+    entry = StopMarketOrder(
+        client_order_id=entry_id,
+        order_side=OrderSide.BUY,
+        trigger_price=Price.from_str(f"{trigger}.00"),
+        trigger_type=TriggerType.DEFAULT,
+        init_id=UUID4(),
+        contingency_type=ContingencyType.OTO,
+        linked_order_ids=[target_id],
+        **common,
+    )
+    exit_ = LimitOrder(
+        client_order_id=target_id,
+        order_side=OrderSide.SELL,
+        price=Price.from_str(f"{target}.00"),
+        init_id=UUID4(),
+        reduce_only=True,
+        parent_order_id=entry_id,
+        **common,
+    )
+    return OrderList(list_id, [entry, exit_])
+
+
+@pytest.mark.parametrize("volume", [4, 1_000_000], ids=["thin", "liquid"])
+def test_a_stop_entry_gapped_through_its_target_is_in_and_out_at_the_open(run, volume):
+    """The entry triggers at the open, so its target arrives at that price, not later."""
+    out = run(240, [UP], lambda s: s.submit_order_list(_stop_entry(s, "245", "248")), volume=volume)
+
+    assert out.fill(out.order(OrderType.STOP_MARKET)).last_px == out.next_bar.open
+    assert out.fill(out.target).last_px == out.next_bar.open
+    assert out.engine.cache.positions_open() == []
 
 
 def test_an_off_tick_open_fills_on_the_tick_like_the_entry(run):
