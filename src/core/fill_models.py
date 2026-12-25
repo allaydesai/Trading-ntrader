@@ -1,6 +1,6 @@
 """Custom fill models for realistic backtest execution.
 
-``GapAwareFillModel`` corrects two artifacts of the Nautilus ``SimulatedExchange``
+``GapAwareFillModel`` corrects three artifacts of the Nautilus ``SimulatedExchange``
 when matching against L1 daily-bar data (verified against nautilus_trader 1.220):
 
 1. **Stop-market gap fills** — the engine fills a triggered stop-market order at
@@ -20,16 +20,23 @@ when matching against L1 daily-bar data (verified against nautilus_trader 1.220)
    ``MOO_EXIT_TAG`` then fills at the open of the bar it executes on (T+1), and the fill,
    the position change and any realised P&L all carry T+1's timestamp.
 
-   Limit, stop and cancel commands behave as before: when they are released the book
-   still holds T's close, and nothing has traded since. An *untagged* market order on
-   a gap-aware venue fills at T's close but is stamped on T+1. Orders sent from a fill
-   callback at T+1 (a stop placed from the fill) are in flight like any other command and
-   reach the venue at the start of T+2. A next-open order signalled on the final bar has
-   no next bar and does not fill. Nor does an untagged one sent as the run stops
+   Limit, stop and cancel commands are released while the book still holds T's close, and
+   nothing has traded since (a limit marketable at T+1's open fills there, see 3). An
+   *untagged* market order on a gap-aware venue fills at T's close but is stamped on T+1.
+   Orders sent from a fill callback at T+1 (a stop placed from the fill) are in flight like any
+   other command and reach the venue at the start of T+2. A next-open order signalled on the
+   final bar has no next bar and does not fill. Nor does an untagged one sent as the run stops
    (``on_stop``), unless it is tagged ``RUN_END_TAG``: the module then fills it at the last
-   close, stamped with the last bar's time, as a default venue does. Nautilus processes
-   every venue after each data point, so every instrument in a gap-aware run must have bars
-   at the same timestamps (``bind_fill_model`` checks).
+   close, stamped with the last bar's time, as a default venue does. Nautilus processes every
+   venue after each data point, so every instrument in a gap-aware run must have bars at the
+   same timestamps (``bind_fill_model`` checks).
+
+3. **Limit gap fills** — the engine fills a resting limit the market moved through at its limit
+   price even when the bar *opens* beyond it (a take-profit gapped through), a price the bar
+   never traded. This model fills a limit already marketable at the open there, in full and
+   snapped to the tick, whether it was resting or arrives with the bar (so at that open rather
+   than at the previous close). One passive at the open still fills at its limit price, as does
+   one that only became active during the bar (the target of an entry triggered intrabar).
 
 **Opting in with ``NEXT_OPEN``** (``src/core/next_open.py``) adds, for those orders only:
 
@@ -43,9 +50,11 @@ when matching against L1 daily-bar data (verified against nautilus_trader 1.220)
 - a **limit** order tagged ``NEXT_OPEN`` (a target placed from the fill) is matched only
   against prices of a bar it was live for: while its instrument's book still holds an
   earlier bar (its arrival, whichever venue or timer drained the queue) it gets no liquidity
-  and rests; an IOC/FOK one is cancelled. Nautilus logs one "no fills from book" error each
-  time. Untagged limits keep the venue's behaviour (matched on arrival against the previous
-  close).
+  and rests, unless it is marketable at its bar's open; an IOC/FOK one is cancelled. Nautilus
+  logs one "no fills from book" error each time. The limit child of a ``NEXT_OPEN`` entry (a
+  bracket's target) is treated the same: its entry filled at that open, so no earlier price can
+  fill it. Other untagged limits not marketable at the open keep the venue's behaviour (matched
+  on arrival against the previous close).
 
 An order tagged only ``MOO_EXIT`` follows exactly the earlier path (repriced to the open,
 precision-only), so existing strategies fill exactly as before.
@@ -53,7 +62,7 @@ precision-only), so existing strategies fill exactly as before.
 ``bind_fill_model`` registers what the model needs before the run (the orchestrator
 calls it): the engine clock (to know which bar is being matched) and the bar series
 (to look up bar opens). Without them it degrades to the default engine fill logic.
-All other order types pass through untouched.
+All other order types (stop-limit, if-touched, trailing) pass through untouched.
 """
 
 from __future__ import annotations
@@ -61,7 +70,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections import defaultdict
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
 from nautilus_trader.backtest.config import SimulationModuleConfig
 from nautilus_trader.backtest.engine import BacktestEngine
@@ -72,7 +81,8 @@ from nautilus_trader.core.data import Data
 from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.data import Bar, BookOrder
 from nautilus_trader.model.enums import BookType, OrderSide, OrderStatus, OrderType, TimeInForce
-from nautilus_trader.model.events import OrderPendingCancel, OrderSubmitted
+from nautilus_trader.model.events import OrderPendingCancel, OrderPendingUpdate, OrderSubmitted
+from nautilus_trader.model.identifiers import ClientOrderId
 from nautilus_trader.model.instruments import Equity, FuturesContract, Instrument
 from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.model.orders import Order
@@ -164,6 +174,7 @@ class GapAwareFillModel(FillModel):
         self._bar_leads: dict[str, list[int | None]] = {}  # close - open; None: daily
         self._exchanges: dict[str, Any] = {}  # venue -> SimulatedExchange
         self._started: dict[str, int] = {}  # instrument -> ts of its bar being matched
+        self._resting: dict[str, set[ClientOrderId]] = {}  # instrument -> working at that open
 
     def register_clock(self, clock: Clock) -> None:
         """Register the engine clock (``engine.kernel.clock``) used for bar lookup."""
@@ -199,6 +210,9 @@ class GapAwareFillModel(FillModel):
     ) -> OrderBook | None:
         """Return a one-level book at the corrected price, or None for default logic.
 
+        A ``LIMIT`` order already marketable at the open of the bar at the clock fills at that
+        open (``_limit_open_price``); any other limit keeps the default logic.
+
         For a ``NEXT_OPEN`` order an empty book (no fill) goes to one already closed, to one
         whose cancel was requested before its bar opened (cancelled at its venue here, so the
         run sees ``OrderCanceled``), and to one released with no bar at the clock or sent
@@ -206,19 +220,30 @@ class GapAwareFillModel(FillModel):
         order tagged only ``MOO_EXIT`` sent after the bar at the clock opened (a mixed-timeframe
         run releasing it on a coarser bar) is not repriced to that open: the default fill.
         """
-        now = self._clock.timestamp_ns() if self._clock is not None else None
-        if now is not None and _withheld(self, order, now, instrument):
+        if self._clock is None:
+            return None
+        now = self._clock.timestamp_ns()
+        open_price = _limit_open_price(self, order, now, instrument)
+        if open_price is not None:
+            return _level_book(instrument, order.side, open_price)
+        if _withheld(self, order, now, instrument):
             return _empty_book(instrument)
-        if now is not None and _stale_open(self, order, now, instrument):
+        if _stale_open(self, order, now, instrument):
             return None
         fill_price = self._fill_price_for(order)
         if fill_price is None:
             return None
         return self._single_level_book(instrument, order.side, fill_price, snap=opts_in(order))
 
-    def start_bar(self, bar: Bar) -> None:
-        """``bar``'s prices are about to be matched (its queued commands are released)."""
-        self._started[str(bar.bar_type.instrument_id)] = bar.ts_init
+    def start_bar(self, bar: Bar, working: Iterable[Order]) -> None:
+        """``bar``'s prices are about to be matched (its queued commands are released).
+
+        Its open is matched against the instrument's ``working`` orders; one activated later in
+        the bar (the child of an entry triggered intrabar) was not there for it.
+        """
+        key = str(bar.bar_type.instrument_id)
+        self._started[key] = bar.ts_init
+        self._resting[key] = {order.client_order_id for order in working}
 
     def register_exchange(self, exchange: Any) -> None:
         """Register a gap-aware venue's ``SimulatedExchange`` (``NextBarExecutionModule``)."""
@@ -303,22 +328,15 @@ class GapAwareFillModel(FillModel):
             if snap
             else Price(float(price), instrument.price_precision)
         )
-        book = OrderBook(instrument_id=instrument.id, book_type=BookType.L2_MBP)
-        level = BookOrder(
-            side=OrderSide.BUY if side == OrderSide.SELL else OrderSide.SELL,
-            price=level_price,
-            size=Quantity(_UNLIMITED_SIZE, instrument.size_precision),
-            order_id=1,
-        )
-        book.add(level, 0, 0)
-        return book
+        return _level_book(instrument, side, level_price)
 
 
 _SUBMIT, _CANCEL = OrderSubmitted, OrderPendingCancel
+_SENT = (OrderSubmitted, OrderPendingUpdate)  # the order as it stands: its submit or last modify
 _DAY_NS = 86_400_000_000_000
 
 
-def _by(order: Order, event_type: type[Any], opened: int) -> bool:
+def _by(order: Order, event_type: type[Any] | tuple[type[Any], ...], opened: int) -> bool:
     """The order's last ``event_type`` event (submit, cancel request) came by ``opened``.
 
     A ``NEXT_OPEN`` order fills, and is cancelled, only at an open that had not happened when
@@ -328,7 +346,7 @@ def _by(order: Order, event_type: type[Any], opened: int) -> bool:
     """
     stamps = [e.ts_event for e in order.events if isinstance(e, event_type)]
     if not stamps:
-        return event_type is _SUBMIT and order.ts_init <= opened
+        return event_type is not _CANCEL and order.ts_init <= opened
     return bool(stamps[-1] <= opened)
 
 
@@ -392,13 +410,51 @@ def _stale_open(model: GapAwareFillModel, order: Order, now: int, instrument: In
     return not _by(order, _SUBMIT, model.opened_by(instrument, now))
 
 
+def _limit_open_price(
+    model: GapAwareFillModel, order: Order, now: int, instrument: Instrument
+) -> Price | None:
+    """The open of the bar at the clock, if ``order`` is a limit already marketable there.
+
+    The engine would fill it at its limit price, or on arrival at the previous close: with a gap,
+    prices this bar never traded. The open is snapped to the tick like a ``NEXT_OPEN`` fill, so a
+    bracket gapped through its target enters and exits at one price, but never past the limit.
+    """
+    if order.order_type != OrderType.LIMIT:
+        return None
+    bar_open = model.open_at(order.instrument_id, now)
+    if bar_open is None:
+        return None
+    limit, selling = order.price, order.side == OrderSide.SELL
+    marketable = limit.as_decimal() <= bar_open if selling else limit.as_decimal() >= bar_open
+    if not marketable or not _working_at_open(model, order, now, instrument):
+        return None
+    price = snap_against(bar_open, instrument.price_increment, order.side)
+    return max(limit, price) if selling else min(limit, price)
+
+
+def _working_at_open(
+    model: GapAwareFillModel, order: Order, now: int, instrument: Instrument
+) -> bool:
+    """Whether ``order`` was working when the bar at the clock opened.
+
+    Before the bar's prices are matched (``start_bar``) the order is arriving, or was just
+    modified: it counts if that was sent by the bar's open. A mixed-timeframe run can release it
+    on a coarser bar that opened earlier. After that it must have been resting at ``start_bar``.
+    """
+    key = str(order.instrument_id)
+    if model._started.get(key, -1) < now:
+        return _by(order, _SENT, model.opened_by(instrument, now))
+    return order.client_order_id in model._resting.get(key, ())
+
+
 def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Instrument) -> bool:
     """Whether ``order`` gets no liquidity now (an empty book), cancelling it where due.
 
     A ``NEXT_OPEN`` market order: already closed; its cancel requested before its bar opened
     or in a drain with no bar at the clock (cancelled at its venue here); no bar now; or sent
-    after its bar opened. A ``NEXT_OPEN``-tagged limit (a target placed from the fill) while
-    its instrument's current bar has not started (``start_bar``; the book still holds an
+    after its bar opened. A ``NEXT_OPEN``-tagged limit (a target placed from the fill), or the
+    limit child of a ``NEXT_OPEN`` entry (which filled at this bar's open), while its
+    instrument's current bar has not started (``start_bar``; the book still holds an
     earlier bar, whichever venue or timer drained the queue): it rests, or is cancelled if
     IOC/FOK, so it is matched only against prices of a bar it was live for. "Its bar opened"
     is the bar's real open, before its close stamp (``opened_by``): an entry a timer sends
@@ -413,7 +469,8 @@ def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Inst
             model._cancel_at_venue(order)
             return True
         return no_open or not _by(order, _SUBMIT, opened)
-    if _tagged_limit(order) and model._started.get(str(order.instrument_id), -1) < now:
+    waits = _tagged_limit(order) or _next_open_child(model, order)
+    if waits and model._started.get(str(order.instrument_id), -1) < now:
         if order.time_in_force in (TimeInForce.IOC, TimeInForce.FOK):
             model._cancel_at_venue(order)
         return True
@@ -439,8 +496,30 @@ def _tagged_limit(order: Order) -> bool:
     )
 
 
+def _next_open_child(model: GapAwareFillModel, order: Order) -> bool:
+    """A limit sent in one list with a ``NEXT_OPEN`` entry, as its child (a bracket's target)."""
+    if order.order_type != OrderType.LIMIT or getattr(order, "parent_order_id", None) is None:
+        return False
+    exchange = model._exchanges.get(str(order.instrument_id.venue))
+    parent = exchange.cache.order(order.parent_order_id) if exchange is not None else None
+    return parent is not None and opts_in(parent)
+
+
 def _empty_book(instrument: Instrument) -> OrderBook:
     return OrderBook(instrument_id=instrument.id, book_type=BookType.L2_MBP)
+
+
+def _level_book(instrument: Instrument, side: OrderSide, price: Price) -> OrderBook:
+    """A book that fills any ``side`` order in full at ``price``."""
+    book = _empty_book(instrument)
+    level = BookOrder(
+        side=OrderSide.BUY if side == OrderSide.SELL else OrderSide.SELL,
+        price=price,
+        size=Quantity(_UNLIMITED_SIZE, instrument.size_precision),
+        order_id=1,
+    )
+    book.add(level, 0, 0)
+    return book
 
 
 class NextBarExecutionModule(SimulationModule):
@@ -474,7 +553,8 @@ class NextBarExecutionModule(SimulationModule):
         self._fill_model.register_exchange(self.exchange)
         self.exchange.process(data.ts_init)
         if isinstance(data, Bar):  # from here on, this instrument trades at this bar's prices
-            self._fill_model.start_bar(data)
+            engine = self.exchange.get_matching_engine(data.bar_type.instrument_id)
+            self._fill_model.start_bar(data, engine.get_open_orders())
 
     def process(self, ts_now: int) -> None:
         """At the run's last bar, fill the orders tagged ``RUN_END_TAG``: no later bar would."""

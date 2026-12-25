@@ -8,7 +8,8 @@ The model corrects two L1 bar-data artifacts of the Nautilus SimulatedExchange:
    of the bar it executes on. With next-bar execution (``NextBarExecutionModule``) that is the
    bar after the signal, emulating a market-on-open order (unsupported by the sim with bar
    data).
-3. Every repriced fill sits on the instrument's ``price_increment``, not just its precision.
+3. A limit order already marketable at the bar's open fills at that open, not at its limit price.
+4. Every repriced fill sits on the instrument's ``price_increment``, not just its precision.
 
 These tests exercise the decision helpers without running the Nautilus engine.
 """
@@ -592,6 +593,88 @@ def _crypto_like() -> SimpleNamespace:
     return SimpleNamespace(
         **{name: getattr(instrument, name) for name in fields}, info={"asset_class": "CRYPTO"}
     )
+
+
+@pytest.mark.component
+class TestLimitMarketableAtTheOpen:
+    """The book offered to a limit order: the bar's open when it was marketable there."""
+
+    NOW = 2 * DAY_CLOSE
+
+    def _book(
+        self,
+        side: OrderSide,
+        price: str,
+        open_: str = "250.00",
+        *,
+        now: int = NOW,
+        resting: bool = True,
+        started: bool = True,
+        sent: int = DAY_CLOSE,
+        tick: str = "0.01",
+    ):
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(now))
+        bar = _bar(self.NOW, open_)
+        model.register_bars([bar])
+        order = SimpleNamespace(
+            order_type=OrderType.LIMIT,
+            client_order_id="O-1",
+            instrument_id="AAPL.NASDAQ",
+            side=side,
+            price=Price.from_str(price),
+            tags=None,
+            events=[],
+            ts_init=sent,
+        )
+        if started:
+            model.start_bar(bar, [order] if resting else [])
+        return model.get_orderbook_for_fill_simulation(_equity(tick), order, None, None)
+
+    @pytest.mark.parametrize(
+        "side, price",
+        [
+            (OrderSide.SELL, "243.50"),
+            (OrderSide.SELL, "250.00"),
+            (OrderSide.BUY, "256.50"),
+            (OrderSide.BUY, "250.00"),
+        ],
+    )
+    def test_marketable_at_the_open_fills_there(self, side, price):
+        book = self._book(side, price)
+        level = book.best_bid_price() if side == OrderSide.SELL else book.best_ask_price()
+        assert level == Price.from_str("250.00")
+
+    @pytest.mark.parametrize("side, price", [(OrderSide.SELL, "250.01"), (OrderSide.BUY, "249.99")])
+    def test_passive_at_the_open_keeps_the_default_logic(self, side, price):
+        assert self._book(side, price) is None
+
+    def test_one_activated_during_the_bar_keeps_the_default_logic(self):
+        assert self._book(OrderSide.SELL, "243.50", resting=False) is None
+
+    def test_no_bar_at_the_clock_keeps_the_default_logic(self):
+        assert self._book(OrderSide.SELL, "243.50", now=self.NOW - 1) is None
+
+    def test_one_arriving_with_the_bar_fills_at_its_open(self):
+        book = self._book(OrderSide.SELL, "243.50", started=False)
+        assert book.best_bid_price() == Price.from_str("250.00")
+
+    def test_one_sent_after_the_bar_opened_is_not_filled_on_arrival_at_that_open(self):
+        # Released on a coarser bar of a mixed-timeframe run, an hour after it was sent.
+        assert self._book(OrderSide.SELL, "243.50", started=False, sent=self.NOW - HOUR) is None
+
+    @pytest.mark.parametrize(
+        "side, price, expected",
+        [
+            (OrderSide.SELL, "243.50", "250.00"),  # 250.02 snaps to the nearest tick
+            (OrderSide.BUY, "256.50", "250.00"),
+            (OrderSide.SELL, "250.01", "250.01"),  # ... but never past an off-tick limit
+        ],
+    )
+    def test_an_off_tick_open_is_snapped_never_past_the_limit(self, side, price, expected):
+        book = self._book(side, price, "250.02", tick="0.05")
+        level = book.best_bid_price() if side == OrderSide.SELL else book.best_ask_price()
+        assert level == Price.from_str(expected)
 
 
 @pytest.mark.component

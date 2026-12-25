@@ -66,14 +66,15 @@ Edge cases:
   that N+1 has already closed through arrives triggered and is rejected (Nautilus' default):
   handle ``OrderRejected``, for example with a next-open exit. A limit target tagged
   ``NEXT_OPEN`` is matched only against N+2's own prices (never at N+1's stale close; an
-  IOC/FOK one is cancelled); an untagged one is matched on arrival against N+1's close. A
-  ``NEXT_OPEN`` market order sent from ``on_order_filled`` fills at N+2's open.
+  IOC/FOK one is cancelled); an untagged one is matched on arrival against N+1's close. Either
+  fills at N+2's open if N+2 opens beyond it. A ``NEXT_OPEN`` market order sent from
+  ``on_order_filled`` fills at N+2's open.
 - **Order lists protect the entry bar.** Orders sent *with* the entry, as its children, do not
-  wait a bar: give ``order_factory.bracket`` ``entry_tags=[NEXT_OPEN_TAG]``, or link a stop alone
-  to the entry (one-triggers-other). The entry fills at N+1's open and the children are matched
-  against N+1's own prices; if N+1 opens beyond the stop, both fill at that open. The price is
-  that the levels must be chosen on bar N, before the fill is known, so the risk per share
-  differs from the plan by the gap.
+  wait a bar: give ``order_factory.bracket`` ``entry_tags=[NEXT_OPEN_TAG]``, or link a stop
+  alone to the entry (one-triggers-other). The entry fills at N+1's open and the children are
+  matched against N+1's own prices; if N+1 opens beyond the stop or the target, both fill at
+  that open. The price is that the levels must be chosen on bar N, before the fill is known, so
+  the risk per share differs from the plan by the gap.
 - **Cancelled signal:** ``cancel_order`` on the signal bar (or anywhere before the next bar
   is processed) cancels the entry before it can fill: the order ends ``CANCELED``. A
   "not found" ``OrderCancelRejected`` and one Nautilus "no fills from book" error follow. A
