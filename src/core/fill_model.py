@@ -4,6 +4,8 @@ from nautilus_trader.backtest.models import FillModel
 
 from src.core.fill_models import GapAwareFillModel
 
+_MODELS: dict[str, type[FillModel]] = {"default": FillModel, "gap_aware": GapAwareFillModel}
+
 
 def make_fill_model(seed: int, kind: str = "default") -> FillModel:
     """Build the backtest fill model with its random draws fixed by ``seed``.
@@ -21,10 +23,9 @@ def make_fill_model(seed: int, kind: str = "default") -> FillModel:
     Raises:
         ValueError: ``kind`` is not a known fill model.
     """
-    models = {"default": FillModel, "gap_aware": GapAwareFillModel}
-    if kind not in models:
-        raise ValueError(f"Unknown fill model {kind!r}; expected one of {sorted(models)}")
-    return models[kind](
+    if kind not in _MODELS:
+        raise ValueError(f"Unknown fill model {kind!r}; expected one of {sorted(_MODELS)}")
+    return _MODELS[kind](
         prob_fill_on_limit=0.95,
         prob_fill_on_stop=0.95,
         prob_slippage=0.01,

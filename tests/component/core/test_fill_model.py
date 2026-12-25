@@ -8,7 +8,7 @@ import pytest
 from nautilus_trader.backtest.models import LatencyModel
 
 from src.core.backtest_orchestrator import BacktestOrchestrator, _run_record_fields
-from src.core.fill_model import make_fill_model
+from src.core.fill_model import _MODELS, make_fill_model
 from src.core.fill_models import (
     GapAwareFillModel,
     NextBarExecutionModule,
@@ -129,6 +129,7 @@ def test_a_gap_aware_model_gets_next_bar_execution_at_the_venue():
     assert [type(m) for m in options["modules"]] == [NextBarExecutionModule]
 
 
-def test_every_model_a_request_or_study_can_name_can_be_built():
-    """The stored vocabulary (request, study and candidate columns) against the builder."""
-    assert len({type(make_fill_model(1, kind=kind)) for kind in FILL_MODELS}) == len(FILL_MODELS)
+def test_the_builder_and_the_stored_vocabulary_name_the_same_models():
+    """Both ways: a stored name nothing builds, or a built model no request can name."""
+    assert set(_MODELS) == set(FILL_MODELS)
+    assert all(type(make_fill_model(1, kind=kind)) is _MODELS[kind] for kind in FILL_MODELS)
