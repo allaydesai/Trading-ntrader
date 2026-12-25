@@ -91,13 +91,23 @@ def open_study(ctx: ServerContext, **overrides: Any) -> dict[str, Any]:
 class FakeRun:
     """A stored run as ``freeze_candidate`` reads it, without running a backtest."""
 
-    def __init__(self, run_id: str, *, symbol: str, params: dict[str, Any], fill_seed: int):
+    def __init__(
+        self,
+        run_id: str,
+        *,
+        symbol: str,
+        params: dict[str, Any],
+        fill_seed: int,
+        fill_model: str | None = None,
+    ):
         from uuid import UUID
 
         self.run_id = UUID(run_id)
         self.strategy_type = "sma_crossover"
         self.instrument_symbol = symbol
         self.config_snapshot = {"config": params, "fill_seed": fill_seed}
+        if fill_model is not None:  # stored only when it is not the default
+            self.config_snapshot["fill_model"] = fill_model
         self.data_source = "catalog:e2e-test"
         self.initial_capital = 1_000_000
         self.git_commit = None
@@ -111,6 +121,7 @@ def freeze_fake(
     symbol: str = "AAPL",
     fill_seed: int = 42,
     study: str = "sma-aapl",
+    fill_model: str | None = None,
 ) -> str:
     """Freeze a candidate from an in-sample trial whose run is a ``FakeRun``."""
     from uuid import uuid4
@@ -133,7 +144,7 @@ def freeze_fake(
     recorded = reserve_trial(ctx.runner, job)
     run_id = str(uuid4())
     ctx.runner.store.update(recorded["job_id"], state="succeeded", run_id=run_id)
-    run = FakeRun(run_id, symbol=symbol, params=params, fill_seed=fill_seed)
+    run = FakeRun(run_id, symbol=symbol, params=params, fill_seed=fill_seed, fill_model=fill_model)
     monkeypatch.setattr(candidates, "load_run", lambda session, rid: run)
     candidates.freeze_candidate(ctx.runner.store, study, run_id, None)
     return run_id

@@ -80,6 +80,7 @@ def _spec(study: ResearchStudy, candidate: ResearchCandidate | None, params: dic
         catalog=study.catalog,
         params=params,
         starting_balance=study.starting_balance,
+        fill_model=study.fill_model,
     )
 
 

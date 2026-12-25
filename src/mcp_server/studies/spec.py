@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.strategies import StrategyRef, resolve_params
+from src.models.backtest_request import DEFAULT_FILL_MODEL, FillModelKind
 
 SLUG_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,80}$"
 
@@ -71,6 +72,9 @@ class StudySpec(BaseModel):
     trial_budget: int = Field(default=40, gt=0)
     starting_balance: Decimal = Field(default=Decimal("1000000"), gt=0)
     tags: list[str] = Field(default_factory=list)
+    fill_model: FillModelKind = Field(
+        default=DEFAULT_FILL_MODEL, description="Fixed for the study: every run of it uses it"
+    )
 
 
 def build_study_spec(**fields: Any) -> StudySpec:

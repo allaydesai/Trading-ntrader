@@ -14,6 +14,7 @@ from src.db.session_sync import get_sync_session
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.jsonable import to_jsonable
 from src.mcp_server.metrics import INSOLVENT_NOTE, METRIC_SPECS, insolvent
+from src.models.backtest_request import DEFAULT_FILL_MODEL
 from src.services.crypto import returns as crypto_returns
 from src.services.futures.returns import asset_class, report_fields, summarise_run
 from src.services.fx import returns as fx_returns
@@ -90,6 +91,13 @@ def _metrics_basis(run: Any) -> str:
     return (run.config_snapshot or {}).get("metrics_basis") or "realised"
 
 
+def _fill_model(run: Any) -> str | None:
+    """The backtest's fill model (stored only when not the default); None for a paper session."""
+    if run.run_type == "paper":
+        return None
+    return (run.config_snapshot or {}).get("fill_model") or DEFAULT_FILL_MODEL
+
+
 def _metric_values(run: Any) -> dict[str, Any]:
     if run.metrics is None:
         return {}
@@ -152,6 +160,7 @@ def run_view(run: Any, baseline: list[dict[str, Any]] | None = None) -> dict[str
             "duration_s": run.execution_duration_seconds,
             "created_at": run.created_at,
             "run_type": run.run_type,
+            "fill_model": _fill_model(run),
             "reproduced_from_run_id": run.reproduced_from_run_id,
             "metrics_basis": _metrics_basis(run),
             "provenance": {
@@ -216,6 +225,11 @@ def compare_view(runs: list[Any], *, requested: list[str]) -> dict[str, Any]:
         warnings.append(
             "Runs compute risk metrics on different bases (see metrics_basis); drawdown, "
             "Sharpe, Sortino and volatility are not comparable across them."
+        )
+    if len({_fill_model(r) for r in ordered} - {None}) > 1:
+        warnings.append(
+            "Runs use different fill models (see fill_model): entries and gapped stops fill at "
+            "different prices, so a difference in results may be the fills, not the strategy."
         )
     return {
         "rows": rows,

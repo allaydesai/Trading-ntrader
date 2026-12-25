@@ -12,6 +12,7 @@ from src.mcp_server.jobs.store import JobStore
 from src.mcp_server.studies import candidates, lifecycle
 from src.mcp_server.studies.spec import build_study_spec
 from src.mcp_server.tools import call
+from src.models.backtest_request import DEFAULT_FILL_MODEL
 
 TOOL_NAMES = (
     "create_study",
@@ -48,6 +49,7 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         trial_budget: int = 40,
         starting_balance: Decimal = Decimal("1000000"),
         tags: list[str] | None = None,
+        fill_model: str = DEFAULT_FILL_MODEL,
     ) -> dict[str, Any]:
         """Open a study for one idea. The out-of-sample window is locked from now on.
 
@@ -56,7 +58,9 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         each value is checked against the strategy's parameter model. The
         out-of-sample window must come after the in-sample one. pass_criteria are
         gate ids from the vault's System/Gates.md (default: all). Every in-sample
-        run counts against trial_budget.
+        run counts against trial_budget. fill_model (default or gap_aware, see
+        submit_backtest) is fixed here and used by every run made for the study, its
+        benchmarks included: choose gap_aware for a strategy that enters at the next open.
         """
 
         def run() -> dict[str, Any]:
@@ -77,6 +81,7 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
                 trial_budget=trial_budget,
                 starting_balance=starting_balance,
                 tags=tags or [],
+                fill_model=fill_model,
             )
             return lifecycle.create_study(ctx.settings, spec)
 

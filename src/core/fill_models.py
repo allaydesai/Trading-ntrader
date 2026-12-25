@@ -25,9 +25,11 @@ when matching against L1 daily-bar data (verified against nautilus_trader 1.220)
    a gap-aware venue fills at T's close but is stamped on T+1. Orders sent from a fill
    callback at T+1 (a stop placed from the fill) are in flight like any other command and
    reach the venue at the start of T+2. A next-open order signalled on the final bar has
-   no next bar and does not fill. Nautilus processes every venue after each data point, so
-   every instrument in a gap-aware run must have bars at the same timestamps
-   (``bind_fill_model`` checks).
+   no next bar and does not fill. Nor does an untagged one sent as the run stops
+   (``on_stop``), unless it is tagged ``RUN_END_TAG``: the module then fills it at the last
+   close, stamped with the last bar's time, as a default venue does. Nautilus processes
+   every venue after each data point, so every instrument in a gap-aware run must have bars
+   at the same timestamps (``bind_fill_model`` checks).
 
 **Opting in with ``NEXT_OPEN``** (``src/core/next_open.py``) adds, for those orders only:
 
@@ -91,6 +93,8 @@ NEXT_OPEN_TAG = "NEXT_OPEN"
 # The original exit-only name; an accepted alias of NEXT_OPEN_TAG.
 MOO_EXIT_TAG = "MOO_EXIT"
 NEXT_OPEN_TAGS = frozenset({NEXT_OPEN_TAG, MOO_EXIT_TAG})
+# A market order with this tag, sent on the run's last bar or in ``on_stop``, fills at its close.
+RUN_END_TAG = "RUN_END"
 
 # Effectively infinite book depth so the simulated level always fills in full.
 _UNLIMITED_SIZE = 1_000_000_000
@@ -416,6 +420,12 @@ def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Inst
     return False
 
 
+def _due_at_run_end(model: GapAwareFillModel, order: Order, now: int) -> bool:
+    """A ``RUN_END`` order at (or past) its instrument's last bar: no later bar fills it."""
+    stamps = model._bar_ts.get(str(order.instrument_id))
+    return stamps is not None and now >= stamps[-1] and RUN_END_TAG in (order.tags or ())
+
+
 def _tagged_limit(order: Order) -> bool:
     """A limit order tagged ``NEXT_OPEN``: a target placed from a next-open fill."""
     return order.order_type == OrderType.LIMIT and NEXT_OPEN_TAG in (
@@ -442,6 +452,11 @@ class NextBarExecutionModule(SimulationModule):
     queued cancel then finds nothing to cancel (``OrderCancelRejected``, "not found"), and
     Nautilus logs one "no fills from book" error for the submit; the order stays
     ``CANCELED`` with no fill.
+
+    After the run's last bar there is no next one to wait for, so ``process`` fills an order
+    tagged ``RUN_END_TAG`` there and then: at that bar's close, with its timestamp. The clock
+    does not move (a later stamp would fall on the next FX trade date) and no other in-flight
+    command is released.
     """
 
     def __init__(self, fill_model: GapAwareFillModel) -> None:
@@ -456,7 +471,11 @@ class NextBarExecutionModule(SimulationModule):
             self._fill_model.start_bar(data)
 
     def process(self, ts_now: int) -> None:
-        """Nothing to do after commands are processed."""
+        """At the run's last bar, fill the orders tagged ``RUN_END_TAG``: no later bar would."""
+        for order in self.exchange.cache.orders_inflight(venue=self.exchange.id):
+            if _due_at_run_end(self._fill_model, order, ts_now):
+                engine = self.exchange.get_matching_engine(order.instrument_id)
+                engine.process_order(order, self.exchange.exec_client.account_id)
 
     def log_diagnostics(self, logger: Logger) -> None:
         """No diagnostics."""

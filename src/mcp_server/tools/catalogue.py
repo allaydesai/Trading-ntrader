@@ -10,6 +10,7 @@ from pydantic import StrictFloat, StrictInt
 from src.mcp_server import catalogs, strategies, validation
 from src.mcp_server.context import ServerContext
 from src.mcp_server.tools import build_spec, call
+from src.models.backtest_request import DEFAULT_FILL_MODEL
 
 TOOL_NAMES = (
     "list_strategies",
@@ -57,6 +58,7 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         contracts: StrictInt | None = None,
         fee_tier: StrictInt | None = None,
         spread_bps: StrictInt | StrictFloat | None = None,
+        fill_model: str = DEFAULT_FILL_MODEL,
     ) -> dict[str, Any]:
         """Resolve a backtest request and check its data without running it.
 
@@ -64,6 +66,7 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
         and every error with its fix. Submit only when ok is true. units (FX, crypto) and
         contracts (futures) are checked as submit_backtest applies them, and so are
         fee_tier (Kraken Pro spot tier 1-17) and spread_bps (bps, finite >= 0), spot crypto only.
+        fill_model is default or gap_aware, as in submit_backtest.
         """
 
         def run() -> dict[str, Any]:
@@ -80,6 +83,7 @@ def register(server: MCPServer, ctx: ServerContext) -> None:
                 contracts=contracts,
                 fee_tier=fee_tier,
                 spread_bps=spread_bps,
+                fill_model=fill_model,
             )
             return validation.validate(
                 spec, default_catalog=ctx.settings.resolved_default_catalog()

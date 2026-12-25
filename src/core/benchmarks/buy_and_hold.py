@@ -9,12 +9,14 @@ against.
 **Backtest-only by construction.** The position is closed in ``on_stop``: at
 the end of a backtest the engine stops the trader and then processes the venues
 once more, so the exit fills at the last price and the gain lands in the
-account balance the metrics read (they count realised P&L only). Closing
-everything on stop is exactly what a live strategy must never do, so this class
-lives outside ``src/core/strategies/`` and is **not** registered in
-``StrategyRegistry`` — ``live create`` cannot select it, and the live-path
-guards that scan the strategies folder do not need an exemption. It is run by
-module path (see ``src.core.benchmarks.BENCHMARKS``).
+account balance the metrics read (they count realised P&L only). A gap-aware
+venue holds orders for the next bar, and here there is none, so its orders carry
+``RUN_END_TAG``: the exit fills at the last price there too. Closing everything on
+stop is exactly what a live strategy must never do, so this class lives outside
+``src/core/strategies/`` and is **not** registered in ``StrategyRegistry`` —
+``live create`` cannot select it, and the live-path guards that scan the
+strategies folder do not need an exemption. It is run by module path (see
+``src.core.benchmarks.BENCHMARKS``).
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from nautilus_trader.trading.strategy import Strategy
 from pydantic import BaseModel, Field
 
 from src.core.crypto_costs import count_order_below_minimum, track_orders_below_minimum
+from src.core.fill_models import RUN_END_TAG
 from src.core.fx_rates import fx_units
 from src.core.position_sizing import (
     crypto_units,
@@ -93,12 +96,13 @@ class BuyAndHold(Strategy):
             instrument_id=self.instrument_id,
             order_side=OrderSide.BUY,
             quantity=self.instrument.make_qty(quantity),
+            tags=[RUN_END_TAG],  # matters only when the first bar is also the last
         )
         self.submit_order(order)
 
     def on_stop(self) -> None:
         """Close the position so the result is realised in the account balance."""
-        self.close_all_positions(self.instrument_id)
+        self.close_all_positions(self.instrument_id, tags=[RUN_END_TAG])
 
     def _entry_quantity(self, price: Decimal) -> Decimal:
         account = self.portfolio.account(self.instrument_id.venue)

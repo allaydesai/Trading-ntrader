@@ -18,7 +18,12 @@ from src.mcp_server.catalogs import require_price_type, timeframe_spec
 from src.mcp_server.errors import ToolFailure
 from src.mcp_server.jsonable import to_jsonable
 from src.mcp_server.strategies import StrategyRef, resolve_params, resolve_strategy
-from src.models.backtest_request import DEFAULT_FILL_SEED, BacktestRequest
+from src.models.backtest_request import (
+    DEFAULT_FILL_MODEL,
+    DEFAULT_FILL_SEED,
+    BacktestRequest,
+    FillModelKind,
+)
 from src.services.crypto.cost_overrides import CryptoOverrideError, apply_crypto_overrides
 from src.services.crypto.symbols import CryptoSymbolError, crypto_coin
 from src.services.fx.symbols import fx_ticker, resolve_fx_symbol
@@ -51,6 +56,13 @@ class BacktestSpec(BaseModel):
     starting_balance: Decimal = Field(default=Decimal("1000000"), gt=0)
     fill_seed: int | None = Field(
         default=None, ge=0, description="Fill-model seed; NTrader's default when unset"
+    )
+    fill_model: FillModelKind = Field(
+        default=DEFAULT_FILL_MODEL,
+        description=(
+            "default, or gap_aware: NEXT_OPEN orders fill at the next bar's open and a stop "
+            "gapped through fills at the open"
+        ),
     )
     cost_multiplier: float = Field(
         default=1.0, ge=0, description="Commission scale (cost stress); 1 is the broker's schedule"
@@ -101,6 +113,7 @@ class ResolvedRequest:
                 "params": r.strategy_config,
                 "starting_balance": r.starting_balance,
                 "config_hash": self.config_hash,
+                **({"fill_model": r.fill_model} if r.fill_model != DEFAULT_FILL_MODEL else {}),
                 **({"cost_multiplier": r.cost_multiplier} if r.cost_multiplier != 1 else {}),
                 **({"fee_tier": r.crypto_fee_tier} if r.crypto_fee_tier is not None else {}),
                 **({"spread_bps": r.crypto_spread_bps} if r.crypto_spread_bps is not None else {}),
@@ -236,6 +249,7 @@ def resolve(spec: BacktestSpec, *, default_catalog: str) -> ResolvedRequest:
             data_source="catalog",
             catalog_name=catalog,
             fill_seed=DEFAULT_FILL_SEED if spec.fill_seed is None else spec.fill_seed,
+            fill_model=spec.fill_model,
             cost_multiplier=spec.cost_multiplier,
         )
     except ValidationError as exc:

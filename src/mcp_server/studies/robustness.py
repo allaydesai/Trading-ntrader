@@ -92,6 +92,7 @@ def prepare_breadth(
                 catalog=study.catalog,
                 params=full_params,
                 starting_balance=study.starting_balance,
+                fill_model=study.fill_model,
             )
             payload = service.prepare_backtest(spec, default_catalog=study.catalog)
             payload["study"] = {"slug": study.slug, "role": "breadth", "symbol": symbol}

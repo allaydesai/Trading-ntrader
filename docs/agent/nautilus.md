@@ -147,7 +147,9 @@ an empty book rejects the order), so `backtest_venue.py` adds a 1 ns `LatencyMod
 `NextBarExecutionModule`, which releases in-flight commands at the start of each bar, before
 its prices are matched. The orchestrator calls `bind_fill_model(fill_model, engine, bars)`.
 Caveats: an untagged market order on such a venue fills at T's close but is stamped T+1; a
-next-open order on the final bar does not fill; a stop already through the market when it
+next-open order on the final bar does not fill, nor does a close sent from `on_stop` unless it is
+tagged `RUN_END_TAG` (buy-and-hold's is; it then fills at the last close); a stop
+already through the market when it
 arrives is rejected, as Nautilus does by default (the strategy receives `OrderRejected`).
 An order tagged only `MOO_EXIT` behaves exactly as it did before `NEXT_OPEN` existed.
 
@@ -185,6 +187,14 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   it. An IOC/FOK tagged target is cancelled on arrival. Nautilus logs one `Cannot fill order:
   no fills from book` error for that arrival (expected, not a data problem). An untagged limit
   keeps the venue's existing behaviour: matched on arrival against N+1's close.
+- **To protect the entry bar, send the stop with the entry.** The children of an order list whose
+  entry is tagged `NEXT_OPEN` are released with it and matched against N+1's own prices, so the
+  one-bar gap above does not apply. Use `order_factory.bracket(..., entry_tags=[NEXT_OPEN_TAG])`,
+  or for a stop with no target an `OrderList` of the entry (`contingency_type=OTO`, linked to the
+  stop) and the stop (`parent_order_id` = the entry); the factory's bracket always adds a target.
+  If N+1 opens beyond the stop, entry and stop both fill at that open. The trade-off: the levels
+  are set from bar N, before the fill is known, so the risk per share differs from the plan by the
+  gap. Pinned in `tests/integration/core/test_next_open_brackets.py`.
 - **Next-open orders sent from a fill callback** fill at the following open (N+2), like any
   next-open order sent at N+1.
 - **No next bar:** an entry on the last bar stays `SUBMITTED`, never fills, opens nothing.
@@ -231,6 +241,14 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   because Nautilus processes data before a timer at the same timestamp.
   The weekly bar fires at Monday 00:00 UTC: an equity entry fills at Monday's 09:30 open; a
   CME or FX entry is rejected (Monday's session opened on Sunday evening, before the order).
+
+**Fill model in the research MCP.** `submit_backtest` and `validate_config` take `fill_model`
+(`default` | `gap_aware`); the MCP does not read a config's `backtest` section, so a strategy that
+enters at the next open needs it said. A study has one model, given to `create_study` and used by
+every run made for it (in-sample, sweep, out-of-sample, walk-forward, breadth, cost stress,
+benchmark); a different one on a study run is `study_mismatch`. The candidate records it, and
+`reproduce_run` rebuilds it from the snapshot. `default` is never part of a config or candidate
+hash, and a snapshot without the field means `default`.
 
 Backtest only: IBKR does not read the tag. A live next-open entry needs a market-on-open time
 in force (not built).
