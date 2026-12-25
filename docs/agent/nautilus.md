@@ -166,12 +166,16 @@ and limits arriving with the bar. Pinned in `tests/integration/core/test_gap_awa
   of a stop entry that triggers *at* the open fills at the open too.
 - A limit a timer sends while the bar trades cannot have that earlier open, and the price when it
   was sent is unknown: if marketable at the open, it fills at the worst price of the bar, bounded
-  by its limit.
+  by its limit (on a flat bar at the previous close Nautilus matches nothing, so it waits for the
+  next bar).
 - A cancel or modify sent on the signal bar is queued behind the submit. The limit rests until
   that command is processed, so a cancelled one does not fill first (one "no fills from book"
   error is logged).
-- A limit *exactly at* the open is a touch, so `prob_fill_on_limit` (0.95 in `make_fill_model`)
-  still decides it, as Nautilus draws that before asking the model for a price.
+- A resting limit *exactly at* the open is a touch, so `prob_fill_on_limit` (0.95 in
+  `make_fill_model`) still decides it: Nautilus draws that before asking the model for a price.
+- The margin gate checks an entry at its limit or trigger price. A gapped sell-limit entry fills
+  higher, so on spot FX its notional and margin can exceed what was checked by the size of the
+  gap, as a gapped stop entry's already can.
 - An IOC/FOK limit not marketable at the signal bar's close is cancelled on arrival by Nautilus
   before the fill model is asked, even if the bar opens beyond it.
 - The limit child of a `NEXT_OPEN` entry is never matched against the signal bar's close; if not

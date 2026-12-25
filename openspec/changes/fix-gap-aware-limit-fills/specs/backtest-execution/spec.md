@@ -4,7 +4,7 @@
 On a gap-aware venue a `LIMIT` order that was live when a bar opened and is marketable at that open
 SHALL fill at the open, in full, snapped to the instrument's tick and never past its limit price.
 The venue's configured slippage MAY apply on top. A limit passive at the open SHALL fill at its limit
-price when touched. A limit exactly at the open is a touch, subject to `prob_fill_on_limit`. The
+price when touched. A resting limit exactly at the open is a touch, subject to `prob_fill_on_limit`. The
 default fill model SHALL be unchanged.
 
 #### Scenario: a bracket gapped through its target
