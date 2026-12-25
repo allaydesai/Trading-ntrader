@@ -5,18 +5,24 @@ to end the run flat: an open position at the end would leave its gain out of the
 account balance. Requires --forked (Nautilus C/Rust extension isolation).
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from math import floor
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pandas as pd
 import pytest
+from nautilus_trader.model.data import Bar, BarType
+from nautilus_trader.model.objects import Quantity
 
 from src.core.benchmarks import BENCHMARKS
+from src.core.results_extractor import mark_to_market_of
 from src.models.backtest_request import BacktestRequest, FillModelKind
 from src.services.firstrate.backtest_loader import load_from_catalog
 from src.services.firstrate.catalog_manager import CatalogManager
+from src.services.fx.instrument_builder import build_fx_pair
+from src.services.fx.pair_specs import get_pair_spec
 from tests.integration.core.test_backtest_catalog_integration import (
     _make_instrument_row,
     synthetic_catalog,  # noqa: F401  # pytest fixture re-used from the catalog suite
@@ -148,9 +154,76 @@ async def test_a_gap_aware_benchmark_ends_flat_with_the_default_result(
 
     assert [p.is_closed for p in positions] == [True]
     assert positions[0].avg_px_close == pytest.approx(float(bars[-1].close), abs=0.011)
+    assert positions[0].ts_closed == bars[-1].ts_init, "the exit belongs to the last bar"
     assert gap_aware.final_balance > float(BALANCE)
     assert gap_aware.final_balance == pytest.approx(default.final_balance)
     assert gap_aware.total_return == pytest.approx(default.total_return)
     assert gap_aware.total_trades == 1
     # The entry is stamped one bar later, so its commission enters the equity curve a bar later.
     assert gap_aware.max_drawdown == pytest.approx(default.max_drawdown, abs=1e-4)
+
+
+def _fx_daily_bars(instrument, closes: list[str]) -> list[Bar]:
+    """Daily bars stamped at the 17:00 New York close, the last one on a Friday."""
+    days = pd.bdate_range(end="2025-03-07", periods=len(closes))
+    bar_type = BarType.from_str(f"{instrument.id}-1-DAY-MID-EXTERNAL")
+    bars = []
+    for day, close in zip(days, closes):
+        ts = (day + pd.Timedelta(hours=17)).tz_localize("America/New_York").value
+        price = instrument.make_price(Decimal(close))
+        bars.append(Bar(bar_type, *[price] * 4, Quantity.from_int(100_000_000), ts, ts))
+    return bars
+
+
+async def _run_fx(closes: list[str], fill_model: FillModelKind):
+    from src.core.backtest_orchestrator import BacktestOrchestrator
+
+    instrument = build_fx_pair(get_pair_spec("EURUSD"))
+    bars = _fx_daily_bars(instrument, closes)
+    benchmark = BENCHMARKS["buy_and_hold"]
+    request = BacktestRequest(
+        strategy_type="buy_and_hold",
+        strategy_path=benchmark.strategy_path,
+        config_path=benchmark.config_path,
+        strategy_config={},
+        symbol="EURUSD",
+        instrument_id=str(instrument.id),
+        start_date=pd.Timestamp(bars[0].ts_init, tz="UTC").to_pydatetime() - timedelta(days=1),
+        end_date=pd.Timestamp(bars[-1].ts_init, tz="UTC").to_pydatetime(),
+        bar_type="1-DAY-MID",
+        persist=False,
+        starting_balance=BALANCE,
+        fill_model=fill_model,
+    )
+    orchestrator = BacktestOrchestrator()
+    try:
+        result, _ = await orchestrator.execute(request, bars, instrument)
+        marked = mark_to_market_of(orchestrator._extractor)
+        assert marked is not None and orchestrator.engine is not None
+        return result, marked.equity, orchestrator.engine.cache.positions()
+    finally:
+        orchestrator.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_gap_aware_fx_benchmark_exits_on_the_last_trade_date():
+    """17:00 New York ends the trade date: a later stamp would open one past the window."""
+    closes = ["1.08000", "1.08200", "1.08500"]
+    default, default_equity, _ = await _run_fx(closes, "default")
+    gap_aware, equity, positions = await _run_fx(closes, "gap_aware")
+
+    assert [p.is_closed for p in positions] == [True]
+    assert list(equity.index) == list(default_equity.index)
+    assert len(equity) == len(closes)
+    assert gap_aware.final_balance == pytest.approx(default.final_balance)
+
+
+@pytest.mark.asyncio
+async def test_a_one_bar_benchmark_is_a_round_trip_under_both_models():
+    default, _, _ = await _run_fx(["1.08000"], "default")
+    gap_aware, _, positions = await _run_fx(["1.08000"], "gap_aware")
+
+    assert [p.is_closed for p in positions] == [True]
+    assert gap_aware.total_trades == default.total_trades == 1
+    assert default.final_balance < float(BALANCE), "the round trip must cost its commission"
+    assert gap_aware.final_balance == pytest.approx(default.final_balance)

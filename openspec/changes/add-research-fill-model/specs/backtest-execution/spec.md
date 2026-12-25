@@ -20,9 +20,14 @@ a linked entry and stop-loss, long and short.
 - **THEN** the children are working from N+1 and can fill on a later bar
 
 ### Requirement: A run's closing orders can fill on a gap-aware venue
-A market order tagged `RUN_END` and sent as the run stops SHALL fill at the last bar's close on a
-gap-aware venue. The buy-and-hold benchmark SHALL tag its closing order so.
+A market order tagged `RUN_END` and sent on the run's last bar, or as the run stops, SHALL fill at
+that bar's close, with its timestamp, on a gap-aware venue. No other in-flight order SHALL be
+released with it. The buy-and-hold benchmark SHALL tag its orders so.
 
 #### Scenario: a gap-aware benchmark
 - **WHEN** buy-and-hold runs with `fill_model` `gap_aware`
 - **THEN** it ends flat, and its final balance and total return equal those of the `default` run
+
+#### Scenario: a one-bar gap-aware benchmark
+- **WHEN** the window holds a single bar
+- **THEN** buy-and-hold still reports one round trip and its commission

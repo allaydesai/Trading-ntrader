@@ -34,7 +34,8 @@
       and the tools.
 
 - [x] 4.5 Integration (failing first, `tests/integration/core/test_buy_and_hold_integration.py`):
-      a gap-aware buy-and-hold ends flat with the default model's return (`RUN_END_TAG`).
+      a gap-aware buy-and-hold ends flat on the last bar with the default model's return, also
+      for FX and for a one-bar window (`RUN_END_TAG`).
 
 ## 5. Docs
 - [x] 5.1 `docs/agent/nautilus.md`, `docs/agent/persistence.md`, `README.md`, `CLAUDE.md` (head).

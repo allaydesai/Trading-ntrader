@@ -10,8 +10,8 @@ against.
 the end of a backtest the engine stops the trader and then processes the venues
 once more, so the exit fills at the last price and the gain lands in the
 account balance the metrics read (they count realised P&L only). A gap-aware
-venue holds orders for the next bar, and here there is none, so the exit carries
-``RUN_END_TAG``: it fills at the last price there too. Closing everything on
+venue holds orders for the next bar, and here there is none, so its orders carry
+``RUN_END_TAG``: the exit fills at the last price there too. Closing everything on
 stop is exactly what a live strategy must never do, so this class lives outside
 ``src/core/strategies/`` and is **not** registered in ``StrategyRegistry`` —
 ``live create`` cannot select it, and the live-path guards that scan the
@@ -96,6 +96,7 @@ class BuyAndHold(Strategy):
             instrument_id=self.instrument_id,
             order_side=OrderSide.BUY,
             quantity=self.instrument.make_qty(quantity),
+            tags=[RUN_END_TAG],  # matters only when the first bar is also the last
         )
         self.submit_order(order)
 

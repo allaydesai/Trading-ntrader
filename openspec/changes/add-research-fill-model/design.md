@@ -12,9 +12,11 @@ evidence mixes fills, and every gate check would need to filter for it.
 
 Benchmarks inherit it too. Buy-and-hold's entry is an untagged market order, which fills at the
 same price under both models. Its exit is sent as the run stops, when a gap-aware venue has no
-later bar to release it on, so it is tagged `RUN_END`: the venue then fills it at the last close,
-as the default model does. The tag is opt-in: any other order still in flight when a run ends
-stays unfilled, as before, unless a `RUN_END` order at the same venue releases it too.
+later bar to release it on, so both orders are tagged `RUN_END`: on the run's last bar the venue
+fills such an order at that bar's close and time, as the default model does (the entry needs it
+when the run has a single bar). The clock is not advanced to release it, because a stamp past
+17:00 New York belongs to the next FX trade date. The tag is opt-in: any other order still in
+flight when a run ends stays unfilled, as before.
 
 ## D2. `default` stays out of the hashes
 
@@ -45,7 +47,8 @@ from the models is skipped as a whole, `DROP COLUMN` removes the check with the 
 
 A downgrade is refused while any study or candidate is not `default`. Dropping the column would
 forget the model, upgrading again would call those rows `default`, and only some runs of a
-candidate compare its hash first, so later evidence could be filled differently without notice.
+candidate compare its hash first, so later evidence could be filled differently without notice. Both
+tables are locked before the check, so a study cannot be opened between it and the drop.
 
 ## D6. No asset class is refused
 
