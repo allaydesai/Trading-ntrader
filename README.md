@@ -801,7 +801,9 @@ Research proper happens in a **study**, one per vault Idea:
 
 1. `create_study` names the strategy, symbols, parameter space, an in-sample and a later
    out-of-sample window, the gates to pass and a trial budget. The out-of-sample window is
-   locked from then on.
+   locked from then on. `fill_model="gap_aware"` (default `default`) makes every run of the
+   study fill `NEXT_OPEN` orders at the next bar's open; `submit_backtest` and
+   `validate_config` take it too for runs outside a study.
 2. `submit_backtest(study=…)` runs an in-sample trial; it is counted against the budget the
    moment it is queued (past the budget it needs `over_budget_reason`, which is recorded),
    and any window reaching past the in-sample end is refused. `submit_benchmark` runs
