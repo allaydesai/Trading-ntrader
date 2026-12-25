@@ -8,3 +8,5 @@
 - [x] 4. Docs: `docs/agent/nautilus.md`, `README.md`, module docstrings.
 - [x] 5. Limits released by a timer between bars, and tagged IOC/FOK targets gapped through: engine
       tests (failing first), then the fix.
+- [x] 6. Cancels and modifies sent after the open, targets of late stop entries, GTD limits expired
+      before the open and limits re-priced while queued: engine tests (failing first), then the fix.

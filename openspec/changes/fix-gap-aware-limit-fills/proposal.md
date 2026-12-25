@@ -16,6 +16,7 @@ orders it should not: one whose cancel was already requested, and limit orders.
   - A limit whose cancel or modify is queued behind its submit rests until that is processed.
   - A limit a timer releases between bars rests until the next bar instead of filling at the
     previous close (an IOC/FOK one is cancelled).
+  - A cancel or modify a timer sends after the open no longer undoes a fill at it.
   - A `NEXT_OPEN`-tagged IOC/FOK limit is still cancelled on arrival, also across a gap.
   - The limit child of a `NEXT_OPEN` entry is not matched against the signal bar's close.
   - `RUN_END` fills only `SUBMITTED` market orders.

@@ -30,6 +30,23 @@ there it SHALL fill at the worst price the bar traded, bounded by its limit.
   limit at 243.50
 - **THEN** it fills at 249.00, also when the previous bar closed at 245.00
 
+#### Scenario: a timer sends a stop entry with a target after the open
+- **WHEN** the same alert sends a buy stop at 245.00 with a 248.00 target
+- **THEN** the target fills at 249.00, not at 250.00
+
+### Requirement: A command sent after the open does not undo a fill at it
+A cancel or modify requested after a bar opened SHALL NOT prevent the fill, at that open, of a limit
+that was live and marketable there. A GTD limit that expired before the open SHALL NOT fill at it.
+
+#### Scenario: an afternoon cancel
+- **WHEN** a sell limit at 243.50 is live, the next bar opens at 250.00 at 09:30, and a time alert at
+  14:00 cancels the limit
+- **THEN** it is `FILLED` at 250.00
+
+#### Scenario: an expired limit
+- **WHEN** a sell limit at 243.50 expires in the evening and the next bar opens at 250.00
+- **THEN** it ends `EXPIRED` with no fill
+
 ### Requirement: Queued commands and earlier prices do not fill a limit
 A limit whose cancel or modify was requested before the bar opened SHALL NOT fill before that command
 is processed. The limit child of a `NEXT_OPEN` entry SHALL NOT be matched against a price from

@@ -166,8 +166,10 @@ and limits arriving with the bar. Pinned in `tests/integration/core/test_gap_awa
   of a stop entry that triggers *at* the open fills at the open too.
 - A limit a timer sends while the bar trades cannot have that earlier open, and the price when it
   was sent is unknown: if marketable at the open, it fills at the worst price of the bar, bounded
-  by its limit (on a flat bar at the previous close Nautilus matches nothing, so it waits for the
-  next bar).
+  by its limit. So does the target of a stop entry sent that way.
+- A cancel or modify a timer sends after the open is too late for a limit that was live and
+  marketable at it: the limit fills at that open first, stamped with the timer's time (or the
+  bar's). A GTD limit that expired before the open does not fill at it.
 - A time alert between bars makes Nautilus release queued commands with no bar to match. A limit
   released that way rests until the next bar and fills at its open if marketable there, as it
   would without the alert. One that is not marketable there keeps resting (without the alert, an

@@ -66,17 +66,26 @@ class Script(Strategy):
             self.action(self)
         self.bars_seen += 1
 
-    def limit(self, side: OrderSide, price: str, tif=TimeInForce.GTC, tags=None) -> Order:
+    def limit(
+        self, side: OrderSide, price: str, tif=TimeInForce.GTC, tags=None, expire_hours: int = 0
+    ) -> Order:
+        expiry = self.clock.utc_now() + pd.Timedelta(hours=expire_hours) if expire_hours else None
         order = self.order_factory.limit(
-            self.instrument.id, side, QTY, Price.from_str(price), time_in_force=tif, tags=tags
+            self.instrument.id,
+            side,
+            QTY,
+            Price.from_str(price),
+            time_in_force=tif,
+            expire_time=expiry,
+            tags=tags,
         )
         self.submit_order(order)
         return order
 
-    def after(self, hours: float, action: Action) -> None:
+    def after(self, hours: float, action: Action, name: str = "later") -> None:
         """Run ``action`` from a time alert ``hours`` after now."""
         self.clock.set_time_alert(
-            "later", self.clock.utc_now() + pd.Timedelta(hours=hours), lambda _event: action(self)
+            name, self.clock.utc_now() + pd.Timedelta(hours=hours), lambda _event: action(self)
         )
 
     def bracket(self, side: OrderSide, stop: str, target: str, **options) -> Order:
@@ -93,10 +102,16 @@ class Script(Strategy):
         return orders.orders[2]
 
 
-def _bars(instrument: Instrument, series: list[Ohlc], volume: int) -> list[Bar]:
-    """Weekday daily bars from (open, high, low, close), stamped at 21:00 UTC (the close)."""
+def _bars(
+    instrument: Instrument, series: list[Ohlc], volume: int, last_early: int = 0
+) -> list[Bar]:
+    """Weekday daily bars from (open, high, low, close), stamped at 21:00 UTC (the close).
+
+    The last one is stamped ``last_early`` hours before that, as across a clock change.
+    """
     bar_type = BarType.from_str(f"{instrument.id}-1-DAY-LAST-EXTERNAL")
     days = pd.bdate_range("2024-01-01 21:00", periods=len(series), tz="UTC", normalize=False)
+    days = [*days[:-1], days[-1] - pd.Timedelta(hours=last_early)]
     return [
         Bar(
             bar_type,
@@ -157,10 +172,11 @@ def run():
         fill_model: FillModel | None = None,
         volume: int = 1_000_000,
         increment: str = "0.01",
+        last_early: int = 0,
     ) -> Outcome:
         instrument = _instrument(increment)
         quiet = (close, close + 0.5, close - 0.5, close)
-        bars = _bars(instrument, [quiet, quiet, *nexts], volume)
+        bars = _bars(instrument, [quiet, quiet, *nexts], volume, last_early)
         engine = BacktestEngine(
             BacktestEngineConfig(
                 trader_id=TraderId("GAPLIMIT-001"), logging=LoggingConfig(bypass_logging=True)
@@ -581,6 +597,108 @@ def test_a_stop_entry_gapped_through_its_target_is_in_and_out_at_the_open(run, v
     assert out.fill(out.order(OrderType.STOP_MARKET)).last_px == out.next_bar.open
     assert out.fill(out.target).last_px == out.next_bar.open
     assert out.engine.cache.positions_open() == []
+
+
+@pytest.mark.parametrize(
+    "close, others",
+    [(245, []), (240, [1]), (245, [1]), (245, [1, 23]), (240, [23])],
+    ids=["queued", "resting", "waiting", "waiting-drained-twice", "arriving-drained-twice"],
+)
+@pytest.mark.parametrize("command", ["cancel", "modify"])
+def test_a_command_sent_after_the_open_does_not_undo_a_fill_at_it(run, close, others, command):
+    """The bar opened at 09:30, beyond the limit; at 14:00 a timer cancels or re-prices it."""
+
+    def action(s: Script) -> None:
+        order = s.limit(OrderSide.SELL, "243.50")
+        late = {
+            "cancel": lambda _s: s.cancel_order(order),
+            "modify": lambda _s: s.modify_order(order, price=Price.from_str("260.00")),
+        }
+        s.after(22, late[command])
+        for hours in others:
+            s.after(hours, lambda _s: None, name=f"other-{hours}")
+
+    out = run(close, [UP], action)
+
+    (fill,) = [e for e in out.resting.events if isinstance(e, OrderFilled)]
+    assert fill.last_px == out.next_bar.open
+    assert fill.last_qty == QTY
+    assert out.resting.status == OrderStatus.FILLED
+
+
+def test_a_cancel_sent_before_the_open_still_holds_when_a_timer_drains_after_it(run):
+    def action(s: Script) -> None:
+        order = s.limit(OrderSide.SELL, "243.50")
+        s.after(1, lambda _s: s.cancel_order(order))
+        s.after(22, lambda _s: None, name="other")
+
+    out = run(245, [UP], action)
+
+    assert out.resting.status == OrderStatus.CANCELED
+    assert out.resting.filled_qty == 0
+
+
+def test_a_cancel_sent_on_the_last_bar_holds_when_the_next_is_stamped_early(run):
+    """Bars 23 hours apart: a full-day session starts before the bar the cancel was sent on."""
+
+    def action(s: Script) -> None:
+        order = s.limit(OrderSide.SELL, "243.50")
+        s.after(24, lambda _s: s.cancel_order(order))
+
+    out = run(240, [(240, 240.5, 239.5, 240), UP], action, last_early=1)
+
+    assert out.resting.status == OrderStatus.CANCELED
+    assert out.resting.filled_qty == 0
+
+
+def test_a_target_sent_after_the_open_does_not_fill_at_it_with_its_entry(run):
+    out = run(
+        240,
+        [UP],
+        lambda s: s.after(22, lambda s: s.submit_order_list(_stop_entry(s, "245", "248"))),
+    )
+
+    assert out.fill(out.target).last_px == out.next_bar.low
+
+
+@pytest.mark.parametrize("close", [240, 245], ids=["passive-at-close", "marketable-at-close"])
+@pytest.mark.parametrize("alert", [False, True], ids=["no-alert", "alert"])
+def test_a_limit_expired_before_the_open_does_not_fill_at_it(run, close, alert):
+    def action(s: Script) -> None:
+        s.limit(OrderSide.SELL, "243.50", TimeInForce.GTD, expire_hours=3)
+        if alert:
+            s.after(1, lambda _s: None)
+
+    out = run(close, [UP], action)
+
+    assert out.resting.status == OrderStatus.EXPIRED
+    assert out.resting.filled_qty == 0
+
+
+def test_a_limit_repriced_to_a_touch_of_the_open_rests_as_a_maker(run):
+    """Once re-priced it no longer crosses the last close: the touch probability decides."""
+
+    def action(s: Script) -> None:
+        s.modify_order(s.limit(OrderSide.SELL, "243.50"), price=Price.from_str("250.00"))
+
+    out = run(
+        245,
+        [(250, 250, 249, 249)],
+        action,
+        fill_model=GapAwareFillModel(prob_fill_on_limit=0.0),
+    )
+
+    assert out.resting.status == OrderStatus.ACCEPTED
+    assert out.resting.filled_qty == 0
+
+
+@pytest.mark.parametrize("bar", [(250, 250, 240, 241), (250, 250, 250, 250)], ids=["falls", "flat"])
+def test_a_limit_sent_after_an_open_equal_to_the_last_close_fills_at_its_price(run, bar):
+    """Nautilus sends no tick for that open, the only price of the bar that reaches the limit."""
+    out = run(250, [bar], lambda s: s.after(22, lambda s: s.limit(OrderSide.SELL, "249.50")))
+
+    worst = max(Price.from_str("249.50"), out.next_bar.low)
+    assert out.fill(out.resting).last_px == worst
 
 
 def test_an_off_tick_open_fills_on_the_tick_like_the_entry(run):
