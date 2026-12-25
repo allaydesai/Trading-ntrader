@@ -8,7 +8,7 @@ a backtest, regardless of whether parameters come from CLI arguments or YAML con
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import structlog
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -17,6 +17,13 @@ logger = structlog.get_logger(__name__)
 
 #: Seed of the fill model's random draws when a request names none.
 DEFAULT_FILL_SEED = 42
+
+#: How the venue fills a run's orders (``src/core/fill_model.py`` builds each one). A research
+#: study stores its own, so a new value also needs a migration widening that table's check.
+FillModelKind = Literal["default", "gap_aware"]
+FILL_MODELS: tuple[str, ...] = get_args(FillModelKind)
+#: What a request, stored spec or run snapshot that names none means.
+DEFAULT_FILL_MODEL: FillModelKind = "default"
 
 
 def _resolve_instrument_id(symbol: str) -> str:
@@ -97,7 +104,7 @@ class BacktestRequest(BaseModel):
     cost_multiplier: float = Field(default=1.0, ge=0, description="Commission scale factor")
     # The venue's fill model (a config's ``backtest.fill_model``; gap_aware = next-bar exits).
     # Like cost_multiplier, part of the run's identity only when it is not the default.
-    fill_model: Literal["default", "gap_aware"] = "default"
+    fill_model: FillModelKind = DEFAULT_FILL_MODEL
     # FX only (``backtest run --spread-pips``): replaces the pair's modelled spread (design D7).
     # Part of the run's identity only when set.
     fx_spread_pips: Decimal | None = Field(default=None, ge=0, description="FX spread override")

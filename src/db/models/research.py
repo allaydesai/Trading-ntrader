@@ -36,6 +36,7 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base, TimestampMixin
+from src.models.backtest_request import DEFAULT_FILL_MODEL, FILL_MODELS
 
 #: Study statuses. ``exploring`` → ``frozen`` → ``tested`` → ``promoted`` forward;
 #: ``rejected`` and ``parked`` are the recorded ways out.
@@ -74,6 +75,13 @@ def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
 
 
+def _fill_model() -> Mapped[str]:
+    """``default`` or ``gap_aware``; rows from before the column ran on ``default``."""
+    return mapped_column(
+        String(20), nullable=False, default=DEFAULT_FILL_MODEL, server_default=DEFAULT_FILL_MODEL
+    )
+
+
 def _study_fk() -> Mapped[int]:
     return mapped_column(
         BigInteger, ForeignKey("research_studies.id", ondelete="CASCADE"), nullable=False
@@ -97,6 +105,8 @@ class ResearchStudy(Base, TimestampMixin):
     timeframe: Mapped[str] = mapped_column(String(20), nullable=False)
     catalog: Mapped[str] = mapped_column(String(100), nullable=False)
     starting_balance: Mapped[Decimal] = mapped_column(Numeric(20, 2), nullable=False)
+    #: How every run of the study fills its orders; fixed when the study is opened.
+    fill_model: Mapped[str] = _fill_model()
     param_space: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     is_start: Mapped[date] = mapped_column(Date, nullable=False)
     is_end: Mapped[date] = mapped_column(Date, nullable=False)
@@ -120,6 +130,7 @@ class ResearchStudy(Base, TimestampMixin):
         CheckConstraint("is_end < oos_start", name="chk_study_holdout_after"),
         CheckConstraint("trial_budget > 0", name="chk_study_budget"),
         CheckConstraint(_in("status", STUDY_STATUSES), name="chk_study_status"),
+        CheckConstraint(_in("fill_model", FILL_MODELS), name="chk_study_fill_model"),
         Index("idx_research_studies_status", "status"),
     )
 
@@ -143,6 +154,8 @@ class ResearchCandidate(Base):
     params: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     starting_balance: Mapped[Decimal] = mapped_column(Numeric(20, 2), nullable=False)
     fill_seed: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The source run's, and part of ``candidate_hash`` when it is not the default.
+    fill_model: Mapped[str] = _fill_model()
     git_commit: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     git_dirty: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     strategies_commit: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
@@ -153,7 +166,10 @@ class ResearchCandidate(Base):
         TIMESTAMP(timezone=True), nullable=False, server_default=func.now()
     )
 
-    __table_args__ = (UniqueConstraint("study_pk", "version", name="uq_candidate_version"),)
+    __table_args__ = (
+        UniqueConstraint("study_pk", "version", name="uq_candidate_version"),
+        CheckConstraint(_in("fill_model", FILL_MODELS), name="chk_candidate_fill_model"),
+    )
 
 
 class ResearchAnalysis(Base, TimestampMixin):

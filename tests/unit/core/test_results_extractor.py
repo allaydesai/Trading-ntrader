@@ -658,5 +658,5 @@ class TestNoParallelResultsVocabulary:
 
         script = ScriptDirectory.from_config(Config(str(REPO_ROOT / "alembic.ini")))
 
-        assert script.get_heads() == ["e4a1b7c3d9f2"]
+        assert script.get_heads() == ["c5f8d2a6b1e7"]
         assert "85c949ac0374" in {rev.revision for rev in script.walk_revisions()}

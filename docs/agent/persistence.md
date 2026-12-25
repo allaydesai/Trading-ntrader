@@ -22,9 +22,11 @@ PostgreSQL 16+ with TimescaleDB. Four Alembic migrations in `alembic/versions/`:
 | `0937d13` | Additional Nautilus Trader fields on above |
 | `7d28f3a` | `market_data` |
 | `34f3c8e` | `trades` (individual trade tracking) |
-| `e4a1b7c` | `trades.trade_metadata` JSONB column (current head) |
+| `e4a1b7c` | `trades.trade_metadata` JSONB column |
+| `c5f8d2a` | `fill_model` on `research_studies` and `research_candidates` (current head) |
 
-Run migrations: `alembic upgrade head`. Current single head: `e4a1b7c3d9f2` (`trades.trade_metadata`).
+Run migrations: `alembic upgrade head`. Current single head: `c5f8d2a6b1e7` (`fill_model` on
+research studies and candidates; apply it before running the research MCP on this code).
 
 ## ORM Models
 
@@ -128,6 +130,15 @@ async def get_backtest_service(session: DbSession) -> BacktestQueryService:
   model keeps `metrics_basis` and `fill_seed` (nullable, always dumped), `session_conditions`
   (a sealed paper session's) and `cost_multiplier` (a cost-stress run's, MCP phase 4), the last
   two omitted from the dump when empty so every ordinary backtest row is byte-identical to before.
+
+## Research Studies and Candidates: `fill_model`
+
+`research_studies.fill_model` and `research_candidates.fill_model` (migration `c5f8d2a6b1e7`):
+`default` or `gap_aware`, `NOT NULL DEFAULT 'default'`, CHECK-constrained. The study's is fixed when
+it is opened and used by every run made for it; the candidate's is copied from its source run's
+snapshot **before** the candidate hash is computed (a column default would apply only at flush). The
+values are `FILL_MODELS` in `src/models/backtest_request.py`; a new one needs a migration widening
+both checks. Downgrading drops the columns, so gap-aware studies become `default` if upgraded again.
 
 ## Research Analyses (MCP phase 4)
 

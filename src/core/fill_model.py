@@ -1,12 +1,8 @@
 """The fill model every backtest path shares, seeded so a run can be reproduced."""
 
-from typing import Literal
-
 from nautilus_trader.backtest.models import FillModel
 
 from src.core.fill_models import GapAwareFillModel
-
-FillModelKind = Literal["default", "gap_aware"]
 
 
 def make_fill_model(seed: int, kind: str = "default") -> FillModel:

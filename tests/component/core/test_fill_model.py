@@ -14,7 +14,7 @@ from src.core.fill_models import (
     NextBarExecutionModule,
     gap_aware_venue_options,
 )
-from src.models.backtest_request import DEFAULT_FILL_SEED, BacktestRequest
+from src.models.backtest_request import DEFAULT_FILL_SEED, FILL_MODELS, BacktestRequest
 
 pytestmark = pytest.mark.component
 
@@ -127,3 +127,8 @@ def test_a_gap_aware_model_gets_next_bar_execution_at_the_venue():
     assert isinstance(options["latency_model"], LatencyModel)
     assert options["latency_model"].base_latency_nanos == 1
     assert [type(m) for m in options["modules"]] == [NextBarExecutionModule]
+
+
+def test_every_model_a_request_or_study_can_name_can_be_built():
+    """The stored vocabulary (request, study and candidate columns) against the builder."""
+    assert len({type(make_fill_model(1, kind=kind)) for kind in FILL_MODELS}) == len(FILL_MODELS)
