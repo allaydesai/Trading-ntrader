@@ -11,7 +11,10 @@ Alternative considered: a per-run field recorded on each trial. Rejected: it all
 evidence mixes fills, and every gate check would need to filter for it.
 
 Benchmarks inherit it too. Buy-and-hold's entry is an untagged market order, which fills at the
-same price under both models.
+same price under both models. Its exit is sent as the run stops, when a gap-aware venue has no
+later bar to release it on, so it is tagged `RUN_END`: the venue then fills it at the last close,
+as the default model does. The tag is opt-in: any other order still in flight when a run ends
+stays unfilled, as before, unless a `RUN_END` order at the same venue releases it too.
 
 ## D2. `default` stays out of the hashes
 
@@ -40,10 +43,9 @@ Each column is added with its CHECK in one `ADD COLUMN IF NOT EXISTS` statement,
 from the models is skipped as a whole, `DROP COLUMN` removes the check with the column, and
 `--sql` still renders. A constant default makes it a catalog-only change.
 
-A downgrade forgets which studies and candidates were gap-aware, and upgrading again makes them
-`default`. A gap-aware candidate's stored hash then no longer matches its record, so its
-out-of-sample and cost-stress runs are refused as `candidate_drift` rather than run on the wrong
-fills.
+A downgrade is refused while any study or candidate is not `default`. Dropping the column would
+forget the model, upgrading again would call those rows `default`, and only some runs of a
+candidate compare its hash first, so later evidence could be filled differently without notice.
 
 ## D6. No asset class is refused
 

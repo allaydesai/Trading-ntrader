@@ -138,7 +138,7 @@ async def get_backtest_service(session: DbSession) -> BacktestQueryService:
 it is opened and used by every run made for it; the candidate's is copied from its source run's
 snapshot **before** the candidate hash is computed (a column default would apply only at flush). The
 values are `FILL_MODELS` in `src/models/backtest_request.py`; a new one needs a migration widening
-both checks. Downgrading drops the columns, so gap-aware studies become `default` if upgraded again.
+both checks. A downgrade is refused while any row is not `default`, because it would lose the model.
 
 ## Research Analyses (MCP phase 4)
 

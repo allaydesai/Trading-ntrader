@@ -17,8 +17,8 @@
 
 ## 3. Schema
 - [x] 3.1 Integration (failing first, `tests/integration/db/test_fill_model_migration.py`): a
-      populated database upgrades, downgrades and upgrades again; unknown values refused; existing
-      columns skipped; offline SQL renders.
+      populated database upgrades, downgrades and upgrades again; a lossy downgrade is
+      refused; unknown values refused; existing columns skipped; offline SQL renders.
 - [x] 3.2 Migration `c5f8d2a6b1e7`, ORM columns, head pin.
 
 ## 4. Studies, candidates, reproduction
@@ -32,6 +32,9 @@
       advertise it; unknown values queue nothing.
 - [x] 4.4 `studies/` (spec, lifecycle, submit, sweeps, candidates, robustness, references, views)
       and the tools.
+
+- [x] 4.5 Integration (failing first, `tests/integration/core/test_buy_and_hold_integration.py`):
+      a gap-aware buy-and-hold ends flat with the default model's return (`RUN_END_TAG`).
 
 ## 5. Docs
 - [x] 5.1 `docs/agent/nautilus.md`, `docs/agent/persistence.md`, `README.md`, `CLAUDE.md` (head).

@@ -73,6 +73,13 @@ def test_both_tables_refuse_an_unknown_model(probed):
     }
 
 
+def test_a_downgrade_that_would_lose_a_model_is_refused(probed):
+    assert probed["downgrade_refused"] == [_STUDIES, _CANDIDATES]
+    for table in (_STUDIES, _CANDIDATES):
+        assert probed["kept"][table]["column"] == _COLUMN
+        assert probed["kept"][table]["rows"] == ["default", "gap_aware"]
+
+
 def test_downgrade_drops_the_columns_and_keeps_the_rows(probed):
     for table in (_STUDIES, _CANDIDATES):
         after = probed["downgraded"][table]

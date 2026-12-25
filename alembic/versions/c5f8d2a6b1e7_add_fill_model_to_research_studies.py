@@ -14,9 +14,9 @@ Each column carries its CHECK in the same statement, so ``IF NOT EXISTS`` skips 
 built from the ORM models, ``DROP COLUMN`` removes both, and either direction can be re-run and
 still renders under ``alembic ... --sql``.
 
-Downgrading forgets which studies and candidates were ``gap_aware`` (upgrading again makes them
-``default``). Such a candidate's stored hash then no longer matches its record, so its
-out-of-sample and cost-stress runs are refused as ``candidate_drift``.
+Downgrading is refused while any study or candidate is not ``default``: the previous schema
+cannot record its model, and upgrading again would call it ``default``, so its next runs would
+fill differently from the evidence it already has.
 """
 
 from typing import Sequence, Union
@@ -36,6 +36,22 @@ _COLUMNS = (
 )
 
 
+def _refuse_if_used(table: str) -> str:
+    """SQL (so it also guards an ``--sql`` script) that fails if a row is not ``default``."""
+    return f"""
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+               AND table_name = '{table}' AND column_name = 'fill_model') THEN
+        IF EXISTS (SELECT 1 FROM {table} WHERE fill_model <> 'default') THEN
+            RAISE EXCEPTION '{table} has rows whose fill_model is not default; '
+                'downgrading would lose it';
+        END IF;
+    END IF;
+END $$
+"""
+
+
 def upgrade() -> None:
     """Upgrade schema."""
     for table, constraint in _COLUMNS:
@@ -47,6 +63,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Downgrade schema: drops only the columns; studies and candidates are untouched."""
+    """Downgrade schema: drops only the columns; refused if that would lose a fill model."""
+    for table, _ in _COLUMNS:
+        op.execute(_refuse_if_used(table))
     for table, _ in reversed(_COLUMNS):
         op.execute(f"ALTER TABLE {table} DROP COLUMN IF EXISTS fill_model")

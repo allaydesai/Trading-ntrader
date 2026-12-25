@@ -3,7 +3,8 @@
 Run as a subprocess by ``test_fill_model_migration.py``, never imported (see
 ``_migration_probe.py`` for why connections live in a fresh process). It builds a scratch schema
 at the previous head, inserts a study and a candidate, upgrades, writes through the ORM, checks
-the constraint, downgrades and upgrades again, then upgrades over columns that already exist.
+the constraint, checks that a downgrade losing a model is refused, downgrades and upgrades
+again, then upgrades over columns that already exist.
 Prints one ``JSON:{...}`` line.
 
 Environment: MIGTEST_SCHEMA, MIGTEST_BASE_URL (admin URL), DATABASE_URL (with search_path).
@@ -17,7 +18,7 @@ from uuid import uuid4
 
 from alembic.config import Config
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from alembic import command
@@ -133,6 +134,23 @@ def _refused(engine) -> list[str]:
     return refused
 
 
+def _downgrade_refused(config: Config, engine) -> list[str]:
+    """The tables whose one ``gap_aware`` row, alone, makes the downgrade fail."""
+    refused = []
+    for table in TABLES:
+        other = next(t for t in TABLES if t != table)
+        with engine.begin() as conn:
+            conn.execute(text(f"UPDATE {other} SET fill_model = 'default'"))
+        try:
+            command.downgrade(config, PREVIOUS_HEAD)
+        except DBAPIError as e:
+            if f"{table} has rows whose fill_model is not default" in str(e):
+                refused.append(table)
+        with engine.begin() as conn:
+            conn.execute(text(f"UPDATE {other} SET fill_model = 'gap_aware' WHERE id = 2"))
+    return refused
+
+
 def main() -> int:
     schema, base_url = os.environ["MIGTEST_SCHEMA"], os.environ["MIGTEST_BASE_URL"]
     config = Config("alembic.ini")
@@ -152,6 +170,11 @@ def main() -> int:
             _write_through_the_orm(engine)
             out["written"] = _describe(engine)
             out["refused"] = _refused(engine)
+            out["downgrade_refused"] = _downgrade_refused(config, engine)
+            out["kept"] = _describe(engine)
+            for table in TABLES:
+                with engine.begin() as conn:
+                    conn.execute(text(f"UPDATE {table} SET fill_model = 'default'"))
             command.downgrade(config, PREVIOUS_HEAD)
             out["downgraded"] = _describe(engine)
             command.upgrade(config, THIS_REVISION)
