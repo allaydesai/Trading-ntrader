@@ -18,3 +18,11 @@ a linked entry and stop-loss, long and short.
 #### Scenario: the entry bar reaches neither level
 - **WHEN** N+1 trades inside the levels
 - **THEN** the children are working from N+1 and can fill on a later bar
+
+### Requirement: A run's closing orders can fill on a gap-aware venue
+A market order tagged `RUN_END` and sent as the run stops SHALL fill at the last bar's close on a
+gap-aware venue. The buy-and-hold benchmark SHALL tag its closing order so.
+
+#### Scenario: a gap-aware benchmark
+- **WHEN** buy-and-hold runs with `fill_model` `gap_aware`
+- **THEN** it ends flat, and its final balance and total return equal those of the `default` run

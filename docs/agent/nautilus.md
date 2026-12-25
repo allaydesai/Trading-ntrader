@@ -147,7 +147,9 @@ an empty book rejects the order), so `backtest_venue.py` adds a 1 ns `LatencyMod
 `NextBarExecutionModule`, which releases in-flight commands at the start of each bar, before
 its prices are matched. The orchestrator calls `bind_fill_model(fill_model, engine, bars)`.
 Caveats: an untagged market order on such a venue fills at T's close but is stamped T+1; a
-next-open order on the final bar does not fill; a stop already through the market when it
+next-open order on the final bar does not fill, nor does a close sent from `on_stop` unless it is
+tagged `RUN_END_TAG` (buy-and-hold's is; it then fills at the last close); a stop
+already through the market when it
 arrives is rejected, as Nautilus does by default (the strategy receives `OrderRejected`).
 An order tagged only `MOO_EXIT` behaves exactly as it did before `NEXT_OPEN` existed.
 

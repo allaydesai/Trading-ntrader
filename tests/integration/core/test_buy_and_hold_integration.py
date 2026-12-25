@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.core.benchmarks import BENCHMARKS
-from src.models.backtest_request import BacktestRequest
+from src.models.backtest_request import BacktestRequest, FillModelKind
 from src.services.firstrate.backtest_loader import load_from_catalog
 from src.services.firstrate.catalog_manager import CatalogManager
 from tests.integration.core.test_backtest_catalog_integration import (
@@ -35,6 +35,7 @@ async def _run(
     symbol: str = "AAPL",
     nautilus_id: str = "AAPL.NASDAQ",
     end: datetime = END,
+    fill_model: FillModelKind = "default",
     **params,
 ):
     from src.core.backtest_orchestrator import BacktestOrchestrator
@@ -64,6 +65,7 @@ async def _run(
         persist=False,
         starting_balance=BALANCE,
         catalog_name="e2e-test",
+        fill_model=fill_model,
     )
     orchestrator = BacktestOrchestrator()
     try:
@@ -130,3 +132,25 @@ async def test_risk_metrics_are_marked_to_market(synthetic_catalog):  # noqa: F8
     assert result.max_drawdown == pytest.approx(price_drawdown, rel=0.02)
     assert result.volatility is not None and result.volatility > 0
     assert result.sharpe_ratio is not None
+
+
+@pytest.mark.asyncio
+async def test_a_gap_aware_benchmark_ends_flat_with_the_default_result(
+    synthetic_catalog,  # noqa: F811
+):
+    """Its orders carry no next-open tag, so both models must report the same benchmark.
+
+    A gap-aware venue holds a command until the next bar, and the close sent as the run stops
+    has none: left in flight, the gain never reaches the balance the return is read from.
+    """
+    default, _, bars = await _run(synthetic_catalog)
+    gap_aware, positions, _ = await _run(synthetic_catalog, fill_model="gap_aware")
+
+    assert [p.is_closed for p in positions] == [True]
+    assert positions[0].avg_px_close == pytest.approx(float(bars[-1].close), abs=0.011)
+    assert gap_aware.final_balance > float(BALANCE)
+    assert gap_aware.final_balance == pytest.approx(default.final_balance)
+    assert gap_aware.total_return == pytest.approx(default.total_return)
+    assert gap_aware.total_trades == 1
+    # The entry is stamped one bar later, so its commission enters the equity curve a bar later.
+    assert gap_aware.max_drawdown == pytest.approx(default.max_drawdown, abs=1e-4)
