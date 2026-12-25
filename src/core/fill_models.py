@@ -53,7 +53,7 @@ when matching against L1 daily-bar data (verified against nautilus_trader 1.220)
 - a **limit** order tagged ``NEXT_OPEN`` (a target placed from the fill) is matched only
   against prices of a bar it was live for: while its instrument's book still holds an
   earlier bar (its arrival, whichever venue or timer drained the queue) it gets no liquidity
-  and rests, unless it is marketable at its bar's open; an IOC/FOK one is cancelled. Nautilus
+  and rests, unless it is marketable at its bar's open; an IOC/FOK one is always cancelled. Nautilus
   logs one "no fills from book" error each time. The limit child of a ``NEXT_OPEN`` entry (a
   bracket's target) is treated the same: its entry filled at that open, so no earlier price can
   fill it. Other untagged limits not marketable at the open keep the venue's behaviour (matched
@@ -476,12 +476,14 @@ def _price_when_marketable(
       price (the entry triggered there); otherwise None: the engine fills it when touched.
     - Arriving with a bar that opened before it was sent (a timer, or a mixed-timeframe run
       releasing it on a coarser bar), or with its cancel or modify queued: None, it waits.
+    - Arriving with the bar as a ``NEXT_OPEN``-tagged IOC/FOK: None, it is cancelled.
     """
     opened = model.opened_by(instrument, now)
     commands = _commands(order)
     in_time = commands.sent <= opened
     if _before_its_bar(model, order, now):
-        return bar_open if in_time and not commands.queued_by(opened) else None
+        waits = commands.queued_by(opened) or (_tagged_limit(order) and _immediate(order))
+        return bar_open if in_time and not waits else None
     key = str(order.instrument_id)
     if order.client_order_id not in model._resting[key]:
         arriving = order.liquidity_side == LiquiditySide.TAKER  # resting ones match as makers
@@ -570,7 +572,7 @@ def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Inst
             return True
         return no_open or not _by(order, _SUBMIT, opened)
     if _limit_waits(model, order, now, instrument):
-        if order.time_in_force in (TimeInForce.IOC, TimeInForce.FOK):
+        if _immediate(order):
             model._cancel_at_venue(order)
         return True
     return False
@@ -593,6 +595,11 @@ def _tagged_limit(order: Order) -> bool:
     return order.order_type == OrderType.LIMIT and NEXT_OPEN_TAG in (
         getattr(order, "tags", None) or ()
     )
+
+
+def _immediate(order: Order) -> bool:
+    """An IOC or FOK order: it cannot wait for a later price."""
+    return order.time_in_force in (TimeInForce.IOC, TimeInForce.FOK)
 
 
 def _next_open_child(model: GapAwareFillModel, order: Order) -> bool:

@@ -65,10 +65,10 @@ Edge cases:
   the venue at the start of N+2, so bar N+1's high, low and close are not protected. A stop
   that N+1 has already closed through arrives triggered and is rejected (Nautilus' default):
   handle ``OrderRejected``, for example with a next-open exit. A limit target tagged
-  ``NEXT_OPEN`` is matched only against N+2's own prices (never at N+1's stale close; an
-  IOC/FOK one is cancelled); an untagged one is matched on arrival against N+1's close. Either
-  fills at N+2's open if N+2 opens beyond it. A ``NEXT_OPEN`` market order sent from
-  ``on_order_filled`` fills at N+2's open.
+  ``NEXT_OPEN`` is matched only against N+2's own prices (never at N+1's stale close); an
+  untagged one is matched on arrival against N+1's close. Either fills at N+2's open if N+2
+  opens beyond it. A tagged IOC/FOK target is cancelled on arrival, even then. A
+  ``NEXT_OPEN`` market order sent from ``on_order_filled`` fills at N+2's open.
 - **Order lists protect the entry bar.** Orders sent *with* the entry, as its children, do not
   wait a bar: give ``order_factory.bracket`` ``entry_tags=[NEXT_OPEN_TAG]``, or link a stop
   alone to the entry (one-triggers-other). The entry fills at N+1's open and the children are

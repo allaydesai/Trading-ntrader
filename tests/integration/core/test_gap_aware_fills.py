@@ -29,7 +29,7 @@ from nautilus_trader.model.enums import (
     TimeInForce,
     TriggerType,
 )
-from nautilus_trader.model.events import OrderFilled
+from nautilus_trader.model.events import OrderCanceled, OrderFilled
 from nautilus_trader.model.identifiers import TraderId
 from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.model.objects import Price, Quantity
@@ -371,6 +371,24 @@ def test_a_queued_cancel_holds_when_a_timer_drains_the_queue_between_bars(run, t
 
     assert out.resting.status == OrderStatus.CANCELED
     assert out.resting.filled_qty == 0
+
+
+@pytest.mark.parametrize(
+    "close, bar, side, price",
+    [(116, (118, 119, 117, 118), OrderSide.SELL, "114.00"),
+     (112, (110, 111, 109, 110), OrderSide.BUY, "114.00")],
+    ids=["sell", "buy"],
+)  # fmt: skip
+@pytest.mark.parametrize("tif", [TimeInForce.IOC, TimeInForce.FOK])
+def test_a_tagged_immediate_target_gapped_through_is_cancelled_on_arrival(
+    run, close, bar, side, price, tif
+):
+    """An IOC/FOK target arrives before its bar's prices and cannot wait for them."""
+    out = run(close, [bar], lambda s: s.limit(side, price, tif, tags=[NEXT_OPEN_TAG]))
+
+    assert out.resting.status == OrderStatus.CANCELED
+    assert out.resting.filled_qty == 0
+    assert sum(isinstance(e, OrderCanceled) for e in out.resting.events) == 1
 
 
 def test_a_limit_repriced_then_cancelled_on_its_signal_bar_does_not_fill(run):

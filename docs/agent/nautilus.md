@@ -217,7 +217,7 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   matched only against prices of a bar it was live for. On arrival (the book still holds
   N+1's close, whichever venue or timer drained the queue) it gets no liquidity and rests, so
   a target N+1 closed through does not fill at that stale close; it fills only if N+2 reaches
-  it. An IOC/FOK tagged target is cancelled on arrival. Nautilus logs one `Cannot fill order:
+  it. An IOC/FOK tagged target is cancelled on arrival, even if N+2 opens beyond it. Nautilus logs one `Cannot fill order:
   no fills from book` error for that arrival (expected, not a data problem). An untagged limit
   keeps the venue's existing behaviour: matched on arrival against N+1's close, a price that can
   lie outside N+2's range. Tagged or not, a target already marketable at N+2's open fills there.
