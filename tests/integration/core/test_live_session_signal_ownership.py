@@ -192,6 +192,7 @@ print("SHOULD_NOT_REACH_HERE", flush=True)
 #: signal delivered in that window (Pre-verified finding #2).
 _SYNCHRONOUS_WINDOW_PROBE = """
 import asyncio
+import os
 import sys
 import time
 import structlog
@@ -218,7 +219,11 @@ def settings():
 
 
 def _on_stop(name):
-    print("ON_STOP", name, flush=True)
+    # Not print(): the parent signals as soon as it reads READY, which can be before the
+    # print() that wrote it has returned. A second print() from the handler is then a
+    # "reentrant call" RuntimeError, which SessionStopSignals swallows by design, so a
+    # signal that was observed would be reported as lost.
+    os.write(1, f"ON_STOP {name}\\n".encode())
 
 
 loop = asyncio.new_event_loop()
