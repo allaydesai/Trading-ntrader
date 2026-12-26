@@ -8,7 +8,8 @@ The model corrects two L1 bar-data artifacts of the Nautilus SimulatedExchange:
    of the bar it executes on. With next-bar execution (``NextBarExecutionModule``) that is the
    bar after the signal, emulating a market-on-open order (unsupported by the sim with bar
    data).
-3. Every repriced fill sits on the instrument's ``price_increment``, not just its precision.
+3. A limit order already marketable at the bar's open fills at that open, not at its limit price.
+4. Every repriced fill sits on the instrument's ``price_increment``, not just its precision.
 
 These tests exercise the decision helpers without running the Nautilus engine.
 """
@@ -19,7 +20,13 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 from nautilus_trader.backtest.models import FillModel
-from nautilus_trader.model.enums import OrderSide, OrderType
+from nautilus_trader.model.enums import (
+    LiquiditySide,
+    OrderSide,
+    OrderStatus,
+    OrderType,
+    TimeInForce,
+)
 from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.objects import Price
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
@@ -28,7 +35,9 @@ from src.core.fill_models import (
     MOO_EXIT_TAG,
     NEXT_OPEN_TAG,
     NEXT_OPEN_TAGS,
+    RUN_END_TAG,
     GapAwareFillModel,
+    _due_at_run_end,
     bind_fill_model,
     snap_against,
     snap_to_tick,
@@ -505,6 +514,22 @@ class TestCoincidentTimeframes:
         assert model.open_at(equity.id, self.CLOSE) == Decimal("110.0")
         assert model.opened_by(equity, self.CLOSE) == self.CLOSE - 60_000_000_000
 
+    @pytest.mark.parametrize("daily_first", [True, False], ids=["daily-first", "minute-first"])
+    def test_a_limit_sent_after_the_open_takes_the_minute_bars_worst_price(self, daily_first):
+        equity, minute, daily = self._bars()
+        minute.low, daily.low = Price.from_str("109.00"), Price.from_str("99.00")
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(self.CLOSE))
+        model.register_bars([daily, minute])
+        order = SimpleNamespace(
+            order_type=OrderType.LIMIT, client_order_id="O-1", instrument_id=equity.id,
+            side=OrderSide.SELL, price=Price.from_str("98.00"), tags=None, events=[],
+            ts_init=self.CLOSE - 30_000_000_000, time_in_force=TimeInForce.GTC,
+        )  # fmt: skip
+        model.start_bar(daily if daily_first else minute, [order])
+        book = model.get_orderbook_for_fill_simulation(equity, order, None, None)
+        assert book is not None and book.best_bid_price() == Price.from_str("109.00")
+
     def test_registering_the_series_separately_keeps_the_finer_one(self):
         equity, minute, daily = self._bars()
         model = GapAwareFillModel()
@@ -590,3 +615,118 @@ def _crypto_like() -> SimpleNamespace:
     return SimpleNamespace(
         **{name: getattr(instrument, name) for name in fields}, info={"asset_class": "CRYPTO"}
     )
+
+
+@pytest.mark.component
+class TestLimitMarketableAtTheOpen:
+    """The book offered to a limit order: the bar's open when it was marketable there."""
+
+    NOW = 2 * DAY_CLOSE
+
+    def _book(
+        self,
+        side: OrderSide,
+        price: str,
+        open_: str = "250.00",
+        *,
+        now: int = NOW,
+        resting: bool = True,
+        started: bool = True,
+        sent: int = DAY_CLOSE,
+        tick: str = "0.01",
+    ):
+        model = GapAwareFillModel()
+        model.register_clock(_Clock(now))
+        bar = _bar(self.NOW, open_)
+        model.register_bars([bar])
+        order = SimpleNamespace(
+            order_type=OrderType.LIMIT,
+            client_order_id="O-1",
+            instrument_id="AAPL.NASDAQ",
+            side=side,
+            price=Price.from_str(price),
+            tags=None,
+            events=[],
+            ts_init=sent,
+            liquidity_side=LiquiditySide.MAKER,
+            time_in_force=TimeInForce.GTC,
+        )
+        if started:
+            model.start_bar(bar, [order] if resting else [])
+        return model.get_orderbook_for_fill_simulation(_equity(tick), order, None, None)
+
+    @pytest.mark.parametrize(
+        "side, price",
+        [
+            (OrderSide.SELL, "243.50"),
+            (OrderSide.SELL, "250.00"),
+            (OrderSide.BUY, "256.50"),
+            (OrderSide.BUY, "250.00"),
+        ],
+    )
+    def test_marketable_at_the_open_fills_there(self, side, price):
+        book = self._book(side, price)
+        level = book.best_bid_price() if side == OrderSide.SELL else book.best_ask_price()
+        assert level == Price.from_str("250.00")
+
+    @pytest.mark.parametrize("side, price", [(OrderSide.SELL, "250.01"), (OrderSide.BUY, "249.99")])
+    def test_passive_at_the_open_keeps_the_default_logic(self, side, price):
+        assert self._book(side, price) is None
+
+    def test_one_activated_during_the_bar_keeps_the_default_logic(self):
+        assert self._book(OrderSide.SELL, "243.50", resting=False) is None
+
+    def test_no_bar_at_the_clock_keeps_the_default_logic(self):
+        assert self._book(OrderSide.SELL, "243.50", now=self.NOW - 1) is None
+
+    def test_one_arriving_with_the_bar_fills_at_its_open(self):
+        book = self._book(OrderSide.SELL, "243.50", started=False)
+        assert book.best_bid_price() == Price.from_str("250.00")
+
+    def test_one_sent_after_the_bar_opened_waits_instead_of_filling_on_arrival(self):
+        # Released on a coarser bar of a mixed-timeframe run, an hour after it was sent: neither
+        # that bar's earlier open nor the previous close is its price.
+        book = self._book(OrderSide.SELL, "243.50", started=False, sent=self.NOW - HOUR)
+        assert book is not None and book.best_bid_price() is None
+
+    @pytest.mark.parametrize(
+        "side, price, expected",
+        [
+            (OrderSide.SELL, "243.50", "250.00"),  # 250.02 snaps to the nearest tick
+            (OrderSide.BUY, "256.50", "250.00"),
+            (OrderSide.SELL, "250.01", "250.01"),  # ... but never past an off-tick limit
+        ],
+    )
+    def test_an_off_tick_open_is_snapped_never_past_the_limit(self, side, price, expected):
+        book = self._book(side, price, "250.02", tick="0.05")
+        level = book.best_bid_price() if side == OrderSide.SELL else book.best_ask_price()
+        assert level == Price.from_str(expected)
+
+
+@pytest.mark.component
+class TestDueAtRunEnd:
+    """Only a live ``RUN_END`` market order is filled at the last bar's close."""
+
+    @staticmethod
+    def _due(now: int = 200, **changes) -> bool:
+        model = GapAwareFillModel()
+        model.register_bars([_bar(100, 10.0), _bar(200, 11.0)])
+        order = {**vars(_market([RUN_END_TAG])), "status": OrderStatus.SUBMITTED, **changes}
+        return _due_at_run_end(model, SimpleNamespace(**order), now)
+
+    def test_a_submitted_market_order_on_the_last_bar(self):
+        assert self._due()
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"now": 100},
+            {"tags": None},
+            {"status": OrderStatus.PENDING_CANCEL},
+            {"order_type": OrderType.LIMIT},
+            {"order_type": OrderType.STOP_MARKET},
+        ],
+        ids=["earlier-bar", "untagged", "cancel-requested", "limit", "stop"],
+    )
+    def test_anything_else_is_not(self, changes):
+        assert not self._due(**changes)

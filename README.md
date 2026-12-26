@@ -379,9 +379,10 @@ values are UNVERIFIED working defaults; details in
 
 **Execution realism (opt-in).** A config file's `backtest:` section can set
 `fill_model: gap_aware` (as `configs/riptide.yaml` does): stops gapped through overnight fill
-at the open, and market orders tagged next-open (exits, or entries sent with
-`src/core/next_open.py`) execute on the next bar at its open (next-open entries snapped to
-the instrument's tick), so a strategy can signal on a bar's close without trading at it. The
+at the open, as do limits already marketable there, and market orders tagged next-open (exits,
+or entries sent with `src/core/next_open.py`) execute on the next bar at its open (next-open
+entries snapped to the instrument's tick), so a strategy can signal on a bar's close without
+trading at it. The
 env var `SLIPPAGE_PER_SHARE` (default `0`) adds a fixed per-share cost to every equity fill; futures
 fills never pay it. Details: `docs/agent/nautilus.md` (Fill and Fee Models).
 

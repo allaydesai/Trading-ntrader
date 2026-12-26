@@ -140,7 +140,8 @@ fee_model = IBKRCommissionModel.from_settings(settings)  # commission + SLIPPAGE
 `make_fill_model` gives Nautilus' `FillModel(0.95, 0.95, 0.01)`, seeded. A YAML config can
 ask for `backtest.fill_model: gap_aware` (`configs/riptide.yaml` does): `GapAwareFillModel`
 (`src/core/fill_models.py`) with the same probabilities, plus **next-bar execution** at the
-venue. A stop gapped through overnight fills at the bar's open, and a market order tagged
+venue. A stop gapped through overnight fills at the bar's open, a limit already marketable at
+the open fills at that open (see "Limits across a gap" below), and a market order tagged
 `NEXT_OPEN_TAG` or the older `MOO_EXIT_TAG` sent on bar T fills on bar T+1 at its open, with
 T+1's timestamp. A fill model alone cannot do that (it only reprices a fill that happens on T;
 an empty book rejects the order), so `backtest_venue.py` adds a 1 ns `LatencyModel` and
@@ -148,10 +149,50 @@ an empty book rejects the order), so `backtest_venue.py` adds a 1 ns `LatencyMod
 its prices are matched. The orchestrator calls `bind_fill_model(fill_model, engine, bars)`.
 Caveats: an untagged market order on such a venue fills at T's close but is stamped T+1; a
 next-open order on the final bar does not fill, nor does a close sent from `on_stop` unless it is
-tagged `RUN_END_TAG` (buy-and-hold's is; it then fills at the last close); a stop
+tagged `RUN_END_TAG` (buy-and-hold's is; it then fills at the last close, unless its cancel was
+requested first; the tag does nothing on a limit or stop); a stop
 already through the market when it
 arrives is rejected, as Nautilus does by default (the strategy receives `OrderRejected`).
 An order tagged only `MOO_EXIT` behaves exactly as it did before `NEXT_OPEN` existed.
+
+**Limits across a gap.** Nautilus fills a resting limit the market moved through at its limit
+price. When the bar opens beyond it (a long's 243.50 target on a bar that opens at 250 and trades
+249-252), that is a price the bar never traded. On a gap-aware venue a `LIMIT` already marketable
+at the open fills at the open, in full, snapped to the tick but never past its limit. That holds
+for resting limits, bracket targets on their entry bar (entry and target both fill at the open)
+and limits arriving with the bar. Pinned in `tests/integration/core/test_gap_aware_fills.py`.
+- A limit passive at the open fills at its limit price when touched. So does one activated later
+  in the bar (the target of an entry triggered intrabar): it was not live at the open. The target
+  of a stop entry that triggers *at* the open fills at the open too.
+- A limit a timer sends while the bar trades cannot have that earlier open, and the price when it
+  was sent is unknown: if marketable at the open, it fills at the worst price of the bar, bounded
+  by its limit. So does the target of a stop entry sent that way.
+- A cancel or modify a timer sends after the open is too late for a limit that was live and
+  marketable at it: the limit fills at that open first, stamped with the timer's time. This needs
+  a certain open time: a daily bar stamped at its session close, or an intraday bar that directly
+  follows the last one. Otherwise (IBKR's daily stamp, the first intraday bar after a break) the
+  command holds, since the open may not have been known yet. A GTD limit that expired before the open does not fill at it.
+- A time alert between bars makes Nautilus release queued commands with no bar to match. A limit
+  released that way rests until the next bar and fills at its open if marketable there, as it
+  would without the alert. One that is not marketable there keeps resting (without the alert, an
+  untagged one is matched on arrival at the previous close), and an IOC/FOK one is cancelled.
+- A cancel or modify sent on the signal bar is queued behind the submit. The limit rests until
+  that command is processed, so a cancelled one does not fill first (one "no fills from book"
+  error is logged).
+- A resting limit *exactly at* the open is a touch, so `prob_fill_on_limit` (0.95 in
+  `make_fill_model`) still decides it: Nautilus draws that before asking the model for a price.
+- The margin gate checks an entry at its limit or trigger price. A gapped sell-limit entry fills
+  higher, so on spot FX its notional and margin can exceed what was checked by the size of the
+  gap, as a gapped stop entry's already can.
+- An IOC/FOK limit not marketable at the signal bar's close is cancelled on arrival by Nautilus
+  before the fill model is asked, even if the bar opens beyond it.
+- The limit child of a `NEXT_OPEN` entry is never matched against the signal bar's close; if not
+  marketable at the open it rests. `OrderFactory.bracket` makes the target post-only by default,
+  and Nautilus rejects a post-only limit that is marketable on arrival (the signal bar's close is
+  already beyond it, or its entry triggered beyond it) before the fill model is asked: pass
+  `tp_post_only=False` if a target can sit there.
+- Stop-limit, limit-if-touched and trailing orders keep Nautilus' logic, as does every order on
+  the default fill model. The configured one tick of slippage still applies on top.
 
 **Next-bar-open entries (opt-in, no look-ahead).** A strategy that decides on bar N's close
 and must enter at N+1's open uses `src/core/next_open.py`: `next_open_market_order(...)` for
@@ -184,9 +225,11 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   matched only against prices of a bar it was live for. On arrival (the book still holds
   N+1's close, whichever venue or timer drained the queue) it gets no liquidity and rests, so
   a target N+1 closed through does not fill at that stale close; it fills only if N+2 reaches
-  it. An IOC/FOK tagged target is cancelled on arrival. Nautilus logs one `Cannot fill order:
+  it. An IOC/FOK tagged target is cancelled on arrival, even if N+2 opens beyond it. Nautilus logs one `Cannot fill order:
   no fills from book` error for that arrival (expected, not a data problem). An untagged limit
-  keeps the venue's existing behaviour: matched on arrival against N+1's close.
+  keeps the venue's existing behaviour: matched on arrival against N+1's close, a price that can
+  lie outside N+2's range. Tagged or not, a resting (GTC) target already marketable at N+2's
+  open fills there.
 - **To protect the entry bar, send the stop with the entry.** The children of an order list whose
   entry is tagged `NEXT_OPEN` are released with it and matched against N+1's own prices, so the
   one-bar gap above does not apply. Use `order_factory.bracket(..., entry_tags=[NEXT_OPEN_TAG])`,
