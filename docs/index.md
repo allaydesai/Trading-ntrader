@@ -7,6 +7,19 @@
 - **Architecture:** Layered monolith (FastAPI + Nautilus Trader + SQLAlchemy)
 - **Entry Points:** CLI (`src/cli/main.py`), Web (`src/api/web.py`)
 
+## System Design
+
+- [System design](architecture/system-design.html) — Interactive overview: scope, capacity, component map, step-through flows (ingestion, backtest, paper trading), storage schema, contracts, failure modes and open questions
+
+GitHub shows HTML files as source, so open it from a local clone. It is one self-contained file and works offline:
+
+```bash
+open docs/architecture/system-design.html      # macOS
+xdg-open docs/architecture/system-design.html  # Linux
+```
+
+It is a point-in-time snapshot (the commit is in the page header). When it disagrees with the code, trust the code.
+
 ## Agent Documentation
 
 AI agent implementation reference docs (progressive disclosure by topic):
