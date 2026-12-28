@@ -3,7 +3,7 @@
 ## Why
 
 NTrader can only synthesise `Equity` instruments. FirstRate continuous, ratio-adjusted
-futures series (ES, NQ, CL, GC, ZN under `/srv/market-data/raw/futures/`) cannot be
+futures series (ES, NQ, CL, GC, ZN under `/path/to/market-data/raw/futures/`) cannot be
 backtested until there is a source of truth for each contract's economics (multiplier,
 tick, margin, commission) and a way to turn it into a Nautilus `FuturesContract`. This is
 milestone M1 of the futures plan; M2-M5 build on it.

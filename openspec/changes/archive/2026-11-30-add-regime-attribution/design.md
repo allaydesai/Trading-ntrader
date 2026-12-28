@@ -1,14 +1,14 @@
 # Design: regime attribution study
 
 The spec is `source-spec.md` (Allay, 2026-11-10). This document records what NTrader already
-has (section 0, investigated 2026-11-26 on the VPS checkout at `660c9f5`), and how each build
+has (section 0, investigated 2026-11-26 on the research server checkout at `660c9f5`), and how each build
 phase maps onto it. Allay owns the decisions in section 13. Everything else here is a
 recommendation, written down so it can be overruled before the phase that depends on it.
 
 ## 0. Investigation (2026-11-26)
 
 DB evidence comes from read-only `SELECT`s, run in a `SET TRANSACTION READ ONLY` session,
-against the VPS database the checkout's `.env` points at. Catalog evidence comes from reading
+against the research server database the checkout's `.env` points at. Catalog evidence comes from reading
 the `ts_event` column of the Parquet files under `data/catalogs/`. Nothing was written.
 
 ### (a) Daily mark-to-market equity per run: yes, daily, net of costs
@@ -42,7 +42,7 @@ the `ts_event` column of the Parquet files under `data/catalogs/`. Nothing was w
   mark-to-market. `get_sleeve_correlation` already refuses them (`usable_curve`,
   `src/mcp_server/analysis/sleeves.py:58-63`). **`get_regime_breakdown` does not**
   (`run_reads.py:80-88` checks only that points exist).
-- **Caveat 2, today's DB**: all 87 successful runs on the VPS are `metrics_basis =
+- **Caveat 2, today's DB**: all 87 successful runs on the research server are `metrics_basis =
   mark_to_market`, and every one has a stored curve.
 - **Conclusion**: no daily-equity export is needed. The spec's open question 1 is answered
   "yes", and Phase 1 has no export prerequisite. The study refuses any run whose
@@ -159,7 +159,7 @@ detector warm-up ends on 2009-01-29.
 
 ### (e) Baseline candidates and ORB runs
 
-The VPS DB holds 97 runs (87 successful) and **0 research studies**. All runs were made between
+The research server DB holds 97 runs (87 successful) and **0 research studies**. All runs were made between
 2026-11-13 and 2026-11-25 (engine QA for futures, FX and crypto). Allay's research history may
 live in another database (the MCP server's instructions describe backtests "run natively on the
 Mac", `src/mcp_server/server.py:43-45`). That is an open question in section 13.
@@ -988,7 +988,7 @@ Allay answered these on 2026-11-26. Each entry keeps the question and records th
    2015-01-02 → 2025-12-31 (task 2.1), plus the existing Bollinger Reversal run `c4c9c098`.
    **Riptide is not a baseline.**
 7. **ORB runs. RESOLVED for phase 2 (2026-11-27): ORB is dropped from phase 2.** None exist in
-   the VPS DB. **Phase 4: ORB dropped by Allay (2026-11-27)**, so task 4.5 profiles no ORB run.
+   the research server DB. **Phase 4: ORB dropped by Allay (2026-11-27)**, so task 4.5 profiles no ORB run.
 8. **Wave thresholds. RESOLVED (2026-11-27): 3 / 6 / 12 × ATR20 unchanged**, after the phase 1
    leg chart and before phase 2 profiles any strategy; ranging ER < 0.2 as ground-truth
    version 2 (Q14). Both kept for phase 4 (Allay, 2026-11-27).

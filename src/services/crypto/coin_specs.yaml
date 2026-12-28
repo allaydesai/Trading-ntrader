@@ -24,7 +24,7 @@
 #                  min_order_usd = costmin, tick_size = tick_size. M1's best-known figures were
 #                  wrong for BTC ordermin (0.00005, live 0.00006), SOL ordermin (0.02, live 0.05)
 #                  and SOL rest (SOLZUSD, which Kraken rejects: "Unknown asset pair"; it is SOLUSD).
-# data:            "firstrate" when bars exist on the VPS, "none" for a spec-only coin.
+# data:            "firstrate" when vendor bars are available, "none" for a spec-only coin.
 #
 # PROVENANCE. Every value in SOURCED_FIELDS has a `sources` entry: status VERIFIED (checked) or
 # UNVERIFIED (a best-known public figure). The fee tier rates are VERIFIED against the Kraken Pro
@@ -112,7 +112,7 @@ coins:
       price_precision:
         status: VERIFIED
         source: >-
-          FirstRate crypto files under /srv/market-data/raw/crypto, widest significant
+          FirstRate crypto files, widest significant
           precision at 1h/1d (design.md section 0).
         as_of: "2026-11-23"
       size_increment:

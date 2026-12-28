@@ -10,14 +10,14 @@ first trade through 30 September 2026, read 2026-11-24) is one ~9.5 GB ZIP split
 Three coins need about 210 MB of it, so :class:`SplitArchive` presents the parts as one
 seekable file read with HTTP ``Range`` requests (the host sends ``Accept-Ranges: bytes``) and
 :func:`extract_pairs` pulls only the wanted members: ``{ALTNAME}_{minutes}.csv``. No login, no
-API key. Files are written once: an existing raw file is never overwritten (raw data on the VPS
-is append-only). The archive's own ``MANIFEST.json`` and a ``SHA256SUMS`` of the written files
+API key. Files are written once: an existing raw file is never overwritten (raw data is
+append-only). The archive's own ``MANIFEST.json`` and a ``SHA256SUMS`` of the written files
 sit beside them; both are replaced atomically (temp file + ``os.replace``).
 
 Usage::
 
     uv run python -m src.services.crypto.kraken_ohlcvt_download \\
-        --dest /srv/market-data/raw/kraken/ohlcvt XBTUSD ETHUSD SOLUSD
+        --dest /path/to/market-data/raw/kraken/ohlcvt XBTUSD ETHUSD SOLUSD
 """
 
 from __future__ import annotations

@@ -14,7 +14,7 @@ FirstRate daily bars:
   base units, fractional coins;
 - shorts are taken on futures and FX with ``allow_short`` on, and never on spot crypto.
 
-The bars are excerpts of ``/srv/market-data/raw`` under ``tests/fixtures/donchian_breakout/``
+The bars are excerpts of ``/path/to/market-data/raw`` under ``tests/fixtures/donchian_breakout/``
 (EURUSD reuses the FX M6 excerpt). The strategy lives in the private submodule, so the tests
 skip without it (CI). Run with ``--forked`` (C extensions).
 """

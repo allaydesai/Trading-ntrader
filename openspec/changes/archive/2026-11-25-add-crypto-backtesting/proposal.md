@@ -5,7 +5,7 @@
 NTrader backtests equities, ETFs, continuous futures and (since the archived
 `add-fx-backtesting` change) spot FX end to end. Crypto is the last asset class. FirstRate bars for BTC, ETH and SOL (all five timeframes,
 BTC from 2013-04-01, ETH from 2016-03-11, SOL from 2021-03-01, all to 2026-05-02) are in
-`/srv/market-data/raw/crypto/`, and the raw README marks them "no parser yet". The only crypto
+`/path/to/market-data/raw/crypto/`, and the raw README marks them "no parser yet". The only crypto
 path today is `--data-source kraken`. Pushing crypto through either path gives wrong results
 without any error:
 
@@ -141,4 +141,4 @@ Kraken effort can reuse backtest configs unchanged.
   volume or assets on platform are not simulated.
 - **Kraken futures/perps fee tiers** (on the same page; for the later perps change).
 - Real bid/ask or order-book data. The spread is modelled.
-- Coins without data on the VPS. Adding one is a spec entry plus an import.
+- Coins without data on the research server. Adding one is a spec entry plus an import.

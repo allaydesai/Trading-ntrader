@@ -231,9 +231,9 @@ created on first use, and re-runs skip series that are already complete.
 
 ```bash
 uv run python -m src.cli.main import --format firstrate --catalog firstrate-futures \
-  --asset-class futures --dry-run /srv/market-data/raw/futures
+  --asset-class futures --dry-run /path/to/market-data/raw/futures
 uv run python -m src.cli.main import --format firstrate --catalog firstrate-futures \
-  --asset-class futures --timeframe daily,hourly /srv/market-data/raw/futures
+  --asset-class futures --timeframe daily,hourly /path/to/market-data/raw/futures
 ```
 
 **Spot FX** (`--asset-class fx`) likewise needs no profiles: identity comes from
@@ -250,9 +250,9 @@ warnings", apart from "Flagged (OHLC)"). See `docs/agent/fx-backtesting.md`.
 
 ```bash
 uv run python -m src.cli.main import --format firstrate --catalog firstrate-fx \
-  --asset-class fx --dry-run /srv/market-data/raw/fx
+  --asset-class fx --dry-run /path/to/market-data/raw/fx
 uv run python -m src.cli.main import --format firstrate --catalog firstrate-fx \
-  --asset-class fx /srv/market-data/raw/fx
+  --asset-class fx /path/to/market-data/raw/fx
 ```
 
 **Spot crypto** (`--asset-class crypto`) also needs no profiles: identity comes from
@@ -269,9 +269,9 @@ at 8 decimals. Nothing is filled or dropped for an anomaly: zero-volume bars, ga
 
 ```bash
 uv run python -m src.cli.main import --format firstrate --catalog firstrate-crypto \
-  --asset-class crypto --dry-run /srv/market-data/raw/crypto
+  --asset-class crypto --dry-run /path/to/market-data/raw/crypto
 uv run python -m src.cli.main import --format firstrate --catalog firstrate-crypto \
-  --asset-class crypto /srv/market-data/raw/crypto
+  --asset-class crypto /path/to/market-data/raw/crypto
 ```
 
 **Kraken's own history** (`--format kraken`, crypto M7) is the same-venue source: Kraken
@@ -284,9 +284,9 @@ has no 30-minute file; other pairs and intervals in the directory are ignored):
 
 ```bash
 uv run python -m src.services.crypto.kraken_ohlcvt_download \
-  --dest /srv/market-data/raw/kraken/ohlcvt XBTUSD ETHUSD SOLUSD
+  --dest /path/to/market-data/raw/kraken/ohlcvt XBTUSD ETHUSD SOLUSD
 uv run python -m src.cli.main import --format kraken --asset-class crypto \
-  --catalog kraken-crypto /srv/market-data/raw/kraken/ohlcvt
+  --catalog kraken-crypto /path/to/market-data/raw/kraken/ohlcvt
 uv run python -m src.cli.main backtest run --symbol BTC --catalog kraken-crypto \
   --timeframe 1-day --start 2023-01-01 --end 2024-12-31 --starting-balance 100000
 ```

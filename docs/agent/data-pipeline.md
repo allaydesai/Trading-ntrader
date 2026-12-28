@@ -221,7 +221,7 @@ Market data stored as Parquet files under Nautilus catalog structure.
 - Bar dirs drop the `/` (`EURUSD.IDEALPRO-1-HOUR-MID-EXTERNAL`); `bar_directory()` applies
   `urisafe()`, a mirror of Nautilus' `urisafe_identifier` (absent before 1.219). `source_probe`
   and the dry-run read compact FX dates; the probe returns the parser's stamp so re-runs skip.
-- Catalog: `firstrate-fx` (`/srv/market-data/catalogs/firstrate-fx`, imported 2026-11-22: 3
+- Catalog: `firstrate-fx` (`/path/to/market-data/catalogs/firstrate-fx`, imported 2026-11-22: 3
   pairs x 5 timeframes, 767 MB).
 
 ## Crypto import (crypto M2)
@@ -248,6 +248,6 @@ Market data stored as Parquet files under Nautilus catalog structure.
   series, so `CryptoImportService._classify_ticker` calls
   `compute_source_last_date(path, source_tz=timezone.utc)` and also requires the Parquet
   footers to hold the recorded count (and no `.import-incomplete` marker).
-- Catalog: `firstrate-crypto` (`/srv/market-data/catalogs/firstrate-crypto`, imported
+- Catalog: `firstrate-crypto` (`/path/to/market-data/catalogs/firstrate-crypto`, imported
   2026-11-24: 3 coins x 5 timeframes, 17,419,616 bars, 924 MB, 3 min 12 s, peak RSS 787 MB;
   a re-run skips all 15 series in 22 s). Every series' bar count equals its source line count.

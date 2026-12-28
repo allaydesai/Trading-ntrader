@@ -69,7 +69,7 @@ Strategy work happens in the submodule (`src/core/strategies/custom/`, repo
 - [x] 4.1 Verify the research server sees the strategy: `list_strategies`,
       `describe_strategy("donchian_breakout")`, and `validate_config` for each lead on its
       catalog and windows (design D9).
-      *(2026-12-01, VPS research server at `31985cb` / strategies `6e33f47`: listed, described
+      *(2026-12-01, research server at `31985cb` / strategies `6e33f47`: listed, described
       with the D8 defaults, all five leads valid on both windows; EURUSD data starts 2010-01-03.)*
 - [x] 4.2 Create the five studies (`create_study`, design D9 windows, grid, trial budget 30,
       hypothesis stating D3 and, for SPY, the seen holdout); verify `list_studies` shows five
@@ -113,7 +113,7 @@ Strategy work happens in the submodule (`src/core/strategies/custom/`, repo
 ## 5. Cross-market scorecard
 
 - [x] 5.1 `export_results(study=...)` for each study; verify five study notes in the vault.
-      *(VPS vault `~/.ntrader/donchian/vault/Lab/results/donchian-*.{json,study.json,trades.csv}`;
+      *(research server vault `~/.ntrader/donchian/vault/Lab/results/donchian-*.{json,study.json,trades.csv}`;
       gates from a stand-in `System/Gates.md` there, as the real one is on Allay's Mac.)*
 - [x] 5.2 Write the cross-market scorecard note (`Experiments/`, design D9 columns, D3 stated
       on every row, inconclusive where trades < 30); verify every number in it traces to a
@@ -130,6 +130,6 @@ Strategy work happens in the submodule (`src/core/strategies/custom/`, repo
 - [x] Archive the change once both PRs are merged and the scorecard is filed, so
       `openspec/specs/donchian-breakout-strategy/` matches the code.
       *(Strategies PR #11 and NTrader PR #98 merged; scorecard filed. Archived by hand in the
-      research PR (no OpenSpec CLI on the VPS), as add-regime-attribution was in #97, with 4.5a
+      research PR (no OpenSpec CLI on the research server), as add-regime-attribution was in #97, with 4.5a
       open by ruling, as regime archived with 1.14/1b.4 open. 4.5a since closed as won't-do,
       2026-12-02.)*
