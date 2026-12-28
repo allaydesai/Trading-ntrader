@@ -117,7 +117,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <tr><th scope="row">Load</th><td>About 2×10⁹ price reads a day, 2×10⁴ a second on average, plus 2×10³ orders a second</td><td>Under 2 live bars a second at the 100-line data limit; up to 4.56M bars read for one backtest</td></tr>
 <tr><th scope="row">Bottleneck</th><td>Fan-out of prices to clients, order write throughput</td><td>Memory per process, and time in one single-threaded engine</td></tr>
 <tr><th scope="row">Consistency</th><td>Orders consistent; prices highly available</td><td>The broker is right. If state is in doubt, stop trading</td></tr>
-<tr><th scope="row">Order store</th><td>Postgres row per order with a status</td><td><b class="tag gap">gap</b> Redis cache and logs; only closed trades reach Postgres</td></tr>
+<tr><th scope="row">Order store</th><td>Postgres row per order with a status</td><td><b class="tag gap">gap</b> Redis cache and logs; a running session writes only closed trades to Postgres</td></tr>
 <tr><th scope="row">Buffer</th><td>Kafka between order service and exchange gateway</td><td>None. In-process message bus and one TCP socket</td></tr>
 <tr><th scope="row">Price push to user</th><td>SSE, fed by Redis pub/sub</td><td>None. The UI is request and response</td></tr>
 <tr><th scope="row">Failed order</th><td>Retry 4–5 times, then a dead-letter queue</td><td>Never resubmit. Log it, count it, let the strategy decide on the next bar</td></tr>
@@ -360,7 +360,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <section id="flows" role="tabpanel" aria-labelledby="t-flows" tabindex="-1">
 <h2><span class="no">5</span>End-to-end flows</h2>
 <p class="lead">Step through each flow, or click a step in the list.</p>
-<div class="sub" role="tablist" aria-label="Flows"><button role="tab" data-flow="fa" aria-selected="true">A. Ingestion</button><button role="tab" data-flow="fb" aria-selected="false">B. Backtest</button><button role="tab" data-flow="fc" aria-selected="false">C. Paper trading</button></div>
+<div class="sub" role="tablist" aria-label="Flows"><button role="tab" data-flow="fa" data-hash="flows-ingestion" aria-selected="true">A. Ingestion</button><button role="tab" data-flow="fb" data-hash="flows-backtest" aria-selected="false">B. Backtest</button><button role="tab" data-flow="fc" data-hash="flows-paper" aria-selected="false">C. Paper trading</button></div>
 <div class="flow" id="fa">
 <h3>A. Vendor file to verified Parquet</h3>
 <figure>
@@ -635,11 +635,11 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <li data-step="8" tabindex="0"><b>warm up, then subscribe.</b> History fills the indicators first. Bars arrive through <code>reqHistoricalData(keepUpToDate=True)</code>.</li>
 <li data-step="9" tabindex="0"><b>bar closes.</b> Pushed over the open socket. At 100 one-minute lines that is under 2 bars a second.</li>
 <li data-step="10" tabindex="0"><b>submit order.</b> The strategy code does not know whether it is live or simulated.</li>
-<li data-step="11" tabindex="0"><b>connected, fresh and not late?</b> Orders are withheld unless trading is permitted, and after a reconnect bars more than 120 s late cannot trigger one.</li>
+<li data-step="11" tabindex="0"><b>connected, fresh and not late?</b> Orders are withheld unless trading is permitted. Permission rests on the last connection reading, taken every 30 s, so a drop is noticed at the next poll and not instantly. After a reconnect, bars more than 120 s late cannot trigger an order.</li>
 <li data-step="12" tabindex="0"><b>place order, once.</b> Through the Nautilus risk and execution engines. Nothing is ever resubmitted automatically.</li>
 <li data-step="13" tabindex="0"><b>accepted, rejected or filled.</b> Logged, and rejections are counted on the session row.</li>
 <li data-step="14" tabindex="0"><b>order, fill, position.</b> Nautilus keeps its own state here. It can be rebuilt from IBKR.</li>
-<li data-step="15" tabindex="0"><b>closed trade.</b> Only closed trades reach Postgres, idempotently. There is no orders table.</li>
+<li data-step="15" tabindex="0"><b>closed trade.</b> A running session writes only closed trades, idempotently. There is no orders table. A forced seal later adds any position still held, as a trade without an exit.</li>
 <li data-step="16" tabindex="0"><b>heartbeat (30 s).</b> <code>live status</code> and the MCP session tools read this row instead of asking the process.</li>
 <li data-step="17" tabindex="0"><b>re-check positions (60 s).</b> A disagreement must be seen twice before it is corrected. If the broker contradicts a strategy's position, the session stops and leaves positions alone.</li></ol></div></figure>
 <figure>
@@ -664,7 +664,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <path class="ln " d="M543 248 L543 290 L424 290 L424 320 L392 320" marker-end="url(#ah)"/><text x="550" y="276" class="tl" text-anchor="start">link down</text>
 <path class="ln " d="M290 296 L290 252" marker-end="url(#ah)"/><text x="295" y="286" class="tl" text-anchor="start">link up</text>
 <path class="ln " d="M336 248 L336 292" marker-end="url(#ah)"/><text x="344" y="274" class="tl" text-anchor="start">drop</text>
-<path class="ln " d="M238 325 L162 325" marker-end="url(#ah)"/><text x="200" y="317" class="tl" text-anchor="middle">60 s</text>
+<path class="ln " d="M238 325 L162 325" marker-end="url(#ah)"/><text x="200" y="317" class="tl" text-anchor="middle">over 60 s</text>
 <path class="ln " d="M83 296 L83 270 L262 270 L262 252" marker-end="url(#ah)"/><text x="130" y="264" class="tl" text-anchor="middle">link up</text>
 <g class="bx ">
 <rect x="8" y="190" width="150" height="58"/><text x="20" y="212" class="tt" text-anchor="start">awaiting</text><text x="20" y="230" class="ts" text-anchor="start">first connect</text></g>
@@ -676,7 +676,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <rect x="238" y="296" width="150" height="58"/><text x="250" y="318" class="tt" text-anchor="start">lost</text><text x="250" y="336" class="ts" text-anchor="start">orders withheld</text></g>
 <g class="bx ">
 <rect x="8" y="296" width="150" height="58"/><text x="20" y="318" class="tt" text-anchor="start">halted</text><text x="20" y="336" class="ts" text-anchor="start">orders withheld</text></g><text x="640" y="205" class="tl" text-anchor="start">Orders are permitted only in</text><text x="640" y="222" class="tl" text-anchor="start">connected with a fresh reading.</text><text x="640" y="246" class="tl" text-anchor="start">A live socket alone is not enough:</text><text x="640" y="263" class="tl" text-anchor="start">positions must reconcile first.</text></svg></div>
-<figcaption>Session status is stored and shared between processes. Connection state lives only in the session process.</figcaption></figure></div></section>
+<figcaption>Session status is stored and shared between processes. Connection state lives only in the session process and is read every 30 s, so “link down” means a poll saw the loss. A reading older than 60 s also withdraws permission, which covers a stalled poll.</figcaption></figure></div></section>
 <section id="protocols" role="tabpanel" aria-labelledby="t-protocols" tabindex="-1">
 <h2><span class="no">6</span>Protocols and streaming</h2>
 <p class="lead">The reference spends most of its streaming budget on pushing prices to millions of browsers. NTrader has one consumer that needs a stream, and it is a strategy, not a browser.</p>
@@ -821,6 +821,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <h3>Worth knowing</h3>
 <ul>
 <li><b>Trades have two possible owners.</b> A backtest trade belongs to a run, a live trade to a session, and sealing links the two. A check constraint refuses orphans.</li>
+<li><b>Open trades have no exit.</b> A running session writes closed trades only. A forced seal (<code>live seal --force</code>) also records each position still held as a trade with a null exit, and leaves it out of the closed-trade metrics.</li>
 <li><b>Equity curves are JSON documents</b>, one row per run. Reading a whole curve is cheap; querying across curves is not.</li>
 <li><b>Soft references.</b> Study trials point at runs by UUID without a foreign key, so deleting a run can leave a dangling trial.</li></ul></section>
 <section id="contracts" role="tabpanel" aria-labelledby="t-contracts" tabindex="-1">
@@ -905,15 +906,15 @@ StrategyRegistry.set_param_model("sma_crossover", SMAParameters) # Pydantic: for
 <tr><th scope="row">Backtest runs out of memory</th><td>Nothing specific. The whole bar range becomes Python objects</td><td><b class="tag gap">gap</b> No cap on web runs or MCP workers. The kernel picks what to kill, which may be another NTrader process</td></tr>
 <tr><th scope="row">Web server freezes in a run</th><td>Lock and 409 for a second run</td><td><b class="tag gap">gap</b> The engine blocks the event loop, so the timeout never fires</td></tr>
 <tr><th scope="row">Result fails to save</th><td>Warning in the log; <code>run_id</code> still returned</td><td><b class="tag gap">gap</b> Only the MCP worker checks. CLI and web can report a run that does not exist</td></tr>
-<tr><th scope="row">Gateway disconnects</th><td>Orders withheld at once. Halted after 60 s, recoverable. Trading returns only after a clean reconcile</td><td>Resting orders at the broker keep working while the host is blind</td></tr>
+<tr><th scope="row">Gateway disconnects</th><td>The link is polled with the 30 s heartbeat. Once a poll sees the loss, orders are withheld. The 60 s halt clock starts at that detection, not at the physical drop. Trading returns only after a clean reconcile</td><td><b class="tag gap">gap</b> Until the next poll, up to about 30 s, a new order can still be forwarded. Resting orders at the broker keep working throughout</td></tr>
 <tr><th scope="row">Cache disagrees with broker</th><td>Two sightings, then corrected towards the broker. A contradicted strategy position stops the session</td><td>Up to about 2 minutes before correction</td></tr>
 <tr><th scope="row">Host process dies</th><td>Heartbeat goes stale after 90 s and another start may reclaim the row. The epoch fence blocks the old writer</td><td>No supervisor in the repo restarts it</td></tr>
 <tr><th scope="row">Redis is down</th><td>Start refused in 2 s</td><td>Behaviour when Redis drops mid-session is not described here</td></tr>
-<tr><th scope="row">Strategy throws</th><td><code>StrategyGuard</code> contains it. Otherwise Nautilus would exit the process</td><td>That strategy is marked degraded; nothing closes its position</td></tr>
+<tr><th scope="row">Strategy throws</th><td><code>StrategyGuard</code> contains errors raised in the bar and event handlers: that strategy is marked degraded and the others carry on. Nothing closes its position</td><td><b class="tag gap">gap</b> Other callbacks, such as historical-data and tick handlers, are not wrapped. An error there can end the whole process</td></tr>
 <tr><th scope="row">Order rejected</th><td>Logged and counted. Never resubmitted</td><td>The strategy has to notice and act</td></tr>
 <tr><th scope="row">Bad vendor price</th><td>Broken OHLC is logged</td><td><b class="tag gap">gap</b> A plausible wrong low passes and can trigger stops in a backtest</td></tr></tbody></table></div>
 <h3>Gap and fill realism</h3>
-<p>A protective stop does not protect overnight. With the default model a stop that gaps fills at its trigger, so any strategy that holds overnight looks safer than it is. <code>gap_aware</code> removes that bias. It is the option to use for overnight holds, and it is also the option the web form and CLI flags cannot select. See <a href="#flows" data-go="fb">Flow B</a>.</p>
+<p>A protective stop does not protect overnight. With the default model a stop that gaps fills at its trigger, so any strategy that holds overnight looks safer than it is. <code>gap_aware</code> removes that bias. It is the option to use for overnight holds, and it is also the option the web form and CLI flags cannot select. See <a href="#flows-backtest">Flow B</a>.</p>
 <h3>Tick, margin and cost rules by asset class</h3>
 <div class="scroll" tabindex="0">
 <table class="">
@@ -928,7 +929,7 @@ StrategyRegistry.set_param_model("sma_crossover", SMAParameters) # Pydantic: for
 <p>A backtest can be technically right and still mislead, because trying enough variants always finds a winner. The study tables treat that as a data-integrity problem:</p>
 <ul>
 <li>The in-sample and out-of-sample split is fixed when a study is created.</li>
-<li>Each trial is counted against a budget in the same transaction that submits it.</li>
+<li>Each in-sample trial counts against a budget. The check and the ledger row share one transaction, and the job is queued only after it commits. Benchmarks, out-of-sample runs and voided trials do not count. Going over budget needs a recorded reason.</li>
 <li>A candidate is frozen with a hash before its out-of-sample test.</li>
 <li>The out-of-sample test runs once. A repeat needs a written reason and marks the study contaminated.</li>
 <li>A missing gate threshold never counts as a pass.</li>
@@ -946,7 +947,7 @@ StrategyRegistry.set_param_model("sma_crossover", SMAParameters) # Pydantic: for
 <p class="lead">Five decisions with real trade-offs, most consequential first. Each has a leaning, not a conclusion.</p>
 <article class="topic">
 <h3><span class="no">1</span>Where should live orders be recorded?</h3>
-<p>Postgres gets closed trades only. Order intents, rejections, fills and the price at signal time live in Redis and log files. That makes the main question of paper trading, how far fills drift from the backtest, unanswerable.</p>
+<p>A running session writes only closed trades to Postgres. Order intents, rejections, fills and the price at signal time live in Redis and log files. That makes the main question of paper trading, how far fills drift from the backtest, unanswerable.</p>
 <div class="two">
 <div>
 <h4>Option A</h4>
@@ -1255,13 +1256,14 @@ StrategyRegistry.set_param_model("sma_crossover", SMAParameters) # Pydantic: for
 }</script><script>
 (function(){var d=document,R=d.documentElement,$=function(s,r){return Array.prototype.slice.call((r||d).querySelectorAll(s))};
 var tabs=$('nav a'),ids=tabs.map(function(a){return a.hash.slice(1)});
-function show(id,focus){var i=ids.indexOf(id);if(i<0)i=0;$('main>section').forEach(function(s,j){s.classList.toggle('on',i===j)});tabs.forEach(function(t,j){t.setAttribute('aria-selected',i===j);t.tabIndex=i===j?0:-1});
+var fl=$('.sub button');function flow(b){fl.forEach(function(x){var on=x===b;x.setAttribute('aria-selected',on);d.getElementById(x.dataset.flow).classList.toggle('on',on)})}
+function show(id,focus){if(id.indexOf('flows')===0){flow(fl.filter(function(b){return b.dataset.hash===id})[0]||fl[0]);id='flows'}var i=ids.indexOf(id);if(i<0)i=0;$('main>section').forEach(function(s,j){s.classList.toggle('on',i===j)});tabs.forEach(function(t,j){t.setAttribute('aria-selected',i===j);t.tabIndex=i===j?0:-1});
 var n=tabs[i].parentNode;if(n.scrollWidth>n.clientWidth)n.scrollLeft=tabs[i].offsetLeft-40;if(focus)tabs[i].focus({preventScroll:true})}
 function go(id,f){try{history.pushState(null,'','#'+id)}catch(e){}show(id,f);window.scrollTo(0,0)}
-d.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(a){e.preventDefault();go(a.hash.slice(1));if(a.dataset.go)flow($('[data-flow='+a.dataset.go+']')[0])}});
+d.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(a){e.preventDefault();go(a.hash.slice(1))}});
 window.addEventListener('popstate',function(){show(location.hash.slice(1))});window.addEventListener('hashchange',function(){show(location.hash.slice(1))});
 $('nav div')[0].addEventListener('keydown',function(e){var k={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];if(!k)return;e.preventDefault();var i=tabs.indexOf(d.activeElement);go(ids[(i+k+ids.length)%ids.length],true)});
-var fl=$('.sub button');function flow(b){fl.forEach(function(x){var on=x===b;x.setAttribute('aria-selected',on);d.getElementById(x.dataset.flow).classList.toggle('on',on)})}fl.forEach(function(b){b.onclick=function(){flow(b)}});flow(fl[0]);
+fl.forEach(function(b){b.onclick=function(){try{history.pushState(null,'','#'+b.dataset.hash)}catch(e){}flow(b)}});
 var key=function(el,fn){el.addEventListener('click',fn);el.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}})};
 var N=JSON.parse(d.getElementById('nodes').textContent),box=d.getElementById('detail');
 function node(g){var n=N[g.dataset.node];$('.hit').forEach(function(x){x.classList.toggle('sel',x===g)});box.innerHTML='<h4>'+n[0]+'</h4><p>'+n[1]+'</p><div class="paths">'+n[2].map(function(p){return '<code>'+p+'</code>'}).join('')+'</div><ul>'+n[3].map(function(p){return '<li>'+p+'</li>'}).join('')+'</ul>'}
