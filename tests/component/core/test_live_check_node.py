@@ -46,7 +46,7 @@ def _settings() -> IBKRSettings:
         ibkr_trading_mode="paper",
         ibkr_port=4002,
         ibkr_host="127.0.0.1",
-        tws_account="DU4076626",
+        tws_account="DU0000000",
         ibkr_live_client_id=10,
         ibkr_client_id=1,
     )

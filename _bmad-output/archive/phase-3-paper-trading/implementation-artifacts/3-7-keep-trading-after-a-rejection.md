@@ -378,7 +378,7 @@ before production code is written:
     attributes; no Nautilus import): (i) an `OrderRejected` → `pending()` returns a
     `RejectionSnapshot` with `rejected=1, denied=0, consecutive=1`, `first_at == last.at ==
     <clock>`, `last.kind == "rejected"`, `last.reason` **redacted** (feed a reason embedding
-    `DU4076626` and assert `***626` appears and the raw id does not — and, per 2.7's AC #8, a
+    `DU0000000` and assert `***000` appears and the raw id does not — and, per 2.7's AC #8, a
     configured `account=` redacted case-insensitively) and **capped** at `MAX_DETAIL_CHARS`;
     (ii) an `OrderDenied` → `denied=1, consecutive=1, last.kind == "denied"`; (iii) rejected,
     rejected, accepted → `consecutive=0, rejected=2`; rejected, accepted(`reconciliation=True`),
@@ -593,9 +593,9 @@ before production code is written:
     instance's `handle_event`, and only Nautilus's own `handle_event` dispatches to
     `on_order_rejected`; use the `RealDispatch` harness of `test_session_runner_strategy_failure.
     py:260`): AC #2(c) — a `Strategy` subclass whose `on_order_rejected` raises
-    `RuntimeError("boom DU4076626")`, wrapped by `StrategyGuard`, receives a real `OrderRejected`
+    `RuntimeError("boom DU0000000")`, wrapped by `StrategyGuard`, receives a real `OrderRejected`
     through `strategy.handle_event(event)`: exactly one `strategy.failed handler=handle_event`
-    record, `detail` redacted (`***626`), the latch set, **no raise** out of `handle_event`. Cite
+    record, `detail` redacted (`***000`), the latch set, **no raise** out of `handle_event`. Cite
     `epics.md:427-431` (retro note 3) in the docstring: this is the wrapper Epic 3 was told not to
     tidy away, exercised by the event it was kept for.
 

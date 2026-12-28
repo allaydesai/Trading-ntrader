@@ -38,7 +38,7 @@ T0 = datetime(2026, 9, 22, 14, 0, 0, tzinfo=timezone.utc)
 
 #: The paper account this repo's live transcripts carry, and the one
 #: `redact_accounts`'s shape-based token pass must mask on its own.
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 
 
 class _Clock:
@@ -108,7 +108,7 @@ class TestTheSnapshotCountsRefusals:
 
         assert snapshot is not None
         assert PAPER_ACCOUNT not in snapshot.last_reason
-        assert "***626" in snapshot.last_reason
+        assert "***000" in snapshot.last_reason
         # Not `mask_account(whole_reason)`: the payload survives.
         assert "not managed" in snapshot.last_reason
 

@@ -1848,7 +1848,7 @@ class TestOrderRejectionsAreVisibleAtTheStop:
 
         with _start_harness() as spies:
             spies["runner"].order_rejections = self._snapshot(
-                last_reason="Error 321: account ***626 is not managed"
+                last_reason="Error 321: account ***000 is not managed"
             )
             result = runner.invoke(live, ["start", "alpha-session"])
 

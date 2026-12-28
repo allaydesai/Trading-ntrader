@@ -45,7 +45,7 @@ from tests.integration.core.epic1_criteria import criterion
 pytestmark = pytest.mark.integration
 
 AAPL_1MIN = "AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL"
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 
 #: Where the CLI reaches for the driver, so a test can hand it a finished report.
 _DRIVER = "src.cli.commands.live.run_live_check"

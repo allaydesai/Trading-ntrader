@@ -42,7 +42,7 @@ pytestmark = pytest.mark.unit
 NVDA = "NVDA.NASDAQ"
 AAPL = "AAPL.NASDAQ"
 STRATEGY = "SMACrossover-000"
-RAW_ACCOUNT = "DU4076626"
+RAW_ACCOUNT = "DU0000000"
 STARTED_AT = datetime(2026, 9, 28, 13, 25, tzinfo=UTC)
 #: 2026-09-25T14:00:00Z — a position opened by a previous process run.
 OPENED_BEFORE = 1_790_344_800_000_000_000
@@ -98,7 +98,7 @@ class _Cache:
 
 def _reconciliation(*held: tuple[str, str, str | None]) -> StartupReconciliation:
     broker = BrokerState(
-        account="***626",
+        account="***000",
         positions=tuple(
             BrokerPosition(
                 instrument_id=instrument_id,

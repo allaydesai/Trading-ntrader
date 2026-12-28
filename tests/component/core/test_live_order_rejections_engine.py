@@ -95,7 +95,7 @@ _COUNTER = itertools.count()
 #: rejection reason below because IB rejection text really can carry it —
 #: Story 3.3's escalated NFR26 conflict — so the verbatim/redacted split has
 #: something real to be measured on.
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 MARGIN_REJECTION = f"Order rejected - reason: 201 account {PAPER_ACCOUNT} has insufficient margin"
 
 #: A fixed clock reading, injected into the tally. ``freezegun`` is banned
@@ -375,7 +375,7 @@ class TestARejectionLeavesTheSessionEligibleToTrade:
         snapshot = tally.pending()
         assert snapshot is not None
         assert PAPER_ACCOUNT not in snapshot.last_reason
-        assert "***626" in snapshot.last_reason
+        assert "***000" in snapshot.last_reason
         assert "insufficient margin" in snapshot.last_reason
 
     def test_a_denial_is_tallied_and_logged_without_reaching_the_venue(self):
@@ -647,7 +647,7 @@ class TestAStrategyThatRaisesOnARejectionIsContained:
             strategy_id=order.strategy_id,
             instrument_id=order.instrument_id,
             client_order_id=order.client_order_id,
-            account_id=AccountId("INTERACTIVE_BROKERS-DU4076626"),
+            account_id=AccountId("INTERACTIVE_BROKERS-DU0000000"),
             reason=MARGIN_REJECTION,
             event_id=UUID4(),
             ts_event=0,
@@ -686,7 +686,7 @@ class TestAStrategyThatRaisesOnARejectionIsContained:
 
         (failure,) = guard.failures
         assert PAPER_ACCOUNT not in failure.detail
-        assert "***626" in failure.detail
+        assert "***000" in failure.detail
 
     def test_the_guard_latches_so_the_raiser_stops_receiving_events(self):
         strategy = self._registered()
@@ -790,7 +790,7 @@ def _a_rejection(strategy, reason=MARGIN_REJECTION):
         strategy_id=order.strategy_id,
         instrument_id=order.instrument_id,
         client_order_id=order.client_order_id,
-        account_id=AccountId("INTERACTIVE_BROKERS-DU4076626"),
+        account_id=AccountId("INTERACTIVE_BROKERS-DU0000000"),
         reason=reason,
         event_id=UUID4(),
         ts_event=0,

@@ -74,7 +74,7 @@ def _fill(info: dict | None) -> OrderFilled:
         instrument_id=NVDA,
         client_order_id=ClientOrderId("O-20260901-135605-621bb88c-000-5"),
         venue_order_id=VenueOrderId("101"),
-        account_id=AccountId("INTERACTIVE_BROKERS-DU4076626"),
+        account_id=AccountId("INTERACTIVE_BROKERS-DU0000000"),
         trade_id=TradeId("E-1"),
         position_id=None,
         order_side=OrderSide.SELL,

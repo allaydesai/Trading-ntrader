@@ -54,7 +54,7 @@ from tests.component.doubles import TestIBAccountsClient, TestLiveNode
 
 pytestmark = pytest.mark.component
 
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 TARGET = ReconcileTarget(
     name="swing-1", session_id=UUID("0e8f1c2a-1111-2222-3333-444455556666"), status="running"
 )
@@ -100,7 +100,7 @@ def _redis() -> RedisSettings:
 
 def _broker(*positions: tuple[str, str], cash: str = "1000.00") -> BrokerState:
     return BrokerState(
-        account="***626",
+        account="***000",
         positions=tuple(
             BrokerPosition(
                 instrument_id=i, quantity=Decimal(q), average_price=None, con_id=n + 1, symbol="X"
@@ -588,7 +588,7 @@ class TestTheVerdictIsRecorded:
         [(level, _, fields)] = oks
         assert level == "info"
         assert fields["trigger"] == "on_demand"
-        assert fields["account"] == "***626"
+        assert fields["account"] == "***000"
         assert fields["session_id"] == str(TARGET.session_id)
         assert "elapsed_ms" in fields
         assert not [r for r in harness.log.records if r[1] == "reconcile.discrepancy"]

@@ -33,7 +33,7 @@ from tests.integration.core.epic1_criteria import criterion
 
 pytestmark = pytest.mark.integration
 
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 REAL_ACCOUNT = "U1234567"
 SESSION_ID = "PAPER-a1b2c3d4"
 
@@ -216,7 +216,7 @@ async def test_verification_logs_the_account_masked():
             f"a full account identifier reached the log stream: {rendered}"
         )
 
-    assert _events(permitted_records, "gate.account")[-1]["accounts"] == "***626"
+    assert _events(permitted_records, "gate.account")[-1]["accounts"] == "***000"
     assert "***567" in _events(refused_records, "gate.refused")[0]["message"]
 
 

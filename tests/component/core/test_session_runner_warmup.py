@@ -39,7 +39,7 @@ pytestmark = pytest.mark.component
 
 SESSION_ID = UUID("44444444-4444-4444-4444-444444444444")
 STARTED_AT = datetime(2026, 9, 22, 13, 25, 0, tzinfo=timezone.utc)
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 AAPL_1MIN = "AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL"
 #: Long enough that no test's node stops itself mid-warm-up (a finished run
 #: task ends the wait, by design); every test's answers arrive well inside it.

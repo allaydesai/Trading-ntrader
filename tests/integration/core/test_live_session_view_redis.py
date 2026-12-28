@@ -71,7 +71,7 @@ pytestmark = pytest.mark.integration
 
 AAPL = TestInstrumentProvider.equity(symbol="AAPL", venue="NASDAQ")
 NVDA = TestInstrumentProvider.equity(symbol="NVDA", venue="NASDAQ")
-ACCOUNT = "DU4076626"
+ACCOUNT = "DU0000000"
 #: The shape the IB exec client stamps on every fill and position: the reader
 #: keeps only positions whose `account_id.get_id()` is the configured account.
 IB_ACCOUNT = AccountId(f"INTERACTIVE_BROKERS-{ACCOUNT}")

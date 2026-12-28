@@ -581,7 +581,7 @@ re-runs confirmed the test counts, sizes and scope claims.
   - the trading-permission scan checks string literals;
   - the snapshot-failure pairing is one test, and the runner snapshot test asserts no
     `local_snapshot_failed`;
-  - NFR26 is tested with `DU7654321` against the `***626` mask.
+  - NFR26 is tested with `DU7654321` against the `***000` mask.
 - **Docs.**
   - `nautilus.md` corrects the safety claim to "its own lot", adds the startup `sma_crossover`
     caveat, the pricing formula for both sides and the cash caveats, and states AC #3's phrase

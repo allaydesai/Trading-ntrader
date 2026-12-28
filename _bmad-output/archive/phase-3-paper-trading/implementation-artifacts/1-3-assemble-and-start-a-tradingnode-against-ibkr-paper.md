@@ -400,9 +400,9 @@ access; Edge Case Hunter — diff + project + installed wheel; Acceptance Audito
       [src/core/live_node_builder.py:145]
 - [x] [Review][Patch] A lowercase `TWS_ACCOUNT` passes the gate but is passed through
       un-normalised — `live_gate.py:214` compares `account.upper().startswith(...)`, so
-      `du4076626` is permitted; the module strips but does not upper-case, so
-      `account_id="du4076626"` reaches the factory and becomes
-      `AccountId("InteractiveBrokers-du4076626")`. IBKR reports account IDs uppercase, so Story
+      `du0000000` is permitted; the module strips but does not upper-case, so
+      `account_id="du0000000"` reaches the factory and becomes
+      `AccountId("InteractiveBrokers-du0000000")`. IBKR reports account IDs uppercase, so Story
       1.4's Layer-2 verification and every downstream `AccountId` lookup will mismatch on a
       configuration the gate declared safe. Verified by execution.
       [src/core/live_node_builder.py:79]
@@ -614,7 +614,7 @@ Two consequences:
   stack trace.
 
 The factory then wraps it as `AccountId(f"{name or IB_VENUE.value}-{ib_account}")`, so pass the raw
-account (`"DU4076626"`), not a pre-formatted one.
+account (`"DU0000000"`), not a pre-formatted one.
 
 ### The `ibkr_read_only` truth — read this before implementing AC #3
 
@@ -688,11 +688,11 @@ Epic 3 does not lose a day to it.
   not re-deciding it.
 - **The local `.env` is already correct.** Story 1.2's Task 0 changed `IBKR_CLIENT_ID` `10` → `1`.
   Verified this session: `IBKRSettings()` resolves host `127.0.0.1`, port `4002`, account
-  `DU4076626`, mode `paper`, client `1`, live client `10`, `read_only True`. **The gate permits this
+  `DU0000000`, mode `paper`, client `1`, live client `10`, `read_only True`. **The gate permits this
   configuration today** (paper mode, 4002 ∈ paper ports, `DU` prefix) — so the probe in Task 5 has a
   real target, and no Task-0-style escalation is expected. Note `.env` uses inline comments
   (`IBKR_PORT=4002       # ...`); python-dotenv strips them correctly — verified, the port parses as
-  the int `4002` and the account as `"DU4076626"` with no trailing comment.
+  the int `4002` and the account as `"DU0000000"` with no trailing comment.
 - **`.env*` is hook-protected** (`.claude/hooks/protect-files.sh` matches by basename). If you find
   yourself needing to change it, escalate to Allay as Stories 1.1 and 1.2 both did — do not bypass
   the hook.
@@ -900,7 +900,7 @@ see the SIGTRAP finding below for the one combination that still fails).
   `TradingNode.dispose()` (`nautilus_trader/live/node.py:451-458`) calls `loop.stop()` whenever it
   finds the loop running, which is correct only when `dispose()` runs after `node.run()` has
   already returned control. Result: `RuntimeError: Event loop stopped before Future completed.`
-  *after* the node had already connected to the Gateway, found account `DU4076626`, reconciled
+  *after* the node had already connected to the Gateway, found account `DU0000000`, reconciled
   execution state (0 discrepancies — one pre-existing residual position surfaced, unrelated to
   this story), run, and shut every engine/client down cleanly per the logs. The bug was entirely
   in the probe script's loop management, not in `build_trading_node()` — fixed by having the probe

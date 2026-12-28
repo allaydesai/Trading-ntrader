@@ -97,7 +97,7 @@ def _assert_c_logging_state_is_unchanged():
 
 def _state(*held: tuple[str, str]) -> BrokerState:
     return BrokerState(
-        account="***626",
+        account="***000",
         positions=tuple(
             BrokerPosition(
                 instrument_id=instrument_id,

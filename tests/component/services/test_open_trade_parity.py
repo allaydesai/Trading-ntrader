@@ -57,7 +57,7 @@ def _fill(side: OrderSide, qty: int, px: str, n: int, commission: str) -> OrderF
     filled = TestEventStubs.order_filled(
         order,
         instrument=NVDA,
-        account_id=AccountId("INTERACTIVE_BROKERS-DU4076626"),
+        account_id=AccountId("INTERACTIVE_BROKERS-DU0000000"),
         trade_id=TradeId(f"T-{n}"),
         position_id=PositionId("NVDA.NASDAQ-S-001"),
         last_px=Price.from_str(px),

@@ -56,7 +56,7 @@ from src.models.position_reconciliation import (
 pytestmark = pytest.mark.unit
 
 AT = datetime(2026, 9, 27, 13, 25, tzinfo=UTC)
-RAW_ACCOUNT = "DU4076626"
+RAW_ACCOUNT = "DU0000000"
 NVDA_EQUITY = TestInstrumentProvider.equity(symbol="NVDA", venue="NASDAQ")
 AAPL_EQUITY = TestInstrumentProvider.equity(symbol="AAPL", venue="NASDAQ")
 NVDA = str(NVDA_EQUITY.id)
@@ -170,7 +170,7 @@ def _held(
 
 def _state(*positions: BrokerPosition) -> BrokerState:
     return BrokerState(
-        account="***626",
+        account="***000",
         positions=tuple(positions),
         cash=(CashBalance(currency="USD", total_cash=Decimal("100000")),),
         retrieved_at=AT,
@@ -313,7 +313,7 @@ class TestAMatchingCacheReconcilesClean:
         assert ok["open_orders"] == 1
         assert ok["synthetic_positions"] == 2
         assert ok["discrepancies"] == 0
-        assert ok["account"] == "***626"
+        assert ok["account"] == "***000"
         assert ok["elapsed_ms"] == pytest.approx(12.5)
         assert _events(logs, DISCREPANCY_EVENT) == []
 
@@ -1516,7 +1516,7 @@ class TestAFailedSnapshotIsNamedNotSilent:
 class TestNoRecordCarriesTheRawAccount:
     """AC #2 / NFR26 with a raw account whose tail differs from the mask (code
     review): the summary key and ``AccountId`` embed ``DU7654321``; the broker
-    state's mask is ``***626``. Neither the id nor its tail may reach a record."""
+    state's mask is ``***000``. Neither the id nor its tail may reach a record."""
 
     def test_capture_and_phase_log_neither_the_account_nor_its_tail(self):
         raw = "DU7654321"
@@ -1546,7 +1546,7 @@ def _dividend_before() -> LocalSnapshot:
 
 
 def _cash_state(*balances: CashBalance, positions: tuple = ()) -> BrokerState:
-    return BrokerState(account="***626", positions=positions, cash=balances, retrieved_at=AT)
+    return BrokerState(account="***000", positions=positions, cash=balances, retrieved_at=AT)
 
 
 #: Story 5.7: a DRIP's half share — what every record-name scenario must also name.

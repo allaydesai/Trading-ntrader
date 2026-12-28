@@ -443,7 +443,7 @@ def _order_submitted(*, instrument_id, client_order_id, strategy_id, ts_event, t
         strategy_id=strategy_id,
         instrument_id=instrument_id,
         client_order_id=client_order_id,
-        account_id=AccountId("INTERACTIVE_BROKERS-DU4076626"),
+        account_id=AccountId("INTERACTIVE_BROKERS-DU0000000"),
         event_id=UUID4(),
         ts_event=ts_event,
         ts_init=ts_init,

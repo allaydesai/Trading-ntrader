@@ -41,7 +41,7 @@ AC_5_9C = (
 NS = 1_000_000_000
 MINUTE_NS = 60 * NS
 BAR_TYPE = BarType.from_str("NVDA.NASDAQ-1-MINUTE-LAST-EXTERNAL")
-RAW_ACCOUNT = "DU4076626"
+RAW_ACCOUNT = "DU0000000"
 # 2026-10-12T18:47:00Z, the P23 transcript's last bar before the freeze.
 T0 = 1_791_830_820 * NS
 

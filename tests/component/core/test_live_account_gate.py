@@ -35,7 +35,7 @@ from src.core.live_node_builder import GateRefusedError
 HOST = "127.0.0.1"
 PORT = 4002
 LIVE_CLIENT_ID = 10
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 REAL_ACCOUNT = "U1234567"
 
 
@@ -581,7 +581,7 @@ class TestAccountGatePhaseLogging:
         """Masked, de-duplicated, and normalised — not the raw adapter payload.
 
         IBKR's comma-separated `managedAccounts` yields a blank member from a
-        trailing comma; masking that raw set would print `accounts=, ***626`,
+        trailing comma; masking that raw set would print `accounts=, ***000`,
         which is neither what the gate judged nor what Procedure P2's pass
         criterion expects to read.
         """
@@ -595,7 +595,7 @@ class TestAccountGatePhaseLogging:
 
         # Assert
         ok_record = next(entry for entry in logs if entry.get("status") == "ok")
-        assert ok_record["accounts"] == "***626"
+        assert ok_record["accounts"] == "***000"
 
     @pytest.mark.component
     async def test_distinct_accounts_sharing_a_masked_suffix_are_not_collapsed_silently(self):

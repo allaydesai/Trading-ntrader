@@ -45,8 +45,8 @@ from src.models.broker_state import BrokerPosition, BrokerState, CashBalance
 
 pytestmark = pytest.mark.unit
 
-ACCOUNT = "DU4076626"
-MASKED = "***626"
+ACCOUNT = "DU0000000"
+MASKED = "***000"
 
 
 # --------------------------------------------------------------------------- stubs

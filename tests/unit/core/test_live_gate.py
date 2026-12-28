@@ -321,11 +321,11 @@ class TestAccountGateLayerOneDominance:
     @pytest.mark.parametrize(
         ("mode", "port", "account", "real_money_account", "real_money_flag"),
         [
-            ("live", 7497, "DU4076626", "", False),
-            ("paper", 7496, "DU4076626", "", False),
+            ("live", 7497, "DU0000000", "", False),
+            ("paper", 7496, "DU0000000", "", False),
             ("paper", 7497, "U1234567", "", False),
-            ("paper", 7497, "DU4076626", "", True),
-            ("paper", 7497, "DU4076626", "U1234567", False),
+            ("paper", 7497, "DU0000000", "", True),
+            ("paper", 7497, "DU0000000", "U1234567", False),
             ("paper", 7497, "DU1234567", "U1234567", True),
         ],
         ids=[
@@ -349,7 +349,7 @@ class TestAccountGateLayerOneDominance:
         layer_one = evaluate_gate(settings, flags)
 
         # Act
-        decision = evaluate_account_gate(settings, flags, frozenset({"DU4076626"}))
+        decision = evaluate_account_gate(settings, flags, frozenset({"DU0000000"}))
 
         # Assert
         assert layer_one.permitted is False
@@ -368,17 +368,17 @@ class TestAccountGatePaperPath:
     @pytest.mark.parametrize(
         "reported",
         [
-            frozenset({"DU4076626"}),
+            frozenset({"DU0000000"}),
             frozenset({"DF1234567"}),
-            frozenset({"DU4076626", "DU1234567"}),
-            frozenset({"  DU4076626  ", ""}),
+            frozenset({"DU0000000", "DU1234567"}),
+            frozenset({"  DU0000000  ", ""}),
         ],
         ids=["single-du", "single-df", "two-paper-accounts", "whitespace-and-blank-ignored"],
     )
     def test_all_paper_accounts_permit(self, reported):
         """A reported set that is entirely paper permits, in PAPER mode."""
         # Arrange
-        settings = _settings(account="DU4076626")
+        settings = _settings(account="DU0000000")
 
         # Act
         decision = evaluate_account_gate(settings, GateFlags(), reported)
@@ -392,11 +392,11 @@ class TestAccountGatePaperPath:
     def test_one_non_paper_account_refuses_the_whole_connection(self):
         """The configured account is clean; the gateway also manages a real one."""
         # Arrange — exactly the hole Layer 1 and the adapter's own check both miss
-        settings = _settings(account="DU4076626")
+        settings = _settings(account="DU0000000")
 
         # Act
         decision = evaluate_account_gate(
-            settings, GateFlags(), frozenset({"DU4076626", "U1234567"})
+            settings, GateFlags(), frozenset({"DU0000000", "U1234567"})
         )
 
         # Assert
@@ -409,10 +409,10 @@ class TestAccountGatePaperPath:
     def test_lowercase_paper_prefix_is_permitted_exactly_as_layer_one_does(self):
         """The prefix test upper-cases, mirroring `_evaluate_paper`."""
         # Arrange
-        settings = _settings(account="DU4076626")
+        settings = _settings(account="DU0000000")
 
         # Act
-        decision = evaluate_account_gate(settings, GateFlags(), frozenset({"du4076626"}))
+        decision = evaluate_account_gate(settings, GateFlags(), frozenset({"du0000000"}))
 
         # Assert
         assert decision.permitted is True
@@ -432,7 +432,7 @@ class TestAccountGateFailsClosedWithoutEvidence:
     def test_absent_or_blank_accounts_refuse(self, reported):
         """An empty reported set cannot establish that the account is paper."""
         # Arrange
-        settings = _settings(account="DU4076626")
+        settings = _settings(account="DU0000000")
 
         # Act
         decision = evaluate_account_gate(settings, GateFlags(), reported)
@@ -537,7 +537,7 @@ class TestAccountGateRealMoneyCrossing:
 
         # Act
         decision = evaluate_account_gate(
-            settings, GateFlags(real_money=True), frozenset({"U1234567", "DU4076626"})
+            settings, GateFlags(real_money=True), frozenset({"U1234567", "DU0000000"})
         )
 
         # Assert
@@ -553,10 +553,10 @@ class TestAccountGateMasking:
     @pytest.mark.parametrize(
         ("account", "real_money_account", "real_money_flag", "reported"),
         [
-            ("DU4076626", "", False, frozenset({"DU4076626", "U1234567"})),
+            ("DU0000000", "", False, frozenset({"DU0000000", "U1234567"})),
             ("U1234567", "U1234567", True, frozenset({"U7654321"})),
             ("DU1234567", "DU1234567", True, frozenset({"DU1234567"})),
-            ("DU4076626", "", False, frozenset()),
+            ("DU0000000", "", False, frozenset()),
         ],
         ids=[
             "reported-not-paper",
@@ -594,8 +594,8 @@ class TestAccountGateMasking:
         two such calls would pass with the ``sorted()`` removed and pin nothing.
         """
         # Arrange — masks: ***567, ***321, ***999. Sorted: ***321, ***567, ***999
-        settings = _settings(account="DU4076626")
-        reported = frozenset({"U1234567", "U7654321", "U1230999", "DU4076626"})
+        settings = _settings(account="DU0000000")
+        reported = frozenset({"U1234567", "U7654321", "U1230999", "DU0000000"})
 
         # Act
         decision = evaluate_account_gate(settings, GateFlags(), reported)
@@ -610,11 +610,11 @@ class TestAccountGateMasking:
     def test_accounts_sharing_a_masked_suffix_are_rendered_once(self):
         """Distinct accounts can collide under masking; ``***567, ***567`` helps nobody."""
         # Arrange
-        settings = _settings(account="DU4076626")
+        settings = _settings(account="DU0000000")
 
         # Act
         decision = evaluate_account_gate(
-            settings, GateFlags(), frozenset({"U1234567", "X7654567", "DU4076626"})
+            settings, GateFlags(), frozenset({"U1234567", "X7654567", "DU0000000"})
         )
 
         # Assert

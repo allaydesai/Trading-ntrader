@@ -52,7 +52,7 @@ def _cash(**overrides) -> CashBalance:
 
 def _state(**overrides) -> BrokerState:
     fields = {
-        "account": "***626",
+        "account": "***000",
         "positions": (_position(),),
         "cash": (_cash(),),
         "retrieved_at": AT,
@@ -143,11 +143,11 @@ class TestBrokerState:
         """NFR26: only the masked form may ever be held, so no rendering of a
         ``BrokerState`` — a log line, a report, a ``repr`` — can leak it.
         """
-        for raw in ("DU4076626", "", "***DU4076626", "***6266"):
+        for raw in ("DU0000000", "", "***DU0000000", "***0000"):
             with pytest.raises(ValueError, match="account"):
                 _state(account=raw)
 
-    @pytest.mark.parametrize("raw", ["DU4076626", "DU1", "ABCD", "  DU4076626\n"])
+    @pytest.mark.parametrize("raw", ["DU0000000", "DU1", "ABCD", "  DU0000000\n"])
     def test_every_real_mask_is_accepted(self, raw):
         """The equality pin for the duplicated ``MASK_PREFIX`` literal:
         whatever ``live_gate.mask_account`` produces must be accepted, so a

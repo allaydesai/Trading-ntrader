@@ -68,7 +68,7 @@ def _settings() -> IBKRSettings:
         ibkr_client_id=1,
         ibkr_live_client_id=10,
         ibkr_trading_mode="paper",
-        tws_account="DU4076626",
+        tws_account="DU0000000",
         ntrader_real_money_account="",
         ibkr_rate_limit=45,
         ibkr_market_data_lines=100,
@@ -646,7 +646,7 @@ class TestTheRunnerReachesTheRejectionTallyCallSite:
         runner.run()
 
         assert runner._rejection_tally is not None
-        assert runner._rejection_tally._account == "DU4076626"
+        assert runner._rejection_tally._account == "DU0000000"
         assert runner._rejection_tally._time_source is clock
 
     def test_the_subscription_is_recorded_so_the_stop_path_cancels_it(self):

@@ -75,7 +75,7 @@ pytestmark = pytest.mark.component
 
 SESSION_ID = UUID("33333333-3333-3333-3333-333333333333")
 STARTED_AT = datetime(2026, 8, 19, 14, 30, 0, tzinfo=timezone.utc)
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 AAPL_1MIN = "AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL"
 AAPL_INSTRUMENT = "AAPL.NASDAQ"
 #: A real instrument, for the reconcile cases whose correction reaches the

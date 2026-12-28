@@ -252,7 +252,7 @@ def normalize_reported_accounts(reported_accounts: frozenset[str]) -> frozenset[
     agree on what the evidence was. IBKR's ``managedAccounts`` payload is a
     comma-separated string, so a trailing comma or a padded entry yields a blank
     or whitespace-padded member — and an unstripped member masks to the wrong
-    three characters (``"DU4076626 "`` → ``"*** "``), which would put a value in
+    three characters (``"DU0000000 "`` → ``"*** "``), which would put a value in
     a log line that the gate never actually judged.
     """
     return frozenset(account.strip() for account in reported_accounts if account.strip())

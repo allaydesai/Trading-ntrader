@@ -45,7 +45,7 @@ def _settings(
     *,
     mode: str = "paper",
     port: int = 7497,
-    account: str = "DU4076626",
+    account: str = "DU0000000",
     real_money_account: str = "",
 ) -> IBKRSettings:
     """Build settings with every gate-relevant field passed explicitly.
@@ -364,7 +364,7 @@ class TestRenderReport:
             outcome=LiveCheckOutcome.OK,
             message="connected and observed bars",
             mode=GateMode.PAPER,
-            accounts="***626",
+            accounts="***000",
             bar_types=("AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL",),
             bars_received=2,
             counts_by_bar_type=(("AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL", 2),),
@@ -377,7 +377,7 @@ class TestRenderReport:
 
         assert "ok" in rendered
         assert "exit code 0" in rendered
-        assert "***626" in rendered
+        assert "***000" in rendered
         assert "AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL" in rendered
         assert "2" in rendered
 

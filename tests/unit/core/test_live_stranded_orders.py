@@ -55,7 +55,7 @@ from src.core.live_stranded_orders import (
 
 pytestmark = pytest.mark.unit
 
-RAW_ACCOUNT = "DU4076626"
+RAW_ACCOUNT = "DU0000000"
 ACCOUNT = AccountId(f"INTERACTIVE_BROKERS-{RAW_ACCOUNT}")
 TRADER = TraderId("PAPER-0e8f1c2a")
 STRATEGY = StrategyId("SMACrossover-000")

@@ -23,7 +23,7 @@ from src.services.reconciliation_service import compare, render_report
 pytestmark = pytest.mark.unit
 
 AT = datetime(2026, 9, 27, 15, 0, tzinfo=UTC)
-RAW_ACCOUNT = "DU4076626"
+RAW_ACCOUNT = "DU0000000"
 
 
 def _bp(instrument: str, qty: str, *, price: str | None = "100", resolved: bool = True, symbol="X"):
@@ -39,7 +39,7 @@ def _bp(instrument: str, qty: str, *, price: str | None = "100", resolved: bool 
 
 def _broker(*positions, cash=(("USD", "1000.00"),)) -> BrokerState:
     return BrokerState(
-        account="***626",
+        account="***000",
         positions=tuple(sorted(positions, key=lambda p: p.instrument_id)),
         cash=tuple(CashBalance(c, Decimal(v)) for c, v in cash),
         retrieved_at=AT,
@@ -245,7 +245,7 @@ class TestTheReportCarriesItsContext:
 
         assert report.session_name == "swing-1"
         assert report.trader_id == "PAPER-0e8f1c2a"
-        assert report.account == "***626"
+        assert report.account == "***000"
         assert report.broker_retrieved_at == AT
         assert report.elapsed_ms == 42.0
 
@@ -360,7 +360,7 @@ class TestPositionsHeldForAnotherAccountAreSaidSo:
     def test_the_account_is_masked_in_every_line(self):
         lines = render_report(_compare(_broker(_bp("AAPL.NASDAQ", "4")), _local()))
 
-        assert any("account=***626" in line for line in lines)
+        assert any("account=***000" in line for line in lines)
         assert not any(RAW_ACCOUNT in line for line in lines)
 
 

@@ -88,7 +88,7 @@ def _report(**overrides) -> ReconciliationReport:
     fields = {
         "session_name": "swing-1",
         "trader_id": "PAPER-0e8f1c2a",
-        "account": "***626",
+        "account": "***000",
         "positions": (_line("10", "10"),),
         "cash": (CashLine(currency="USD", local_cash=Decimal("5"), broker_cash=Decimal("5")),),
         "broker_retrieved_at": AT,
@@ -384,7 +384,7 @@ class TestReconciliationReport:
 
     def test_a_raw_account_is_refused(self):
         with pytest.raises(ValueError, match="masked"):
-            _report(account="DU4076626")
+            _report(account="DU0000000")
 
     def test_a_report_needs_cash_lines(self):
         """The broker always reports cash (``BrokerState`` refuses none), so a

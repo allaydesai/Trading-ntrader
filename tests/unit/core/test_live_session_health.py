@@ -997,7 +997,7 @@ class TestTheRejectionBlockRenders:
         that nothing *else* in the block reintroduces one.
         """
         document = _rejections(consecutive=2)
-        document["last"]["reason"] = "Error 321: account ***626 is not managed"
+        document["last"]["reason"] = "Error 321: account ***000 is not managed"
         text = render_status(self._report(runtime_flags={"v": 1, "order_rejections": document}))
 
         assert not re.search(r"\b[A-Z]{1,2}\d{6,10}\b", text)

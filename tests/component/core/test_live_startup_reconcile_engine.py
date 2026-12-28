@@ -89,7 +89,7 @@ pytestmark = pytest.mark.component
 NVDA = TestInstrumentProvider.equity(symbol="NVDA", venue="NASDAQ")
 AAPL = TestInstrumentProvider.equity(symbol="AAPL", venue="NASDAQ")
 TRADER = TraderId("PAPER-0e8f1c2a")
-ACCOUNT = AccountId("INTERACTIVE_BROKERS-DU4076626")
+ACCOUNT = AccountId("INTERACTIVE_BROKERS-DU0000000")
 STRATEGY = StrategyId("SMACrossover-000")
 AT = datetime(2026, 9, 27, 13, 25, tzinfo=UTC)
 
@@ -300,7 +300,7 @@ def harness():
 
 def _state(*held: tuple[InstrumentId, str, str | None]) -> BrokerState:
     return BrokerState(
-        account="***626",
+        account="***000",
         positions=tuple(
             BrokerPosition(
                 instrument_id=str(instrument_id),

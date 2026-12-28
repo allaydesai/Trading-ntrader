@@ -32,7 +32,7 @@ pytestmark = pytest.mark.component
 
 AAPL_1MIN = "AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL"
 MSFT_1MIN = "MSFT.NASDAQ-1-MINUTE-LAST-EXTERNAL"
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 
 
 @pytest.fixture(autouse=True)
@@ -210,7 +210,7 @@ class TestHappyPath:
 
         report = _run(node, settings=settings)
 
-        assert report.accounts == "***626"
+        assert report.accounts == "***000"
         assert PAPER_ACCOUNT not in report.accounts
 
     def test_the_node_is_stopped_and_disposed(self, registered_accounts):

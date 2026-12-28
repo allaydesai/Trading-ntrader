@@ -102,7 +102,7 @@ class TestPhaseLogging:
 
     def test_the_failed_record_carries_only_the_error_type_never_its_message(self):
         """NFR26: third-party error text routinely embeds the account id."""
-        secret = "DU4076626 is not managed"
+        secret = "DU0000000 is not managed"
 
         with capture_logs() as logs:
             with pytest.raises(ValueError):

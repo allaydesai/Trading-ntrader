@@ -50,7 +50,7 @@ from tests.integration.core.epic1_criteria import criterion
 pytestmark = pytest.mark.integration
 
 TRADER_ID = "PAPER-a1b2c3d4"
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 LIVE_CLIENT_ID = 10
 HISTORICAL_CLIENT_ID = 1
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -81,7 +81,7 @@ def settings():
         ibkr_trading_mode="paper",
         ibkr_port=4002,
         ibkr_host="127.0.0.1",
-        tws_account="DU4076626",
+        tws_account="DU0000000",
         ntrader_real_money_account="",
         ibkr_live_client_id=10,
         ibkr_client_id=1,
@@ -527,7 +527,7 @@ _STDLIB_AND_FIRST_PARTY = frozenset(
         #
         # `re`: AC #8's `redact_accounts`. `live_gate.mask_account` is a
         # WHOLE-VALUE masker (measured:
-        # `mask_account("Error 321: account DU4076626 is not managed")` ->
+        # `mask_account("Error 321: account DU0000000 is not managed")` ->
         # `'***ged'`), so redacting free text in place needs a per-token
         # substitution, which needs a pattern. The story anticipated
         # `traceback` only; `re` is the second name this guard caught, which is

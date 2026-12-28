@@ -74,7 +74,7 @@ def _settings() -> IBKRSettings:
         ibkr_client_id=1,
         ibkr_live_client_id=10,
         ibkr_trading_mode="paper",
-        tws_account="DU4076626",
+        tws_account="DU0000000",
         ntrader_real_money_account="",
         ibkr_rate_limit=45,
         ibkr_market_data_lines=100,

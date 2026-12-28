@@ -33,7 +33,7 @@ from src.models.broker_state import BrokerState, CashBalance
 
 #: What :func:`flat_broker_state_reader` returns: a flat account, masked.
 FLAT_BROKER_STATE = BrokerState(
-    account="***626",
+    account="***000",
     positions=(),
     cash=(CashBalance(currency="USD", total_cash=Decimal("100000")),),
     retrieved_at=datetime(2026, 9, 27, 13, 25, tzinfo=UTC),
@@ -96,7 +96,7 @@ class _TestExecClient:
     def __init__(self) -> None:
         from nautilus_trader.model.identifiers import AccountId
 
-        self.account_id = AccountId("INTERACTIVE_BROKERS-DU4076626")
+        self.account_id = AccountId("INTERACTIVE_BROKERS-DU0000000")
 
 
 class _TestEngine:

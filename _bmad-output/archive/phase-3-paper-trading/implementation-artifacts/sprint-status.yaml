@@ -1422,7 +1422,7 @@ last_updated: >-
   the instrument seeded into the Cache or on_start calls self.stop() and never subscribes.
   ALL 11 NAMED MUTATIONS BROKEN, OBSERVED RED, REVERTED (tree re-scanned for leftover markers: zero).
   Two are worth naming. #6 (redact_accounts as mask_account(text)) killed 11 tests with
-  `assert '***626' in '***ged'` -- while the naive "DU4076626 absent" assertion stayed GREEN
+  `assert '***000' in '***ged'` -- while the naive "DU0000000 absent" assertion stayed GREEN
   throughout, exactly the vacuous test the story predicted. #8 (latch short-circuits before the base
   handler) was killed by EXACTLY ONE test, the indicator-warmth assertion (`assert 1 == 8`). #9
   (letting SessionReclaimedError escape) and #3 (re-raise after logging) both drove the integration
@@ -1527,7 +1527,7 @@ last_updated: >-
   and the record write is QUEUED and drained on the steady-state tick through its own executor
   rather than performed inline on the loop thread (decision D2's measured 59.81s block is the
   precedent). (ii) mask_account is a WHOLE-VALUE masker -- mask_account("Error 321: account
-  DU4076626 is not managed") returns '***ged' -- so AC #8's test passed vacuously against an
+  DU0000000 is not managed") returns '***ged' -- so AC #8's test passed vacuously against an
   implementation that destroyed the payload; replaced with a redact_accounts substring redactor and
   a three-part assertion. (iii) AC #9's latch short-circuited before the base handler, which FREEZES
   registered indicators (measured ema.count 1 vs 8) and contradicts the warm-resume property
@@ -1541,7 +1541,7 @@ last_updated: >-
   Previously: 2026-08-23 (Story 2.6 CLOSED -> done, after Procedure P7 was run against a real IB Gateway.
   epic-2 stays in-progress: 2.1-2.6 done, 2.7-2.8 backlog. P7 result: 5 of 6 criteria pass, 1
   partial; recorded in full in docs/qa/phase3-live-verification.md with log paths and timestamps.
-  Paper port 4002, account ***626, session p7-stop-test / 6ffd1556-a854-4a2f-9b0c-7b2f14958a6c /
+  Paper port 4002, account ***000, session p7-stop-test / 6ffd1556-a854-4a2f-9b0c-7b2f14958a6c /
   trader_id PAPER-6ffd1556. THE REVIEW'S D1 FIX IS CONFIRMED LIVE: with node:build deliberately
   slowed (IBKR_HOST pointed at a non-routable address, port left at 4002 so the static gate still
   passed), session.stopped signal=SIGINT is logged 6.0s into the phase, where before the fix the
@@ -1789,7 +1789,7 @@ last_updated: >-
   A REAL PAPER GATEWAY WAS LISTENING, so the command was run for real rather than only against
   doubles -- and this is the first complete connect -> gate -> subscribe -> trading round trip the
   phase has observed, which Epic 1's retro records as never having happened. Evidence: all sixteen
-  phase records in PHASE_SEQUENCE order; gate:account verifying a masked ***626 paper account;
+  phase records in PHASE_SEQUENCE order; gate:account verifying a masked ***000 paper account;
   strategies started; session.started carrying trader_id=PAPER-c697f850; 181 seconds of
   last_heartbeat_at advance (~6 beats), so AR32's producer is live and not merely tested; a Redis
   namespace of trader-PAPER-c697f850:* with NO instance-id segment, confirming Story 2.4's
@@ -2462,7 +2462,7 @@ last_updated: >-
   the refusal was raised; and an unbounded post-refusal stop_async() that could withhold the verdict
   indefinitely. Also fixed: a case-folding comment that cited a rationale true only of the opposite
   branch, a log line rendering the UNSTRIPPED account set (IBKR's trailing-comma managedAccounts
-  payload printed "accounts=, ***626"), masked duplicates rendering as "***567, ***567", third-party
+  payload printed "accounts=, ***000"), masked duplicates rendering as "***567, ***567", third-party
   exception text reaching a log record (NFR26), AR41's gate.refused event name, AR36's gate-not-guard
   vocabulary, and four tests that asserted less than they claimed — including a determinism test that
   would have passed with sorted() deleted. Final: 1588 unit + 884 component collected, 2648 passed

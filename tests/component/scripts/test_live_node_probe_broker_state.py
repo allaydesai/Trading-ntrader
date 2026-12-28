@@ -158,7 +158,7 @@ class TestTheRead:
 
         out = capsys.readouterr().out
         assert count == 1
-        assert "[probe] broker state account=***626 positions=1 flat=False" in out
+        assert "[probe] broker state account=***000 positions=1 flat=False" in out
         assert "[probe] position NVDA.NASDAQ qty=+22 avg_price=180.5" in out
         assert "[probe] cash USD total_cash=100000.52" in out
         assert ACCOUNT not in out
