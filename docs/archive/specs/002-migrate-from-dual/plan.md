@@ -1,7 +1,7 @@
 # Implementation Plan: Parquet-Only Market Data Storage
 
 **Branch**: `002-migrate-from-dual` | **Date**: 2025-01-13 | **Spec**: [spec.md](./spec.md)
-**Input**: Feature specification from `/Users/allay/dev/Trading-ntrader/specs/002-migrate-from-dual/spec.md`
+**Input**: Feature specification from `/path/to/Trading-ntrader/specs/002-migrate-from-dual/spec.md`
 
 ## Execution Flow (/plan command scope)
 ```

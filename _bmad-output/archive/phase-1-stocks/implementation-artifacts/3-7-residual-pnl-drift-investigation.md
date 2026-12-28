@@ -69,7 +69,7 @@ This story is **non-blocking for Epic 4** — Epic 4 is supplementary data displ
     - **(closes the gap)** "AAPL 2018 1-MIN single-venue parity: PnL Δ < 0.05% on `<route>`. Phase 1 default uses consolidated TRADES (widened tolerance) for operational simplicity; single-venue route available as `<knob>` for tighter parity. See Story 3.7."
     - **(doesn't close)** "AAPL 2018 1-MIN single-venue parity: PnL Δ ≈ X.X% on `<route>` (vs 0.31% consolidated). Sub-cent agreement not achievable for Phase 1; widened tolerance `bar 0.5% / trade ±50 / pnl 0.5%` is the empirical noise floor. See Story 3.7."
 
-7. **Memory entry refreshed** — **Given** Task 4's decision, **When** the operator updates user memory, **Then** `~/.claude/projects/-Users-allay-dev-Trading-ntrader/memory/project_ibkr_vs_firstrate_parity_drift.md` includes the single-venue row in its table (alongside the existing 1-MINUTE and 1-HOUR rows from Story 3.4) with the dated decision.
+7. **Memory entry refreshed** — **Given** Task 4's decision, **When** the operator updates user memory, **Then** `~/.claude/projects/<project>/memory/project_ibkr_vs_firstrate_parity_drift.md` includes the single-venue row in its table (alongside the existing 1-MINUTE and 1-HOUR rows from Story 3.4) with the dated decision.
 
 8. **No regressions** — **Given** the spike's harness-level edits and docstring updates, **When** the operator runs `make format && make lint && make typecheck && make test-unit && make test-component`, **Then** all pass against Story 3.6's post-re-import baseline. Story 3.4's gated integration tests continue to pass with the same outcomes (`test_full_reference_comparison_within_tolerance` PASS at the widened tolerances).
 
@@ -97,7 +97,7 @@ This story is **non-blocking for Epic 4** — Epic 4 is supplementary data displ
 
 - [ ] Task 5: Update docstring + memory (AC: #6, #7)
   - [ ] 5.1 Edit `src/models/comparison_report.py` per AC #6. Pick the closes-the-gap or doesn't-close branch based on Task 4's decision.
-  - [ ] 5.2 Update `~/.claude/projects/-Users-allay-dev-Trading-ntrader/memory/project_ibkr_vs_firstrate_parity_drift.md` to include a `1-MINUTE single-venue` row.
+  - [ ] 5.2 Update `~/.claude/projects/<project>/memory/project_ibkr_vs_firstrate_parity_drift.md` to include a `1-MINUTE single-venue` row.
   - [ ] 5.3 Revert `verify_aapl_2018_reference.py`'s `--ibkr-catalog-override` flag if it was added in Task 3.1 — it was a one-off spike knob, not production. The diagnostic script `fetch_aapl_single_venue.py` stays for archival reference.
 
 - [ ] Task 6: Quality gates (AC: #8)
@@ -219,7 +219,7 @@ These thresholds are tighter than the Phase 1 widened tolerance because the ques
 - [Source: `scripts/verify_aapl_2018_reference.py` — the parity harness] — Task 3's load-bearing entrypoint.
 - [Source: TWS API docs — `interactivebrokers.github.io/tws-api/contracts.html`] — Contract construction for non-SMART routing. Citation lands in Dev Notes after Task 1.
 - [Source: Story 3.4 Dev Notes "Adjustment policy assumption"] — IBKR `whatToShow=TRADES` is split-only (no dividend adjustment). Same applies to single-venue.
-- [Source: `~/.claude/projects/-Users-allay-dev-Trading-ntrader/memory/project_ibkr_vs_firstrate_parity_drift.md`] — drift table; refresh in Task 5.2.
+- [Source: `~/.claude/projects/<project>/memory/project_ibkr_vs_firstrate_parity_drift.md`] — drift table; refresh in Task 5.2.
 
 ## Dev Agent Record
 

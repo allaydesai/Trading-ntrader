@@ -17,7 +17,7 @@ uv sync
 python --version  # Should be 3.11+
 
 # Set catalog path (optional, defaults to ./data/catalog)
-export NAUTILUS_PATH=/Users/allay/dev/Trading-ntrader/data/catalog
+export NAUTILUS_PATH=/path/to/Trading-ntrader/data/catalog
 ```
 
 ---

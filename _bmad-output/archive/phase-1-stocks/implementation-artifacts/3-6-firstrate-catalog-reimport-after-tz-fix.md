@@ -67,7 +67,7 @@ The current inventory is small: one FirstRate-backed catalog (`e2e-test`) holdin
     - **(Option A)** A new `data_quality_flag: str | None` column exists on `backtest_runs`, NULL for new runs by default, set to `'tz_corrupted_pre_3.6'` for every row with `data_source LIKE 'catalog:%'` AND `created_at < <fix commit timestamp documented in Dev Notes>`. The run-detail UI surfaces an inline yellow warning banner when this flag is non-null. A new alembic migration handles the column add.
     - **(Option B)** `_bmad-output/implementation-artifacts/3-6-evidence/affected-runs.md` lists every affected `run_id` with its `data_source` and `created_at`. Decision documented in Dev Notes.
 
-8. **Memory entry refreshed** — **Given** the post-import verification has completed, **When** the operator updates user memory, **Then** `~/.claude/projects/-Users-allay-dev-Trading-ntrader/memory/project_e2e_catalog_setup.md` reflects the new bar counts and date-range edges. If the bar count delta is < 0.5% and the count description is approximate ("21.25M"), no update is required.
+8. **Memory entry refreshed** — **Given** the post-import verification has completed, **When** the operator updates user memory, **Then** `~/.claude/projects/<project>/memory/project_e2e_catalog_setup.md` reflects the new bar counts and date-range edges. If the bar count delta is < 0.5% and the count description is approximate ("21.25M"), no update is required.
 
 9. **Pre-existing test corpus passes** — **Given** the re-import + flagging changes, **When** the operator runs `make format && make lint && make typecheck && make test-unit && make test-component`, **Then** all gates clean against Story 3.4's baseline (851 unit + 621 component). If Option A is taken, the new column's default + serialization has at least one unit test asserting the migration round-trips.
 
@@ -114,7 +114,7 @@ The current inventory is small: one FirstRate-backed catalog (`e2e-test`) holdin
   - [ ] 7.3 Capture pytest output to evidence.
 
 - [x] Task 8: Update memory + quality gates (AC: #8, #9)
-  - [x] 8.1 Updated `~/.claude/projects/-Users-allay-dev-Trading-ntrader/memory/project_e2e_catalog_setup.md` with verified post-import counts (≈21.36M) and TZ-correct date edges. Done 2026-06-03.
+  - [x] 8.1 Updated `~/.claude/projects/<project>/memory/project_e2e_catalog_setup.md` with verified post-import counts (≈21.36M) and TZ-correct date edges. Done 2026-06-03.
   - [x] 8.2 `make format && make lint && make typecheck` clean. ✓ confirmed 2026-05-10.
   - [x] 8.3 `make test-unit && make test-component`. Result: **854 unit (+3 vs 851 baseline)**, **619 component (banner suite present and passing; no regressions vs the suite of pre-existing tests)**. Two new test classes added (`TestDataQualityFlag`, `TestDataQualityBanner`), plus the snapshot script's three unit tests.
 
@@ -195,8 +195,8 @@ Pre-fix daily bars stamped as `2018-01-02T00:00:00Z` (naive midnight ET stamped 
 - [Source: `src/services/firstrate/parsers/firstrate_csv_parser.py:_parse_timestamp`] — the fix location.
 - [Source: `src/services/firstrate/source_probe.py:_parse_timestamp`] — parallel fix in the source classifier.
 - [Source: `tests/integration/core/test_aapl_2018_ibkr_vs_firstrate.py`] — Task 7's load-bearing parity verification.
-- [Source: `~/.claude/projects/-Users-allay-dev-Trading-ntrader/memory/project_firstrate_import_patterns.md`] — operator knowledge on the FirstRate import workflow (subset import trick, required env vars, gotchas).
-- [Source: `~/.claude/projects/-Users-allay-dev-Trading-ntrader/memory/project_e2e_catalog_setup.md`] — current `e2e-test` inventory; refresh in Task 8.1 if counts move.
+- [Source: `~/.claude/projects/<project>/memory/project_firstrate_import_patterns.md`] — operator knowledge on the FirstRate import workflow (subset import trick, required env vars, gotchas).
+- [Source: `~/.claude/projects/<project>/memory/project_e2e_catalog_setup.md`] — current `e2e-test` inventory; refresh in Task 8.1 if counts move.
 
 ## Dev Agent Record
 

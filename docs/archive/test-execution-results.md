@@ -3124,7 +3124,7 @@ Pattern Analysis:
 
 **Test Suite**: Trading Metrics Calculation Validation
 **Test Method**: Direct database query + manual calculation
-**Script**: `/Users/allay/dev/Trading-ntrader/scripts/validate_trading_metrics.py`
+**Script**: `/path/to/Trading-ntrader/scripts/validate_trading_metrics.py`
 **Status**: ✅ ALL PASSED
 
 ### Test Summary

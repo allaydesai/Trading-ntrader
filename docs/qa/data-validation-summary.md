@@ -249,6 +249,6 @@ All core trading metrics calculations and chart data are accurate, and data inte
 ---
 
 **Validation Scripts**:
-- `/Users/allay/dev/Trading-ntrader/scripts/validate_sharpe_ratio.py`
-- `/Users/allay/dev/Trading-ntrader/scripts/validate_trading_metrics.py`
-- `/Users/allay/dev/Trading-ntrader/scripts/validate_chart_data.py`
+- `/path/to/Trading-ntrader/scripts/validate_sharpe_ratio.py`
+- `/path/to/Trading-ntrader/scripts/validate_trading_metrics.py`
+- `/path/to/Trading-ntrader/scripts/validate_chart_data.py`

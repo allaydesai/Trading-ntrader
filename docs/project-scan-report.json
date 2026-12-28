@@ -7,8 +7,8 @@
   },
   "mode": "full_rescan",
   "scan_level": "deep",
-  "project_root": "/Users/allay/dev/Trading-ntrader",
-  "project_knowledge": "/Users/allay/dev/Trading-ntrader/docs",
+  "project_root": "/path/to/Trading-ntrader",
+  "project_knowledge": "/path/to/Trading-ntrader/docs",
   "completed_steps": [
     {"step": "step_1", "status": "completed", "timestamp": "2026-04-04T11:15:00Z", "summary": "Classified as monolith with 1 part: backend (Python/FastAPI/Nautilus)"},
     {"step": "step_2", "status": "completed", "timestamp": "2026-04-04T11:16:00Z", "summary": "Found 27 existing docs across docs/, agent_docs/, _bmad-output/"},

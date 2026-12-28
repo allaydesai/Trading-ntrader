@@ -32,7 +32,7 @@ python --version  # Should be 3.11+
 uv --version
 
 # Sync dependencies
-cd /Users/allay/dev/Trading-ntrader
+cd /path/to/Trading-ntrader
 uv sync
 
 # Verify database connection
@@ -50,7 +50,7 @@ uv run python -c "from nautilus_trader import __version__; print(__version__)"
 
 ```bash
 # Navigate to project root
-cd /Users/allay/dev/Trading-ntrader
+cd /path/to/Trading-ntrader
 
 # Generate migration
 uv run alembic revision -m "add_trades_table_for_individual_trade_tracking"
