@@ -1053,6 +1053,11 @@ tests/
 └── e2e/              # End-to-end tests
 ```
 
+For how these parts fit together, open the interactive
+[system design page](docs/architecture/system-design.html) in a browser from a local clone (GitHub
+shows it as source; it is one self-contained file and works offline). For other topics, start from
+the [documentation index](docs/index.md).
+
 ### Running Tests
 
 ```bash
