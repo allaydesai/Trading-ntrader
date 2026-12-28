@@ -181,7 +181,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <tr><th scope="row">Determinism</th><td>Same inputs, same trades</td><td>Fixed fill seed, a new engine per run, provenance on every row. <b class="tag gap">gap</b> Catalog data is not fingerprinted, and a long-lived web process shares one global random state</td></tr>
 <tr><th scope="row">Paper safety</th><td>Never touch a real account</td><td>Two gates. The real-money switch is unreachable from the CLI</td></tr>
 <tr><th scope="row">Position correctness</th><td>Broker is the truth</td><td>Reconcile at start, after a reconnect and every 60 s. Stop on contradiction</td></tr>
-<tr><th scope="row">Durability</th><td>Runs and trades survive</td><td>Postgres for results; Redis is disposable; imports use a completeness marker</td></tr>
+<tr><th scope="row">Durability</th><td>Runs and trades survive</td><td>Postgres for results; Redis keeps which strategy owns each open position, which IBKR cannot restore; imports use a completeness marker</td></tr>
 <tr><th scope="row">Memory</th><td>Stay inside 4 GiB with no swap</td><td>Chunked imports, a 2 GiB unit cap, one job at a time</td></tr></tbody></table></div>
 <figure>
 <div class="figh"><b>Fig 1</b> Memory is the capacity limit</div>
@@ -307,7 +307,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <g class="bx st hit" data-node="pg" tabindex="0" role="button" aria-label="PostgreSQL 16: show details">
 <rect x="514" y="386" width="222" height="120"/><text x="526" y="408" class="tt" text-anchor="start">PostgreSQL 16</text><text x="526" y="426" class="ts" text-anchor="start">19 tables, 31 migrations</text><text x="526" y="442" class="ts" text-anchor="start">runs, trades, sessions,</text><text x="526" y="458" class="ts" text-anchor="start">studies, regimes, coverage</text></g>
 <g class="bx st hit" data-node="redis" tabindex="0" role="button" aria-label="Redis 7: show details">
-<rect x="514" y="526" width="222" height="96"/><text x="526" y="548" class="tt" text-anchor="start">Redis 7</text><text x="526" y="566" class="ts" text-anchor="start">Nautilus cache per session</text><text x="526" y="582" class="ts" text-anchor="start">disposable: IBKR wins</text></g>
+<rect x="514" y="526" width="222" height="96"/><text x="526" y="548" class="tt" text-anchor="start">Redis 7</text><text x="526" y="566" class="ts" text-anchor="start">Nautilus cache per session</text><text x="526" y="582" class="ts" text-anchor="start">holds strategy ownership</text></g>
 <g class="bx">
 <rect x="814" y="300" width="332" height="322"/></g>
 <g class="bx  hit" data-node="orch" tabindex="0" role="button" aria-label="BacktestOrchestrator: show details">
@@ -638,7 +638,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <li data-step="11" tabindex="0"><b>connected, fresh and not late?</b> Orders are withheld unless trading is permitted. Permission rests on the last connection reading, taken every 30 s, so a drop is noticed at the next poll and not instantly. After a reconnect, bars more than 120 s late cannot trigger an order.</li>
 <li data-step="12" tabindex="0"><b>place order, once.</b> Through the Nautilus risk and execution engines. Nothing is ever resubmitted automatically.</li>
 <li data-step="13" tabindex="0"><b>accepted, rejected or filled.</b> Logged, and rejections are counted on the session row.</li>
-<li data-step="14" tabindex="0"><b>order, fill, position.</b> Nautilus keeps its own state here. It can be rebuilt from IBKR.</li>
+<li data-step="14" tabindex="0"><b>order, fill, position.</b> Nautilus keeps its own state here. IBKR can restore the holdings after a loss, but not which strategy owns them.</li>
 <li data-step="15" tabindex="0"><b>closed trade.</b> A running session writes only closed trades, idempotently. There is no orders table. A forced seal can later add positions found in the session cache, as trades without an exit.</li>
 <li data-step="16" tabindex="0"><b>heartbeat (30 s).</b> <code>live status</code> and the MCP session tools read this row instead of asking the process.</li>
 <li data-step="17" tabindex="0"><b>re-check positions (60 s).</b> A disagreement must be seen twice before it is corrected. If the broker contradicts a strategy's position, the session stops and leaves positions alone.</li></ol></div></figure>
@@ -749,7 +749,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <tr><th scope="row">Kafka</th><td>Durable replay, many consumers, back-pressure</td><td>A cluster to run inside 4 GiB</td><td>No. There is one producer and one consumer</td></tr></tbody></table></div></section>
 <section id="storage" role="tabpanel" aria-labelledby="t-storage" tabindex="-1">
 <h2><span class="no">7</span>Storage split and schema</h2>
-<p class="lead">Each store has one job. If two disagree, the order of authority is IBKR, then Postgres for results, then Redis.</p>
+<p class="lead">Each store has one job. If two disagree on what is held, IBKR wins; Postgres is the record for results. Only Redis knows which strategy owns an open position.</p>
 <div class="three">
 <div>
 <h3>Parquet</h3>
@@ -765,7 +765,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <h3>Redis</h3>
 <p><b>Holds</b> live orders, fills and positions for Nautilus.</p>
 <p><b>Why</b> it is the cache database Nautilus supports, and it survives a restart.</p>
-<p><b>Role</b> disposable. On conflict the broker wins.</p></div></div>
+<p><b>Role</b> the broker wins on side and quantity, but it cannot say which strategy opened a holding. Do not flush Redis while a session has open positions.</p></div></div>
 <figure>
 <div class="figh"><b>Fig 9</b> Main tables</div>
 <div class="scroll" tabindex="0" role="group" aria-label="Entity relationships for runs, trades, sessions and research tables (scrolls sideways on narrow screens)">
@@ -911,6 +911,7 @@ StrategyRegistry.set_param_model("sma_crossover", SMAParameters) # Pydantic: for
 <tr><th scope="row">Cache disagrees with broker</th><td>Two sightings, then corrected towards the broker. A contradicted strategy position stops the session</td><td>Up to about 2 minutes before correction</td></tr>
 <tr><th scope="row">Host process dies</th><td>Heartbeat goes stale after 90 s and another start may reclaim the row. The epoch fence blocks the old writer</td><td>No supervisor in the repo restarts it</td></tr>
 <tr><th scope="row">Redis is down</th><td>Start refused in 2 s</td><td>Behaviour when Redis drops mid-session is not described here</td></tr>
+<tr><th scope="row">Redis data is lost</th><td>Reconciliation restores the holdings from IBKR as <code>INTERNAL-DIFF</code>, owned by no strategy. A strategy on such an instrument is refused at start, so it cannot enter a second time. The others still start</td><td><b class="tag gap">gap</b> The holding stays open and unmanaged at the broker. Someone has to deal with it by hand in TWS</td></tr>
 <tr><th scope="row">Strategy throws</th><td><code>StrategyGuard</code> contains errors raised in the bar and event handlers: that strategy is marked degraded and the others carry on. Nothing closes its position</td><td><b class="tag gap">gap</b> Other callbacks, such as historical-data and tick handlers, are not wrapped. An error there can end the whole process</td></tr>
 <tr><th scope="row">Order rejected</th><td>Logged and counted. Never resubmitted</td><td>The strategy has to notice and act</td></tr>
 <tr><th scope="row">Bad vendor price</th><td>Broken OHLC is logged</td><td><b class="tag gap">gap</b> A plausible wrong low passes and can trigger stops in a backtest</td></tr></tbody></table></div>
@@ -1159,7 +1160,8 @@ StrategyRegistry.set_param_model("sma_crossover", SMAParameters) # Pydantic: for
   ],
   [
    "Orders, fills and positions keyed by a trader id derived from the session UUID, with AOF on.",
-   "Not a queue and not pub/sub. A 2 s reachability check runs first, because an unreachable Redis would hang the node forever."
+   "Not a queue and not pub/sub. A 2 s reachability check runs first, because an unreachable Redis would hang the node forever.",
+   "The only record of which strategy owns an open position. If it is lost, IBKR restores the holding without an owner and the strategy is refused at start."
   ]
  ],
  "orch": [
