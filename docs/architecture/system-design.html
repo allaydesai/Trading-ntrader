@@ -1,0 +1,1275 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NTrader system design</title>
+<link rel="icon" href="data:,"><style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--fg:light-dark(#111,#f2f2f2);--mut:light-dark(#595959,#a6a6a6);--rule:light-dark(#d4d4d4,#383838);--soft:light-dark(#f3f3f3,#1b1b1b);--red:light-dark(#d10028,#ff5468);--fill:light-dark(#257de0,#338ced);--fill2:light-dark(#f47230,#e76624)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:16px}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 "Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:end;justify-content:space-between;padding:24px 24px 16px;border-bottom:4px solid var(--fg)}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.1;margin:0;letter-spacing:-.02em}header p{margin:4px 0 0;max-width:none;color:var(--mut)}
+button{font:inherit;font-size:14px;color:inherit;background:none;border:1px solid var(--fg);padding:6px 12px;min-height:36px;cursor:pointer}button:hover{background:var(--soft)}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.wrap{display:grid;grid-template-columns:200px minmax(0,1fr)}
+nav{border-right:1px solid var(--rule)}nav div{position:sticky;top:0;padding:16px 0}
+nav a{display:flex;gap:12px;padding:9px 16px 9px 24px;color:inherit;text-decoration:none;font-size:15px;border-left:4px solid transparent}nav a span{width:18px;color:var(--mut);font-variant-numeric:tabular-nums}nav a:hover{background:var(--soft)}
+nav a[aria-selected=true]{font-weight:700;border-left-color:var(--red)}
+main{padding:24px 32px 72px;min-width:0;max-width:1320px}section{outline:0}.js section{display:none}.js section.on{display:block}
+h2{font-size:32px;line-height:1.15;letter-spacing:-.02em;margin:8px 0 12px}h2 .no,.topic .no{color:var(--red);margin-right:14px;font-variant-numeric:tabular-nums}
+h3{font-size:19px;line-height:1.3;margin:32px 0 8px}h4{font-size:15px;margin:0 0 4px}p,ul{max-width:72ch}.lead{font-size:19px;line-height:1.5;margin:0 0 24px}
+ul{padding-left:20px}li{margin:5px 0}a{color:var(--red)}
+code{font:.88em ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;overflow-wrap:anywhere}pre{background:var(--soft);padding:16px;overflow-x:auto}pre code{overflow-wrap:normal;font-size:13px}
+.two,.three{display:grid;gap:8px 32px;grid-template-columns:repeat(2,minmax(0,1fr))}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.two h3,.three h3{margin-top:12px;border-top:2px solid var(--fg);padding-top:10px}
+.scroll{overflow-x:auto;max-width:100%}table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.45;margin:8px 0 16px}th,td{text-align:left;vertical-align:top;padding:9px 20px 9px 0;border-bottom:1px solid var(--rule);min-width:110px}thead th{border-bottom:2px solid var(--fg);font-size:14px}tbody th{font-weight:600}
+.tag{display:inline-block;font-size:13px;line-height:1.2;padding:1px 6px;border:1px solid var(--red);color:var(--red)}.note{color:var(--mut)}
+figure{margin:24px 0 32px}.figh{border-top:2px solid var(--fg);padding:8px 0 10px}.figh b{color:var(--red);margin-right:8px}figcaption{color:var(--mut);font-size:15px;max-width:76ch;margin-top:8px}
+svg{display:block;width:100%;height:auto;font-family:inherit}svg text{fill:var(--fg);font-size:12px}svg .tt{font-size:13px;font-weight:700}svg .ts{fill:var(--mut)}svg .tm{font:11.5px ui-monospace,Menlo,Consolas,"Liberation Mono",monospace;fill:var(--mut)}
+svg .tg,svg .tb{font-size:11.5px;font-weight:700;fill:var(--mut);letter-spacing:.04em}svg .tl{paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
+svg .bx rect{fill:var(--bg);stroke:var(--fg);stroke-width:1.25}svg .bx.st rect,svg .bx.key rect{fill:var(--soft)}svg .bx.ext rect{stroke-dasharray:5 3}svg .bx.red rect{stroke:var(--red);stroke-width:2}svg .bx.ok rect{stroke-width:3}svg .hr{stroke:var(--rule)}
+svg .hit{cursor:pointer}svg .hit:hover rect{fill:var(--soft)}svg .hit.sel rect{fill:var(--fg)}svg .hit.sel text{fill:var(--bg)}svg .hit:focus-visible{outline:none}svg .hit:focus-visible rect{stroke:var(--red);stroke-width:3}
+svg .grp{fill:none;stroke:var(--rule)}svg .grp.red{stroke:var(--red);stroke-dasharray:7 4}
+svg .ln{fill:none;stroke:var(--fg);stroke-width:1.4}svg .ln.soft,svg .ret .ln{stroke-dasharray:5 4}#ah path{fill:var(--fg)}
+svg .life{stroke:var(--rule)}svg .band{fill:none;stroke:var(--mut);stroke-dasharray:3 4}svg .num{fill:var(--fg)}svg .tn{fill:var(--bg);font-size:11px;font-weight:700}
+svg .st{cursor:pointer}.seq.go .st{opacity:.22}.seq.go .st.past{opacity:.6}.seq.go .st.cur{opacity:1}.seq .cur .num{fill:var(--red)}.seq .cur .ln{stroke:var(--red);stroke-width:2.4}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}.pos{font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
+.steps{columns:2;column-gap:40px;font-size:15px;padding-left:28px;margin-top:16px}.steps li{break-inside:avoid;padding:5px 8px;margin:0;cursor:pointer;border-left:3px solid transparent}.steps li::marker{font-weight:700}.steps li.cur{background:var(--soft);border-left-color:var(--red)}
+.sub{display:flex;flex-wrap:wrap;gap:0;border-bottom:2px solid var(--fg)}.sub button{border:0;padding:10px 18px;font-size:16px}.sub button[aria-selected=true]{background:var(--fg);color:var(--bg)}html:not(.js) .sub,html:not(.js) .ctl{display:none}.js .flow{display:none}.js .flow.on{display:block}
+.detail{background:var(--soft);padding:16px 20px;margin-top:12px;min-height:150px}.detail h4{font-size:18px}.detail p{margin:4px 0}.detail .paths{display:flex;flex-wrap:wrap;gap:4px 18px;margin:8px 0}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:0 32px}.facts div{border-top:1px solid var(--rule);padding:8px 0}.facts dt{font-weight:600}.facts dd{margin:0}
+svg .grid{stroke:var(--rule)}svg .ref{stroke:var(--mut);stroke-width:1.5;stroke-dasharray:6 4}svg .bar path.m{fill:var(--fill)}svg .bar path.e{fill:url(#ht)}svg .bar:hover path,svg .bar:focus path{opacity:.75}svg .bar{outline-offset:-2px}
+.leg{display:flex;flex-wrap:wrap;gap:4px 20px;font-size:14px;margin-bottom:8px}.sw{display:inline-block;width:14px;height:14px;margin-right:7px;vertical-align:-2px;background:var(--fill)}.sw.e{background:repeating-linear-gradient(45deg,var(--fill) 0 2px,transparent 2px 5px);outline:1px solid var(--fill);outline-offset:-1px}
+svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up{fill:var(--bg)}svg .cd.dn{fill:var(--mut)}svg .dot{stroke:var(--bg);stroke-width:2}svg .dot.a{fill:var(--fill2)}svg .dot.b{fill:var(--fill)}
+#tip{position:fixed;pointer-events:none;background:var(--fg);color:var(--bg);padding:6px 10px;font-size:14px;max-width:280px;opacity:0;z-index:9}
+.topic{border-top:2px solid var(--fg);padding:12px 0 16px;margin-top:20px}.topic h3{margin:4px 0 8px;font-size:22px}.topic .ref-n{color:var(--mut)}details{margin:12px 0}summary{cursor:pointer;padding:6px 0}
+@media(max-width:900px){.wrap{display:block}nav{border:0;border-bottom:1px solid var(--rule);position:sticky;top:0;background:var(--bg);z-index:5}nav div{position:static;display:flex;overflow-x:auto;padding:0 8px}nav a{padding:12px 10px;white-space:nowrap;border-left:0;border-bottom:4px solid transparent;gap:6px}nav a span{width:auto}nav a[aria-selected=true]{border-bottom-color:var(--red)}main{padding:16px 16px 56px}header{padding:16px}.two,.three{grid-template-columns:1fr}.steps{columns:1}h2{font-size:27px}.lead{font-size:18px}table{min-width:620px}html{scroll-padding-top:64px}}
+@media print{.js section,.js .flow{display:block!important}nav,.ctl,.sub,#theme,#detail{display:none!important}.wrap{display:block}section{break-before:page}svg{min-width:0!important}}
+@media(prefers-reduced-motion:no-preference){.seq .st{transition:opacity .15s}}
+</style>
+<script>document.documentElement.classList.add('js');try{var t=localStorage.getItem('ntsd-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+<path d="M0 0L10 5L0 10z"/></marker><pattern id="ht" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+<rect width="6" height="6" fill="var(--bg)"/>
+<rect width="2.6" height="6" fill="var(--fill)"/></pattern></defs></svg>
+<header>
+<div><h1>NTrader system design</h1>
+<p>Backtesting, research and paper trading on Nautilus Trader. Repo at 811065e, December 2026.</p></div><button id="theme" type="button">Dark theme</button></header>
+<div class="wrap">
+<nav aria-label="Sections">
+<div role="tablist">
+<a role="tab" id="t-glance" href="#glance" aria-controls="glance"><span>0</span>At a glance</a>
+<a role="tab" id="t-scope" href="#scope" aria-controls="scope"><span>1</span>Scope</a>
+<a role="tab" id="t-functional" href="#functional" aria-controls="functional"><span>2</span>Functional</a>
+<a role="tab" id="t-constraints" href="#constraints" aria-controls="constraints"><span>3</span>Constraints</a>
+<a role="tab" id="t-architecture" href="#architecture" aria-controls="architecture"><span>4</span>Architecture</a>
+<a role="tab" id="t-flows" href="#flows" aria-controls="flows"><span>5</span>Flows</a>
+<a role="tab" id="t-protocols" href="#protocols" aria-controls="protocols"><span>6</span>Protocols</a>
+<a role="tab" id="t-storage" href="#storage" aria-controls="storage"><span>7</span>Storage</a>
+<a role="tab" id="t-contracts" href="#contracts" aria-controls="contracts"><span>8</span>Contracts</a>
+<a role="tab" id="t-reliability" href="#reliability" aria-controls="reliability"><span>9</span>Reliability</a>
+<a role="tab" id="t-discuss" href="#discuss" aria-controls="discuss"><span>10</span>Discussion</a></div></nav>
+<main>
+<section id="glance" role="tabpanel" aria-labelledby="t-glance" tabindex="-1">
+<h2><span class="no">0</span>At a glance</h2>
+<p class="lead">NTrader is a single-user research and paper-trading system. One strategy class runs in a simulator and against Interactive Brokers, and the design effort goes into making those two runs comparable. Traffic is tiny. Correctness, reproducibility and memory are the hard parts.</p>
+<div class="three">
+<div>
+<h3>What drives the design</h3>
+<p>A strategy must never see a bar before it closes, a run must be repeatable from its stored record, and a paper session must never act on a position the broker does not confirm.</p></div>
+<div>
+<h3>What limits it</h3>
+<p>It is sized for one small host: a 4 GiB memory budget and no swap. A backtest loads every bar into memory, so data size is the ceiling, not requests per second.</p></div>
+<div>
+<h3>Known weak points</h3>
+<p>Web backtests block the server, realistic gap fills are opt-in, runs do not record which data they used, live orders are not stored in Postgres, and there is no account-level risk limit.</p></div></div>
+<figure>
+<div class="figh">The system in one line</div>
+<div class="scroll" tabindex="0" role="group" aria-label="Overview: vendor data to Parquet to backtest to PostgreSQL, and a paper session to IB Gateway, sharing one strategy class (scrolls sideways on narrow screens)">
+<svg class="" viewBox="0 0 1136 214" style="min-width:960px;max-width:1272px" role="img" aria-label="Overview: vendor data to Parquet to backtest to PostgreSQL, and a paper session to IB Gateway, sharing one strategy class">
+<g class="bx ext">
+<rect x="8" y="20" width="150" height="78"/><text x="20" y="42" class="tt" text-anchor="start">Vendors, IBKR</text><text x="20" y="60" class="ts" text-anchor="start">files, REST, history</text></g>
+<path class="ln " d="M158 59 L201 59" marker-end="url(#ah)"/><text x="180" y="50" class="tl" text-anchor="middle">import</text>
+<g class="bx st">
+<rect x="202" y="20" width="150" height="78"/><text x="214" y="42" class="tt" text-anchor="start">Parquet catalogs</text><text x="214" y="60" class="ts" text-anchor="start">verified bars,</text><text x="214" y="76" class="ts" text-anchor="start">stamped at the close</text></g>
+<path class="ln " d="M352 59 L395 59" marker-end="url(#ah)"/><text x="374" y="50" class="tl" text-anchor="middle">bars</text>
+<g class="bx ">
+<rect x="396" y="20" width="150" height="78"/><text x="408" y="42" class="tt" text-anchor="start">Backtest engine</text><text x="408" y="60" class="ts" text-anchor="start">fills, fees, margin</text></g>
+<path class="ln " d="M546 59 L589 59" marker-end="url(#ah)"/><text x="568" y="50" class="tl" text-anchor="middle">results</text>
+<g class="bx st">
+<rect x="590" y="20" width="150" height="78"/><text x="602" y="42" class="tt" text-anchor="start">PostgreSQL</text><text x="602" y="60" class="ts" text-anchor="start">runs, trades,</text><text x="602" y="76" class="ts" text-anchor="start">studies, sessions</text></g>
+<g class="bx ">
+<rect x="784" y="20" width="150" height="78"/><text x="796" y="42" class="tt" text-anchor="start">Paper session</text><text x="796" y="60" class="ts" text-anchor="start">gates, reconcile</text></g>
+<g class="bx ext">
+<rect x="978" y="20" width="150" height="78"/><text x="990" y="42" class="tt" text-anchor="start">IB Gateway</text><text x="990" y="60" class="ts" text-anchor="start">paper account</text></g>
+<path class="ln " d="M784 59 L741 59" marker-end="url(#ah)"/><text x="762" y="50" class="tl" text-anchor="middle">trades</text>
+<path class="ln " d="M935 59 L977 59" marker-end="url(#ah)" marker-start="url(#ah)"/><text x="956" y="50" class="tl" text-anchor="middle">TCP</text>
+<path class="ln " d="M471 150 L471 100" marker-end="url(#ah)"/><text x="479" y="130" class="tl" text-anchor="start">same class</text>
+<path class="ln " d="M859 150 L859 100" marker-end="url(#ah)"/><text x="867" y="130" class="tl" text-anchor="start">same class</text>
+<g class="bx red">
+<rect x="396" y="150" width="538" height="54"/><text x="408" y="172" class="tt" text-anchor="start">Strategy plugin</text><text x="408" y="190" class="ts" text-anchor="start">public examples or the private submodule</text></g></svg></div>
+<figcaption>Module-level version: <a href="#architecture">Architecture</a>.</figcaption></figure>
+<h3>Compared with the reference design</h3>
+<p>The reference is Sanket Singh’s <a href="https://youtu.be/a5rABvMQ53U" rel="noopener"><i>Stock Trading App System Design</i> interview</a>, which designs a retail broker. The two systems share a vocabulary, but nearly every pressure is reversed.</p>
+<div class="scroll" tabindex="0">
+<table class="cmp">
+<thead>
+<tr><th scope="col">Dimension</th><th scope="col">Reference: retail broker</th><th scope="col">NTrader</th></tr></thead>
+<tbody>
+<tr><th scope="row">Job</th><td>Take orders from the public and pass them to an exchange</td><td>Find out whether a strategy works, then rehearse it on a paper account</td></tr>
+<tr><th scope="row">Users</th><td>100M users, 10M active a day</td><td>One</td></tr>
+<tr><th scope="row">Load</th><td>About 2×10⁹ price reads a day, 2×10⁴ a second on average, plus 2×10³ orders a second</td><td>Under 2 live bars a second at the 100-line data limit; up to 4.56M bars read for one backtest</td></tr>
+<tr><th scope="row">Bottleneck</th><td>Fan-out of prices to clients, order write throughput</td><td>Memory per process, and time in one single-threaded engine</td></tr>
+<tr><th scope="row">Consistency</th><td>Orders consistent; prices highly available</td><td>The broker is right. If state is in doubt, stop trading</td></tr>
+<tr><th scope="row">Order store</th><td>Postgres row per order with a status</td><td><b class="tag gap">gap</b> Redis cache and logs; only closed trades reach Postgres</td></tr>
+<tr><th scope="row">Buffer</th><td>Kafka between order service and exchange gateway</td><td>None. In-process message bus and one TCP socket</td></tr>
+<tr><th scope="row">Price push to user</th><td>SSE, fed by Redis pub/sub</td><td>None. The UI is request and response</td></tr>
+<tr><th scope="row">Failed order</th><td>Retry 4–5 times, then a dead-letter queue</td><td>Never resubmit. Log it, count it, let the strategy decide on the next bar</td></tr>
+<tr><th scope="row">Time series</th><td>TimescaleDB, sharded by symbol</td><td>Parquet files. The Timescale image runs as plain Postgres</td></tr></tbody></table></div>
+<p class="note">Read the tabs in order for the interview-style walk-through, or go straight to <a href="#discuss">Discussion</a>. A <b class="tag gap">gap</b> tag marks something the code does not do today. Numbers are labelled measured or estimated. This is a snapshot of commit <code>811065e</code>. If the page and the code disagree, the code is right.</p></section>
+<section id="scope" role="tabpanel" aria-labelledby="t-scope" tabindex="-1">
+<h2><span class="no">1</span>Problem and boundaries</h2>
+<p class="lead">The system answers one question: does this strategy make money after realistic costs, and does it behave the same way when a real broker is on the other end?</p>
+<div class="two">
+<div>
+<h3>In scope</h3>
+<ul>
+<li><b>Data ingestion:</b> vendor files and REST into verified Parquet catalogs.</li>
+<li><b>Backtesting:</b> one instrument, or several in one account, over stocks, ETFs, futures, FX and spot crypto.</li>
+<li><b>Research studies:</b> sweeps, walk-forward, cost stress, breadth, Monte Carlo, regimes, and one-time out-of-sample tests.</li>
+<li><b>Paper trading:</b> long-running sessions against an IBKR paper account.</li>
+<li><b>Dashboard and reports:</b> runs, charts, trades, comparisons, exports.</li>
+<li><b>MCP research server:</b> the same research workflow for an AI client.</li></ul></div>
+<div>
+<h3>Out of scope</h3>
+<ul>
+<li><b>Exchange and broker internals:</b> matching, clearing, custody. IB Gateway is a given, as the exchange is in the reference.</li>
+<li><b>Production live execution:</b> real-money code paths exist, but no CLI option can switch them on.</li>
+<li><b>Many users:</b> no accounts, sessions, billing or KYC.</li>
+<li><b>Low-latency trading:</b> decisions happen at bar close.</li>
+<li><b>Strategy contents:</b> private strategies live in their own repository and are opaque here.</li></ul></div></div>
+<h3>Three trust boundaries</h3>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Boundary</th><th scope="col">What crosses it</th><th scope="col">What guards it</th></tr></thead>
+<tbody>
+<tr><th scope="row">Simulation → broker</th><td>Orders</td><td>Static gate, then a second gate on the accounts the gateway reports. Exit code 3 on refusal</td></tr>
+<tr><th scope="row">AI client → system</th><td>Research jobs and reads</td><td>The MCP server has no tool that trades, starts a session or imports data</td></tr>
+<tr><th scope="row">Core → private strategies</th><td>A registered class</td><td>Discovery by path. Core never imports a private strategy by name</td></tr></tbody></table></div></section>
+<section id="functional" role="tabpanel" aria-labelledby="t-functional" tabindex="-1">
+<h2><span class="no">2</span>Functional requirements</h2>
+<p class="lead">Each requirement below maps to code that exists. The last column says where the support stops.</p>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Requirement</th><th scope="col">How it is met</th><th scope="col">Where it stops</th></tr></thead>
+<tbody>
+<tr><th scope="row">Simulate market, limit and stop orders</th><td>Nautilus matching engine with a seeded <code>FillModel</code>, plus <code>gap_aware</code> in <code>src/core/fill_models.py</code></td><td>Bars only. No order book, queue position or partial-fill realism</td></tr>
+<tr><th scope="row">Historical OHLCV</th><td>Named Parquet catalogs, <code>data import</code>, <code>data check</code>, web explorer</td><td>No filter for wrong but well-formed prices</td></tr>
+<tr><th scope="row">Real-time OHLCV</th><td>IBKR bars pushed to the live host over TCP</td><td>Goes to strategies only. The web UI has no live price view</td></tr>
+<tr><th scope="row">Order and trade status</th><td><code>live status</code>, MCP <code>get_session</code>, <code>trades</code> table</td><td><b class="tag gap">gap</b> No order history in Postgres; signal price is not recorded</td></tr>
+<tr><th scope="row">Multi-asset backtests</th><td>Per-asset fees, margin, tick size and session close; shared account with <code>backtest run-multi</code></td><td><b class="tag gap">gap</b> <code>run-multi</code> results are not saved to the database yet</td></tr>
+<tr><th scope="row">Study runs</th><td><code>research_*</code> tables, trial budgets, frozen candidates, one-time out-of-sample run</td><td>MCP only. No CLI or web screens</td></tr>
+<tr><th scope="row">Strategy discovery</th><td><code>@register_strategy</code> and <code>StrategyRegistry.discover()</code></td><td>An import error is a warning, so a broken strategy is just absent</td></tr>
+<tr><th scope="row">Compare paper with backtest</th><td><code>live seal</code> turns a stopped session into a <code>run_type='paper'</code> row with the same metrics</td><td>Trade-level only. Slippage cannot be computed</td></tr></tbody></table></div></section>
+<section id="constraints" role="tabpanel" aria-labelledby="t-constraints" tabindex="-1">
+<h2><span class="no">3</span>Non-functional requirements and capacity</h2>
+<p class="lead">The reference design sizes itself by requests per second. NTrader sizes itself by bytes per bar.</p>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Property</th><th scope="col">Target</th><th scope="col">Mechanism</th></tr></thead>
+<tbody>
+<tr><th scope="row">No look-ahead</th><td>Zero</td><td>Bars are stamped at the close on import. A strategy sees a bar only when its close time is reached</td></tr>
+<tr><th scope="row">Determinism</th><td>Same inputs, same trades</td><td>Fixed fill seed, a new engine per run, provenance on every row. <b class="tag gap">gap</b> Catalog data is not fingerprinted, and a long-lived web process shares one global random state</td></tr>
+<tr><th scope="row">Paper safety</th><td>Never touch a real account</td><td>Two gates. The real-money switch is unreachable from the CLI</td></tr>
+<tr><th scope="row">Position correctness</th><td>Broker is the truth</td><td>Reconcile at start, after a reconnect and every 60 s. Stop on contradiction</td></tr>
+<tr><th scope="row">Durability</th><td>Runs and trades survive</td><td>Postgres for results; Redis is disposable; imports use a completeness marker</td></tr>
+<tr><th scope="row">Memory</th><td>Stay inside 4 GiB with no swap</td><td>Chunked imports, a 2 GiB unit cap, one job at a time</td></tr></tbody></table></div>
+<figure>
+<div class="figh"><b>Fig 1</b> Memory is the capacity limit</div>
+<div class="leg"><span><i class="sw m"></i>Measured peak or last reading</span><span><i class="sw e"></i>Estimate, not measured</span></div>
+<div class="scroll" tabindex="0" role="group" aria-label="Memory use by workload against the 2 GiB import cap and the 4 GiB memory budget (scrolls sideways on narrow screens)">
+<svg class="" viewBox="0 0 920 362" style="min-width:760px;max-width:1030px" role="img" aria-label="Memory use by workload against the 2 GiB import cap and the 4 GiB memory budget">
+<line class="grid" x1="270.0" x2="270.0" y1="44" y2="336"/><text x="270" y="354" class="ts" text-anchor="middle">0 GB</text>
+<line class="grid" x1="403.3333333333333" x2="403.3333333333333" y1="44" y2="336"/><text x="403.333" y="354" class="ts" text-anchor="middle">1 GB</text>
+<line class="grid" x1="536.6666666666666" x2="536.6666666666666" y1="44" y2="336"/><text x="536.667" y="354" class="ts" text-anchor="middle">2 GB</text>
+<line class="grid" x1="670.0" x2="670.0" y1="44" y2="336"/><text x="670" y="354" class="ts" text-anchor="middle">3 GB</text>
+<line class="grid" x1="803.3333333333333" x2="803.3333333333333" y1="44" y2="336"/><text x="803.333" y="354" class="ts" text-anchor="middle">4 GB</text>
+<g class="bar" tabindex="0" data-tip="Small daily backtest (CLI): 375 MB, measured">
+<rect x="0" y="48" width="900" height="34" fill="transparent"/><text x="258" y="69" class="tl" text-anchor="end">Small daily backtest (CLI)</text>
+<path class="m" d="M270.0 54 H316.0 q4 0 4 4 v14 q0 4 -4 4 H270.0 z"/><text x="328" y="69" class="tl" text-anchor="start">375 MB</text></g>
+<g class="bar" tabindex="0" data-tip="Streaming FX import: 750 MB, measured">
+<rect x="0" y="83" width="900" height="34" fill="transparent"/><text x="258" y="104" class="tl" text-anchor="end">Streaming FX import</text>
+<path class="m" d="M270.0 89 H366.0 q4 0 4 4 v14 q0 4 -4 4 H270.0 z"/><text x="378" y="104" class="tl" text-anchor="start">750 MB</text></g>
+<g class="bar" tabindex="0" data-tip="Streaming crypto import, 17.4M bars: 787 MB, measured">
+<rect x="0" y="118" width="900" height="34" fill="transparent"/><text x="258" y="139" class="tl" text-anchor="end">Streaming crypto import, 17.4M bars</text>
+<path class="m" d="M270.0 124 H370.93333333333334 q4 0 4 4 v14 q0 4 -4 4 H270.0 z"/><text x="382.933" y="139" class="tl" text-anchor="start">787 MB</text></g>
+<g class="bar" tabindex="0" data-tip="Streaming Kraken import, 14.9M bars: 826 MB, measured">
+<rect x="0" y="153" width="900" height="34" fill="transparent"/><text x="258" y="174" class="tl" text-anchor="end">Streaming Kraken import, 14.9M bars</text>
+<path class="m" d="M270.0 159 H376.1333333333333 q4 0 4 4 v14 q0 4 -4 4 H270.0 z"/><text x="388.133" y="174" class="tl" text-anchor="start">826 MB</text></g>
+<g class="bar" tabindex="0" data-tip="Old importer, 2.57M rows: 1.54 GB, measured (still growing when stopped)">
+<rect x="0" y="188" width="900" height="34" fill="transparent"/><text x="258" y="209" class="tl" text-anchor="end">Old importer, 2.57M rows</text>
+<path class="m" d="M270.0 194 H471.3333333333333 q4 0 4 4 v14 q0 4 -4 4 H270.0 z"/><text x="483.333" y="209" class="tl" text-anchor="start">1.54 GB</text></g>
+<g class="bar" tabindex="0" data-tip="Old importer, killed by the OOM killer: 2.0 GB, measured">
+<rect x="0" y="223" width="900" height="34" fill="transparent"/><text x="258" y="244" class="tl" text-anchor="end">Old importer, killed by the OOM killer</text>
+<path class="m" d="M270.0 229 H532.6666666666666 q4 0 4 4 v14 q0 4 -4 4 H270.0 z"/><text x="550.667" y="244" class="tl" text-anchor="start">2.0 GB</text></g>
+<g class="bar" tabindex="0" data-tip="Loading 4.56M bars for one backtest: 2.9 GB, estimate">
+<rect x="0" y="258" width="900" height="34" fill="transparent"/><text x="258" y="279" class="tl" text-anchor="end">Loading 4.56M bars for one backtest</text>
+<path class="e" d="M270.0 264 H652.6666666666667 q4 0 4 4 v14 q0 4 -4 4 H270.0 z"/><text x="664.667" y="279" class="tl" text-anchor="start">2.9 GB</text></g>
+<g class="bar" tabindex="0" data-tip="Old importer, 4.56M rows: 3–4 GB, estimate">
+<rect x="0" y="293" width="900" height="34" fill="transparent"/><text x="258" y="314" class="tl" text-anchor="end">Old importer, 4.56M rows</text>
+<path class="e" d="M270.0 299 H799.3333333333333 q4 0 4 4 v14 q0 4 -4 4 H270.0 z"/><text x="823.333" y="314" class="tl" text-anchor="start">3–4 GB</text></g>
+<line class="ref" x1="543.0666666666666" x2="543.0666666666666" y1="26" y2="336"/><text x="537.067" y="34" class="tl" text-anchor="end">import cap 2 GiB</text>
+<line class="ref" x1="816.1333333333333" x2="816.1333333333333" y1="26" y2="336"/><text x="810.133" y="34" class="tl" text-anchor="end">memory budget 4 GiB</text></svg></div>
+<details><summary>Show as a table</summary>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Workload</th><th scope="col">RSS</th><th scope="col">Basis</th></tr></thead>
+<tbody>
+<tr><th scope="row">Small daily backtest (CLI)</th><td>375 MB</td><td>measured</td></tr>
+<tr><th scope="row">Streaming FX import</th><td>750 MB</td><td>measured</td></tr>
+<tr><th scope="row">Streaming crypto import, 17.4M bars</th><td>787 MB</td><td>measured</td></tr>
+<tr><th scope="row">Streaming Kraken import, 14.9M bars</th><td>826 MB</td><td>measured</td></tr>
+<tr><th scope="row">Old importer, 2.57M rows</th><td>1.54 GB</td><td>measured</td></tr>
+<tr><th scope="row">Old importer, killed by the OOM killer</th><td>2.0 GB</td><td>measured</td></tr>
+<tr><th scope="row">Loading 4.56M bars for one backtest</th><td>2.9 GB</td><td>estimate</td></tr>
+<tr><th scope="row">Old importer, 4.56M rows</th><td>3–4 GB</td><td>estimate</td></tr></tbody></table></div></details>
+<figcaption>Resident memory by workload, measured on a small Linux host. Holding a whole file while importing did not fit; streaming 250k-row chunks made memory independent of file size. Backtests still load everything. The 2.9 GB bar is extrapolated from bar object size.</figcaption></figure>
+<h3>Load, side by side</h3>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Quantity</th><th scope="col">Reference</th><th scope="col">NTrader</th><th scope="col">Working</th></tr></thead>
+<tbody>
+<tr><th scope="row">Requests per second</th><td>2×10⁴ average</td><td>One person clicking</td><td>10M × 10 stocks × 20 looks = 2×10⁹ a day ÷ 10⁵ s. The video calls this peak; a 5× peak would be 10⁵</td></tr>
+<tr><th scope="row">Orders per second</th><td>2×10³</td><td>A handful a day per session</td><td>10% of requests in the reference</td></tr>
+<tr><th scope="row">Live data rate</th><td>Every tick, every symbol</td><td>At most 1.7 bars/s</td><td>100 IBKR data lines ÷ 60 s, on 1-minute bars</td></tr>
+<tr><th scope="row">Status writes</th><td>Per order</td><td>780 per session day</td><td>6.5 h ÷ 30 s heartbeat</td></tr>
+<tr><th scope="row">Largest series</th><td>Sharded by symbol</td><td>4.56M one-minute bars</td><td>About 19 Parquet parts of 250k rows</td></tr>
+<tr><th scope="row">Largest catalog</th><td>Not discussed</td><td>17.4M bars in 924 MB</td><td>Measured on disk</td></tr>
+<tr><th scope="row">Parallel backtests</th><td>Not applicable</td><td>1 per web process, 1 MCP worker</td><td>A lock in the web server, a queue in the MCP server</td></tr></tbody></table></div>
+<h3>Fixed budgets</h3>
+<dl class="facts">
+<div><dt>Memory</dt><dd>4 GiB for every NTrader process together, no swap</dd></div>
+<div><dt>Large imports</dt><dd>2 GiB cap per import unit</dd></div>
+<div><dt>IBKR history</dt><dd>45 requests/s, 90% of the documented 50</dd></div>
+<div><dt>FMP</dt><dd>300 requests/min</dd></div>
+<div><dt>Kraken REST</dt><dd>Latest 720 candles only</dd></div>
+<div><dt>Postgres pool</dt><dd>10 connections + 20 overflow</dd></div></dl></section>
+<section id="architecture" role="tabpanel" aria-labelledby="t-architecture" tabindex="-1">
+<h2><span class="no">4</span>High-level architecture</h2>
+<p class="lead">Three interfaces share one set of services. Simulation and live trading are separate hosts that meet in two places: the strategy class and the database.</p>
+<figure>
+<div class="figh"><b>Fig 2</b> Components and what flows between them</div>
+<div class="scroll" tabindex="0" role="group" aria-label="NTrader architecture: interfaces, services, storage, simulation and the strategy boundary (scrolls sideways on narrow screens)">
+<svg class="" viewBox="0 0 1170 806" style="min-width:1020px;max-width:1310px" role="img" aria-label="NTrader architecture: interfaces, services, storage, simulation and the strategy boundary">
+<rect class="grp " x="200" y="8" width="960" height="136"/><text x="210" y="25" class="tg" text-anchor="start">INTERFACES</text>
+<rect class="grp " x="200" y="222" width="260" height="412"/><text x="210" y="239" class="tg" text-anchor="start">SERVICES + LIVE HOST</text>
+<rect class="grp " x="500" y="246" width="250" height="388"/><text x="510" y="263" class="tg" text-anchor="start">STORAGE</text>
+<rect class="grp " x="800" y="170" width="360" height="464"/><text x="810" y="187" class="tg" text-anchor="start"></text><text x="1150" y="187" class="tg" text-anchor="end">SIMULATION</text>
+<rect class="grp " x="8" y="222" width="160" height="412"/><text x="18" y="239" class="tg" text-anchor="start">OUTSIDE</text>
+<rect class="grp red" x="200" y="684" width="960" height="112"/><text x="210" y="701" class="tg" text-anchor="start">PLUGGABLE STRATEGY BOUNDARY</text>
+<path class="ln " d="M414 130 L414 250" marker-end="url(#ah)"/><text x="406" y="206" class="tl" text-anchor="end">import, check, fetch</text>
+<path class="ln " d="M236 130 L236 190 L184 190 L184 520 L214 520" marker-end="url(#ah)"/><text x="192" y="182" class="tl" text-anchor="start">live …</text>
+<path class="ln " d="M440 130 L440 212 L780 212 L780 330 L814 330" marker-end="url(#ah)"/><text x="480" y="206" class="tl" text-anchor="start">backtest run</text>
+<path class="ln " d="M600 130 L600 270" marker-end="url(#ah)"/><text x="608" y="238" class="tl" text-anchor="start">reads runs, bars</text>
+<path class="ln " d="M712 130 L712 160 L860 160 L860 300" marker-end="url(#ah)"/><text x="640" y="178" class="tl" text-anchor="start">in-process run</text>
+<path class="ln " d="M1050 130 L1050 194" marker-end="url(#ah)"/><text x="1058" y="160" class="tl" text-anchor="start">submit / poll</text>
+<path class="ln " d="M1050 254 L1050 300" marker-end="url(#ah)"/><text x="1042" y="282" class="tl" text-anchor="end">child process</text>
+<path class="ln " d="M154 300 L214 300" marker-end="url(#ah)"/>
+<path class="ln " d="M88 500 L88 390 L214 390" marker-end="url(#ah)"/><text x="128" y="382" class="tl" text-anchor="middle">history</text>
+<path class="ln " d="M154 560 L214 560" marker-end="url(#ah)" marker-start="url(#ah)"/>
+<path class="ln " d="M446 316 L514 316" marker-end="url(#ah)"/><text x="480" y="308" class="tl" text-anchor="middle">bars</text>
+<path class="ln " d="M446 412 L514 412" marker-end="url(#ah)"/><text x="480" y="404" class="tl" text-anchor="middle">coverage</text>
+<path class="ln " d="M446 480 L514 480" marker-end="url(#ah)"/><text x="480" y="472" class="tl" text-anchor="middle">trades</text>
+<path class="ln " d="M446 570 L514 570" marker-end="url(#ah)" marker-start="url(#ah)"/><text x="480" y="562" class="tl" text-anchor="middle">state</text>
+<path class="ln " d="M736 350 L814 350" marker-end="url(#ah)"/><text x="770" y="366" class="tl" text-anchor="middle">bars</text>
+<path class="ln " d="M814 440 L736 440" marker-end="url(#ah)"/><text x="775" y="432" class="tl" text-anchor="middle">run + trades</text>
+<path class="ln " d="M438 716 L438 622" marker-end="url(#ah)"/><text x="430" y="662" class="tl" text-anchor="end">same Strategy class</text>
+<path class="ln " d="M454 716 L454 700 L980 700 L980 622" marker-end="url(#ah)"/><text x="988" y="662" class="tl" text-anchor="start">same Strategy class</text>
+<g class="bx  hit" data-node="cli" tabindex="0" role="button" aria-label="CLI: show details">
+<rect x="214" y="34" width="240" height="96"/><text x="226" y="56" class="tt" text-anchor="start">CLI</text><text x="226" y="74" class="ts" text-anchor="start">src/cli · Click</text><text x="226" y="90" class="ts" text-anchor="start">35 leaf commands</text><text x="226" y="106" class="ts" text-anchor="start">import, backtest, live, report</text></g>
+<g class="bx  hit" data-node="web" tabindex="0" role="button" aria-label="Web UI + REST: show details">
+<rect x="500" y="34" width="250" height="96"/><text x="512" y="56" class="tt" text-anchor="start">Web UI + REST</text><text x="512" y="74" class="ts" text-anchor="start">src/api · FastAPI, HTMX, Jinja2</text><text x="512" y="90" class="ts" text-anchor="start">30 routes, server-rendered</text><text x="512" y="106" class="ts" text-anchor="start">no auth in the app</text></g>
+<g class="bx  hit" data-node="mcp" tabindex="0" role="button" aria-label="Research MCP server: show details">
+<rect x="814" y="34" width="332" height="96"/><text x="826" y="56" class="tt" text-anchor="start">Research MCP server</text><text x="826" y="74" class="ts" text-anchor="start">src/mcp_server · stdio JSON-RPC</text><text x="826" y="90" class="ts" text-anchor="start">45 tools</text><text x="826" y="106" class="ts" text-anchor="start">never trades, never imports data</text></g>
+<g class="bx  hit" data-node="worker" tabindex="0" role="button" aria-label="Job worker: show details">
+<rect x="940" y="194" width="206" height="60"/><text x="952" y="216" class="tt" text-anchor="start">Job worker</text><text x="952" y="234" class="ts" text-anchor="start">one job at a time</text></g>
+<g class="bx ext hit" data-node="vendors" tabindex="0" role="button" aria-label="Data vendors: show details">
+<rect x="20" y="262" width="136" height="84"/><text x="32" y="284" class="tt" text-anchor="start">Data vendors</text><text x="32" y="302" class="ts" text-anchor="start">FirstRate, Kraken,</text><text x="32" y="318" class="ts" text-anchor="start">FMP, CSV files</text></g>
+<g class="bx ext hit" data-node="ibg" tabindex="0" role="button" aria-label="IB Gateway: show details">
+<rect x="20" y="500" width="136" height="100"/><text x="32" y="522" class="tt" text-anchor="start">IB Gateway</text><text x="32" y="540" class="ts" text-anchor="start">TCP socket</text><text x="32" y="556" class="ts" text-anchor="start">broker is the</text><text x="32" y="572" class="ts" text-anchor="start">authority</text></g>
+<g class="bx  hit" data-node="ingest" tabindex="0" role="button" aria-label="Ingestion services: show details">
+<rect x="214" y="250" width="232" height="180"/><text x="226" y="272" class="tt" text-anchor="start">Ingestion services</text><text x="226" y="290" class="ts" text-anchor="start">src/services/firstrate, crypto, fx</text><text x="226" y="306" class="ts" text-anchor="start">src/services/ibkr_client.py</text><text x="226" y="322" class="ts" text-anchor="start">stream 250k-row chunks</text><text x="226" y="338" class="ts" text-anchor="start">stamp bars at the close</text><text x="226" y="354" class="ts" text-anchor="start">verify from Parquet footers</text></g>
+<g class="bx  hit" data-node="live" tabindex="0" role="button" aria-label="Live / paper host: show details">
+<rect x="214" y="462" width="232" height="160"/><text x="226" y="484" class="tt" text-anchor="start">Live / paper host</text><text x="226" y="502" class="ts" text-anchor="start">src/core/live_*.py (36 files)</text><text x="226" y="518" class="ts" text-anchor="start">two-layer safety gate</text><text x="226" y="534" class="ts" text-anchor="start">reconcile, then trade</text><text x="226" y="550" class="ts" text-anchor="start">no resubmission</text><text x="226" y="566" class="ts" text-anchor="start">one process per session</text></g>
+<g class="bx st hit" data-node="parquet" tabindex="0" role="button" aria-label="Parquet catalogs: show details">
+<rect x="514" y="270" width="222" height="96"/><text x="526" y="292" class="tt" text-anchor="start">Parquet catalogs</text><text x="526" y="310" class="ts" text-anchor="start">market data, source of truth</text><text x="526" y="326" class="ts" text-anchor="start">one dataset per named catalog</text></g>
+<g class="bx st hit" data-node="pg" tabindex="0" role="button" aria-label="PostgreSQL 16: show details">
+<rect x="514" y="386" width="222" height="120"/><text x="526" y="408" class="tt" text-anchor="start">PostgreSQL 16</text><text x="526" y="426" class="ts" text-anchor="start">19 tables, 31 migrations</text><text x="526" y="442" class="ts" text-anchor="start">runs, trades, sessions,</text><text x="526" y="458" class="ts" text-anchor="start">studies, regimes, coverage</text></g>
+<g class="bx st hit" data-node="redis" tabindex="0" role="button" aria-label="Redis 7: show details">
+<rect x="514" y="526" width="222" height="96"/><text x="526" y="548" class="tt" text-anchor="start">Redis 7</text><text x="526" y="566" class="ts" text-anchor="start">Nautilus cache per session</text><text x="526" y="582" class="ts" text-anchor="start">disposable: IBKR wins</text></g>
+<g class="bx">
+<rect x="814" y="300" width="332" height="322"/></g>
+<g class="bx  hit" data-node="orch" tabindex="0" role="button" aria-label="BacktestOrchestrator: show details">
+<rect x="826" y="312" width="308" height="62"/><text x="838" y="334" class="tt" text-anchor="start">BacktestOrchestrator</text><text x="838" y="352" class="ts" text-anchor="start">provenance, run, extract, persist</text></g>
+<g class="bx  hit" data-node="engine" tabindex="0" role="button" aria-label="Nautilus BacktestEngine: show details">
+<rect x="826" y="382" width="308" height="62"/><text x="838" y="404" class="tt" text-anchor="start">Nautilus BacktestEngine</text><text x="838" y="422" class="ts" text-anchor="start">single use, matching + accounts</text></g>
+<g class="bx  hit" data-node="fill" tabindex="0" role="button" aria-label="Fill model: show details">
+<rect x="826" y="452" width="150" height="72"/><text x="838" y="474" class="tt" text-anchor="start">Fill model</text><text x="838" y="492" class="ts" text-anchor="start">default or</text><text x="838" y="508" class="ts" text-anchor="start">gap_aware</text></g>
+<g class="bx  hit" data-node="gate" tabindex="0" role="button" aria-label="Margin gate: show details">
+<rect x="984" y="452" width="150" height="72"/><text x="996" y="474" class="tt" text-anchor="start">Margin gate</text><text x="996" y="492" class="ts" text-anchor="start">futures, FX,</text><text x="996" y="508" class="ts" text-anchor="start">spot crypto</text></g>
+<g class="bx  hit" data-node="extract" tabindex="0" role="button" aria-label="Results extractor: show details">
+<rect x="826" y="532" width="308" height="78"/><text x="838" y="554" class="tt" text-anchor="start">Results extractor</text><text x="838" y="572" class="ts" text-anchor="start">metrics, daily equity,</text><text x="838" y="588" class="ts" text-anchor="start">random-entry baseline</text></g>
+<g class="bx  hit" data-node="registry" tabindex="0" role="button" aria-label="@register_strategy: show details">
+<rect x="214" y="716" width="250" height="66"/><text x="226" y="738" class="tt" text-anchor="start">@register_strategy</text><text x="226" y="756" class="ts" text-anchor="start">StrategyRegistry.discover()</text></g>
+<g class="bx  hit" data-node="builtin" tabindex="0" role="button" aria-label="Built-in examples: show details">
+<rect x="500" y="716" width="250" height="66"/><text x="512" y="738" class="tt" text-anchor="start">Built-in examples</text><text x="512" y="756" class="ts" text-anchor="start">src/core/strategies/*.py</text></g>
+<g class="bx red hit" data-node="custom" tabindex="0" role="button" aria-label="Private submodule (opaque): show details">
+<rect x="814" y="716" width="332" height="66"/><text x="826" y="738" class="tt" text-anchor="start">Private submodule (opaque)</text><text x="826" y="756" class="ts" text-anchor="start">src/core/strategies/custom</text></g>
+<path class="ln " d="M500 749 L468 749" marker-end="url(#ah)"/>
+<path class="ln " d="M814 768 L782 768 L782 790 L440 790 L440 786" marker-end="url(#ah)"/></svg></div>
+<div id="detail" class="detail" aria-live="polite">
+<p>Select a box to see what it does and where its code lives.</p></div>
+<figcaption>Arrows point the way data or control moves. The red outline is the plugin boundary. The MCP server also reads PostgreSQL directly; that line is left out.</figcaption></figure>
+<h3>Why it is split this way</h3>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Separation</th><th scope="col">Reason</th><th scope="col">Cost</th></tr></thead>
+<tbody>
+<tr><th scope="row">Core has no web or CLI imports; hosts plug in through ports</th><td>The same runner logic can be tested with doubles, and database writers are swappable</td><td>More files: the live host alone is 36 modules</td></tr>
+<tr><th scope="row">Three interfaces, one orchestrator</th><td>A run means the same thing wherever it starts</td><td><b class="tag gap">gap</b> They expose different options. The web form and CLI flags cannot choose a fill model</td></tr>
+<tr><th scope="row">One process per live session</th><td>A crash or leak ends one session, not all of them</td><td>Status has to travel through the database</td></tr>
+<tr><th scope="row">A new process per research job</th><td>Clean engine state, true cancel, memory returned</td><td>Start-up time on each job</td></tr>
+<tr><th scope="row">Private strategies in a submodule</th><td>Public engine, private ideas</td><td>Two commits to track, so both are stamped on every run</td></tr></tbody></table></div>
+<details><summary>Code size by package</summary>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Package</th><th scope="col">Files</th><th scope="col">Lines</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>src/core</code></th><td>102</td><td>32,289 (live_*: 15,885)</td></tr>
+<tr><th scope="row"><code>src/services</code></th><td>101</td><td>23,196</td></tr>
+<tr><th scope="row"><code>src/mcp_server</code></th><td>85</td><td>13,727</td></tr>
+<tr><th scope="row"><code>src/cli</code></th><td>32</td><td>8,595</td></tr>
+<tr><th scope="row"><code>src/api</code></th><td>33</td><td>6,059</td></tr>
+<tr><th scope="row"><code>src/db</code></th><td>31</td><td>5,696</td></tr>
+<tr><th scope="row"><code>src/models</code></th><td>18</td><td>4,241</td></tr>
+<tr><th scope="row"><code>src/utils</code></th><td>8</td><td>1,560</td></tr></tbody></table></div>
+<p>The private submodule is not counted.</p></details></section>
+<section id="flows" role="tabpanel" aria-labelledby="t-flows" tabindex="-1">
+<h2><span class="no">5</span>End-to-end flows</h2>
+<p class="lead">Step through each flow, or click a step in the list.</p>
+<div class="sub" role="tablist" aria-label="Flows"><button role="tab" data-flow="fa" aria-selected="true">A. Ingestion</button><button role="tab" data-flow="fb" aria-selected="false">B. Backtest</button><button role="tab" data-flow="fc" aria-selected="false">C. Paper trading</button></div>
+<div class="flow" id="fa">
+<h3>A. Vendor file to verified Parquet</h3>
+<figure>
+<div class="figh"><b>Fig 3</b> Ingestion</div>
+<div class="seq" id="seq-a">
+<div class="ctl"><button data-act="prev">← Back</button><button data-act="next">Next step →</button><button data-act="all">Show all</button><span class="pos" aria-live="polite">10 steps</span></div>
+<div class="scroll" tabindex="0" role="group" aria-label="Ingestion sequence from source file to verified Parquet (scrolls sideways on narrow screens)">
+<svg class="" viewBox="0 0 1032 546" style="min-width:1032px;max-width:1155px" role="img" aria-label="Ingestion sequence from source file to verified Parquet">
+<line class="life" x1="74" y1="58" x2="74" y2="538"/>
+<line class="life" x1="246" y1="58" x2="246" y2="538"/>
+<line class="life" x1="418" y1="58" x2="418" y2="538"/>
+<line class="life" x1="590" y1="58" x2="590" y2="538"/>
+<line class="life" x1="762" y1="58" x2="762" y2="538"/>
+<line class="life" x1="934" y1="58" x2="934" y2="538"/>
+<rect class="band" x="6" y="269" width="1020" height="142"/><text x="14" y="284" class="tb" text-anchor="start">LOOP: each chunk</text>
+<g class="bx head">
+<rect x="6" y="8" width="136" height="48"/><text x="74" y="29" class="tt" text-anchor="middle">Operator</text><text x="74" y="46" class="ts" text-anchor="middle">CLI</text></g>
+<g class="bx head">
+<rect x="178" y="8" width="136" height="48"/><text x="246" y="29" class="tt" text-anchor="middle">Source</text><text x="246" y="46" class="ts" text-anchor="middle">files or REST</text></g>
+<g class="bx head">
+<rect x="350" y="8" width="136" height="48"/><text x="418" y="29" class="tt" text-anchor="middle">Importer</text><text x="418" y="46" class="ts" text-anchor="middle">src/services</text></g>
+<g class="bx head">
+<rect x="522" y="8" width="136" height="48"/><text x="590" y="29" class="tt" text-anchor="middle">Venue resolver</text><text x="590" y="46" class="ts" text-anchor="middle">FMP, IBKR</text></g>
+<g class="bx head">
+<rect x="694" y="8" width="136" height="48"/><text x="762" y="29" class="tt" text-anchor="middle">Parquet</text><text x="762" y="46" class="ts" text-anchor="middle">named catalog</text></g>
+<g class="bx head">
+<rect x="866" y="8" width="136" height="48"/><text x="934" y="29" class="tt" text-anchor="middle">PostgreSQL</text><text x="934" y="46" class="ts" text-anchor="middle">coverage</text></g>
+<g class="st " data-step="1">
+<path class="ln" d="M74 99 H416" marker-end="url(#ah)"/><text x="246" y="93" class="tl" text-anchor="middle">import a ticker or a folder</text>
+<circle class="num" cx="74" cy="99" r="10"/><text x="74" y="103" class="tn" text-anchor="middle">1</text></g>
+<g class="st " data-step="2">
+<path class="ln" d="M418 136 H932" marker-end="url(#ah)"/><text x="676" y="130" class="tl" text-anchor="middle">new, reimport or skip?</text>
+<circle class="num" cx="418" cy="136" r="10"/><text x="418" y="140" class="tn" text-anchor="middle">2</text></g>
+<g class="st " data-step="3">
+<path class="ln" d="M418 173 H588" marker-end="url(#ah)"/><text x="504" y="167" class="tl" text-anchor="middle">which venue?</text>
+<circle class="num" cx="418" cy="173" r="10"/><text x="418" y="177" class="tn" text-anchor="middle">3</text></g>
+<g class="st " data-step="4">
+<path class="ln" d="M418 225 h26 v16 h-22" marker-end="url(#ah)"/><text x="434" y="205" class="tl" text-anchor="start">no venue: skip the</text><text x="434" y="220" class="tl" text-anchor="start">ticker</text>
+<circle class="num" cx="418" cy="225" r="10"/><text x="418" y="229" class="tn" text-anchor="middle">4</text></g>
+<g class="st " data-step="5">
+<path class="ln" d="M246 298 H416" marker-end="url(#ah)"/><text x="332" y="292" class="tl" text-anchor="middle">next 250k rows</text>
+<circle class="num" cx="246" cy="298" r="10"/><text x="246" y="302" class="tn" text-anchor="middle">5</text></g>
+<g class="st " data-step="6">
+<path class="ln" d="M418 350 h26 v16 h-22" marker-end="url(#ah)"/><text x="434" y="330" class="tl" text-anchor="start">check OHLC, stamp at</text><text x="434" y="345" class="tl" text-anchor="start">the close</text>
+<circle class="num" cx="418" cy="350" r="10"/><text x="418" y="354" class="tn" text-anchor="middle">6</text></g>
+<g class="st " data-step="7">
+<path class="ln" d="M418 397 H760" marker-end="url(#ah)"/><text x="590" y="391" class="tl" text-anchor="middle">write one part, marker on</text>
+<circle class="num" cx="418" cy="397" r="10"/><text x="418" y="401" class="tn" text-anchor="middle">7</text></g>
+<g class="st ret" data-step="8">
+<path class="ln" d="M762 442 H420" marker-end="url(#ah)"/><text x="590" y="436" class="tl" text-anchor="middle">footer row counts + sampled bars</text>
+<circle class="num" cx="762" cy="442" r="10"/><text x="762" y="446" class="tn" text-anchor="middle">8</text></g>
+<g class="st " data-step="9">
+<path class="ln" d="M418 479 H932" marker-end="url(#ah)"/><text x="676" y="473" class="tl" text-anchor="middle">save coverage and bar counts</text>
+<circle class="num" cx="418" cy="479" r="10"/><text x="418" y="483" class="tn" text-anchor="middle">9</text></g>
+<g class="st " data-step="10">
+<path class="ln" d="M418 516 H760" marker-end="url(#ah)"/><text x="590" y="510" class="tl" text-anchor="middle">remove the marker</text>
+<circle class="num" cx="418" cy="516" r="10"/><text x="418" y="520" class="tn" text-anchor="middle">10</text></g></svg></div>
+<ol class="steps">
+<li data-step="1" tabindex="0"><b>import a ticker or a folder.</b> Large jobs go through <code>scripts/import-unit.sh</code>, a systemd unit capped at 2 GiB with no swap.</li>
+<li data-step="2" tabindex="0"><b>new, reimport or skip?</b> Coverage metadata decides. A complete series exits here, so a re-run is cheap.</li>
+<li data-step="3" tabindex="0"><b>which venue?</b> Cache first. Manual overrides and exclusions come from two CSV files.</li>
+<li data-step="4" tabindex="0"><b>no venue: skip the ticker.</b> The venue is part of the instrument id and the folder path, so it must be known before any bar is read.</li>
+<li data-step="5" tabindex="0"><b>next 250k rows.</b> One chunk in memory at a time, roughly 150 MB over a 200 MB baseline.</li>
+<li data-step="6" tabindex="0"><b>check OHLC, stamp at the close.</b> Vendor bars carry the start time. They are shifted once, ET to UTC, so <code>ts_event = ts_init = bar close</code>. This is the first defence against look-ahead.</li>
+<li data-step="7" tabindex="0"><b>write one part, marker on.</b> <code>.import-incomplete</code> is touched before old parts are replaced.</li>
+<li data-step="8" tabindex="0"><b>footer row counts + sampled bars.</b> Verification reads Parquet footers and about 12 bars, not the whole series.</li>
+<li data-step="9" tabindex="0"><b>save coverage and bar counts.</b> Upsert into <code>catalog_instruments</code>. If this fails, the marker stays.</li>
+<li data-step="10" tabindex="0"><b>remove the marker.</b> Only now does the series count as complete.</li></ol></div>
+<figcaption>A crash at any point leaves the marker in place, so the next run re-imports the series instead of trusting it.</figcaption></figure></div>
+<div class="flow" id="fb">
+<h3>B. Request to stored, repeatable run</h3>
+<figure>
+<div class="figh"><b>Fig 4</b> Deterministic backtest</div>
+<div class="seq" id="seq-b">
+<div class="ctl"><button data-act="prev">← Back</button><button data-act="next">Next step →</button><button data-act="all">Show all</button><span class="pos" aria-live="polite">13 steps</span></div>
+<div class="scroll" tabindex="0" role="group" aria-label="Backtest sequence from request to stored run (scrolls sideways on narrow screens)">
+<svg class="" viewBox="0 0 1084 687" style="min-width:1084px;max-width:1214px" role="img" aria-label="Backtest sequence from request to stored run">
+<line class="life" x1="74" y1="58" x2="74" y2="679"/>
+<line class="life" x1="226" y1="58" x2="226" y2="679"/>
+<line class="life" x1="378" y1="58" x2="378" y2="679"/>
+<line class="life" x1="530" y1="58" x2="530" y2="679"/>
+<line class="life" x1="682" y1="58" x2="682" y2="679"/>
+<line class="life" x1="834" y1="58" x2="834" y2="679"/>
+<line class="life" x1="986" y1="58" x2="986" y2="679"/>
+<rect class="band" x="6" y="284" width="1072" height="253"/><text x="14" y="299" class="tb" text-anchor="start">LOOP: each bar, in timestamp order</text>
+<g class="bx head">
+<rect x="6" y="8" width="136" height="48"/><text x="74" y="29" class="tt" text-anchor="middle">Caller</text><text x="74" y="46" class="ts" text-anchor="middle">CLI, web, worker</text></g>
+<g class="bx head">
+<rect x="158" y="8" width="136" height="48"/><text x="226" y="29" class="tt" text-anchor="middle">Loader</text><text x="226" y="46" class="ts" text-anchor="middle">backtest_loader</text></g>
+<g class="bx head">
+<rect x="310" y="8" width="136" height="48"/><text x="378" y="29" class="tt" text-anchor="middle">Orchestrator</text><text x="378" y="46" class="ts" text-anchor="middle">one per run</text></g>
+<g class="bx head">
+<rect x="462" y="8" width="136" height="48"/><text x="530" y="29" class="tt" text-anchor="middle">Engine</text><text x="530" y="46" class="ts" text-anchor="middle">matching + fills</text></g>
+<g class="bx head">
+<rect x="614" y="8" width="136" height="48"/><text x="682" y="29" class="tt" text-anchor="middle">Margin gate</text><text x="682" y="46" class="ts" text-anchor="middle">not for equities</text></g>
+<g class="bx head">
+<rect x="766" y="8" width="136" height="48"/><text x="834" y="29" class="tt" text-anchor="middle">Strategy</text><text x="834" y="46" class="ts" text-anchor="middle">plugin</text></g>
+<g class="bx head">
+<rect x="918" y="8" width="136" height="48"/><text x="986" y="29" class="tt" text-anchor="middle">PostgreSQL</text><text x="986" y="46" class="ts" text-anchor="middle">results</text></g>
+<g class="st " data-step="1">
+<path class="ln" d="M74 114 H224" marker-end="url(#ah)"/><text x="150" y="93" class="tl" text-anchor="middle">load bars for the</text><text x="150" y="108" class="tl" text-anchor="middle">request</text>
+<circle class="num" cx="74" cy="114" r="10"/><text x="74" y="118" class="tn" text-anchor="middle">1</text></g>
+<g class="st " data-step="2">
+<path class="ln" d="M74 151 H376" marker-end="url(#ah)"/><text x="226" y="145" class="tl" text-anchor="middle">execute(request, bars)</text>
+<circle class="num" cx="74" cy="151" r="10"/><text x="74" y="155" class="tn" text-anchor="middle">2</text></g>
+<g class="st " data-step="3">
+<path class="ln" d="M378 188 h26 v16 h-22" marker-end="url(#ah)"/><text x="394" y="183" class="tl" text-anchor="start">stamp provenance</text>
+<circle class="num" cx="378" cy="188" r="10"/><text x="378" y="192" class="tn" text-anchor="middle">3</text></g>
+<g class="st " data-step="4">
+<path class="ln" d="M378 250 H528" marker-end="url(#ah)"/><text x="454" y="229" class="tl" text-anchor="middle">new engine, venue,</text><text x="454" y="244" class="tl" text-anchor="middle">fees, fill model</text>
+<circle class="num" cx="378" cy="250" r="10"/><text x="378" y="254" class="tn" text-anchor="middle">4</text></g>
+<g class="st " data-step="5">
+<path class="ln" d="M530 313 H832" marker-end="url(#ah)"/><text x="682" y="307" class="tl" text-anchor="middle">on_bar(T), at T&#x27;s close</text>
+<circle class="num" cx="530" cy="313" r="10"/><text x="530" y="317" class="tn" text-anchor="middle">5</text></g>
+<g class="st " data-step="6">
+<path class="ln" d="M834 350 H684" marker-end="url(#ah)"/><text x="758" y="344" class="tl" text-anchor="middle">submit order</text>
+<circle class="num" cx="834" cy="350" r="10"/><text x="834" y="354" class="tn" text-anchor="middle">6</text></g>
+<g class="st ret" data-step="7">
+<path class="ln" d="M682 402 H832" marker-end="url(#ah)"/><text x="758" y="381" class="tl" text-anchor="middle">denied: not enough</text><text x="758" y="396" class="tl" text-anchor="middle">margin</text>
+<circle class="num" cx="682" cy="402" r="10"/><text x="682" y="406" class="tn" text-anchor="middle">7</text></g>
+<g class="st " data-step="8">
+<path class="ln" d="M682 439 H532" marker-end="url(#ah)"/><text x="606" y="433" class="tl" text-anchor="middle">accepted</text>
+<circle class="num" cx="682" cy="439" r="10"/><text x="682" y="443" class="tn" text-anchor="middle">8</text></g>
+<g class="st " data-step="9">
+<path class="ln" d="M530 476 h26 v16 h-22" marker-end="url(#ah)"/><text x="546" y="471" class="tl" text-anchor="start">fill the order</text>
+<circle class="num" cx="530" cy="476" r="10"/><text x="530" y="480" class="tn" text-anchor="middle">9</text></g>
+<g class="st ret" data-step="10">
+<path class="ln" d="M530 523 H832" marker-end="url(#ah)"/><text x="682" y="517" class="tl" text-anchor="middle">fill and position events</text>
+<circle class="num" cx="530" cy="523" r="10"/><text x="530" y="527" class="tn" text-anchor="middle">10</text></g>
+<g class="st ret" data-step="11">
+<path class="ln" d="M530 583 H380" marker-end="url(#ah)"/><text x="454" y="562" class="tl" text-anchor="middle">account, orders,</text><text x="454" y="577" class="tl" text-anchor="middle">positions</text>
+<circle class="num" cx="530" cy="583" r="10"/><text x="530" y="587" class="tn" text-anchor="middle">11</text></g>
+<g class="st " data-step="12">
+<path class="ln" d="M378 620 H984" marker-end="url(#ah)"/><text x="682" y="614" class="tl" text-anchor="middle">save run, metrics, curve, trades</text>
+<circle class="num" cx="378" cy="620" r="10"/><text x="378" y="624" class="tn" text-anchor="middle">12</text></g>
+<g class="st ret" data-step="13">
+<path class="ln" d="M378 657 H76" marker-end="url(#ah)"/><text x="226" y="651" class="tl" text-anchor="middle">run_id</text>
+<circle class="num" cx="378" cy="657" r="10"/><text x="378" y="661" class="tn" text-anchor="middle">13</text></g></svg></div>
+<ol class="steps">
+<li data-step="1" tabindex="0"><b>load bars for the request.</b> <code>BacktestRequest</code> carries the symbol, dates, fill model and <code>fill_seed</code> (42 by default). The loader reads Parquet, checks the venue and builds the instrument for its asset class.</li>
+<li data-step="2" tabindex="0"><b>execute(request, bars).</b> The web server calls this on its event loop; the MCP worker calls it in a child process.</li>
+<li data-step="3" tabindex="0"><b>stamp provenance.</b> Git commit, dirty flag, submodule commit and <code>config_hash</code>. The hash names the catalog but does not fingerprint its data.</li>
+<li data-step="4" tabindex="0"><b>new engine, venue, fees, fill model.</b> Engines are single use. Commission and margin rules depend on the asset class.</li>
+<li data-step="5" tabindex="0"><b>on_bar(T), at T&#x27;s close.</b> The strategy cannot see T before it has closed.</li>
+<li data-step="6" tabindex="0"><b>submit order.</b> The gate wraps <code>RiskEngine.execute</code> on the in-process message bus.</li>
+<li data-step="7" tabindex="0"><b>denied: not enough margin.</b> Futures use dollars per contract, FX 3% of notional, spot crypto 100% and no shorts.</li>
+<li data-step="8" tabindex="0"><b>accepted.</b> On equity runs orders go straight through, because no gate is installed.</li>
+<li data-step="9" tabindex="0"><b>fill the order.</b> <code>default</code>: a market order fills at T's close, and a gapped stop at its trigger. <code>gap_aware</code>: gapped stops fill at the open, and orders tagged for the next open fill at T+1's open.</li>
+<li data-step="10" tabindex="0"><b>fill and position events.</b> Commissions and any slippage drag are booked here.</li>
+<li data-step="11" tabindex="0"><b>account, orders, positions.</b> Then mark-to-market daily equity, statistics and a random-entry baseline.</li>
+<li data-step="12" tabindex="0"><b>save run, metrics, curve, trades.</b> One transaction, with savepoints for trades and baselines. Failed runs are saved too.</li>
+<li data-step="13" tabindex="0"><b>run_id.</b> Returned even if the save failed. The MCP worker checks that the row exists; the web page redirects regardless.</li></ol></div></figure>
+<figure>
+<div class="figh"><b>Fig 5</b> What the fill model changes (illustrative prices)</div>
+<div class="scroll" tabindex="0" role="group" aria-label="Illustrative overnight gap: default model fills a stop at 97, gap aware fills at the open of 94 (scrolls sideways on narrow screens)">
+<svg class="" viewBox="0 0 760 234" style="min-width:700px;max-width:851px" role="img" aria-label="Illustrative overnight gap: default model fills a stop at 97, gap aware fills at the open of 94">
+<line class="grid" x1="60" x2="640" y1="188" y2="188"/><text x="50" y="192" class="ts" text-anchor="end">92</text>
+<line class="grid" x1="60" x2="640" y1="136" y2="136"/><text x="50" y="140" class="ts" text-anchor="end">96</text>
+<line class="grid" x1="60" x2="640" y1="84" y2="84"/><text x="50" y="88" class="ts" text-anchor="end">100</text>
+<line class="grid" x1="60" x2="640" y1="32" y2="32"/><text x="50" y="36" class="ts" text-anchor="end">104</text>
+<line class="wick" x1="130" x2="130" y1="32" y2="90.5"/>
+<rect class="cd up" x="115" width="30" y="45" height="26"/><text x="130" y="222" class="ts" text-anchor="middle">bar T−1</text>
+<line class="wick" x1="260" x2="260" y1="25.5" y2="97"/>
+<rect class="cd dn" x="245" width="30" y="45" height="39"/><text x="260" y="222" class="ts" text-anchor="middle">bar T</text>
+<line class="wick" x1="420" x2="420" y1="142.5" y2="194.5"/>
+<rect class="cd dn" x="405" width="30" y="162" height="13"/><text x="420" y="222" class="ts" text-anchor="middle">bar T+1</text>
+<line class="ref" x1="60" x2="640" y1="123" y2="123"/><text x="66" y="117" class="tl" text-anchor="start">resting stop at 97</text>
+<circle class="dot a" cx="420" cy="123" r="6"/><text x="452" y="117" class="tl" text-anchor="start">default: filled at 97, a price that never traded</text>
+<circle class="dot b" cx="420" cy="162" r="6"/><text x="452" y="166" class="tl" text-anchor="start">gap_aware: filled at 94, the open</text></svg></div>
+<figcaption>The market closes at 100 and opens at 94, through a stop at 97. The default model books the loss at 97. <code>gap_aware</code> books it at 94. The difference is overnight risk that the default run hides.</figcaption></figure>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Situation</th><th scope="col"><code>default</code></th><th scope="col"><code>gap_aware</code></th></tr></thead>
+<tbody>
+<tr><th scope="row">Market order sent on bar T</th><td>T’s close</td><td>T’s close, or T+1’s open if tagged <code>NEXT_OPEN</code></td></tr>
+<tr><th scope="row">Stop, price gaps through it</th><td>Trigger price</td><td>The open</td></tr>
+<tr><th scope="row">Limit, already marketable at the open</th><td>Limit price</td><td>The open</td></tr>
+<tr><th scope="row">Position still open at the end</th><td>Stays open unless the strategy closes it</td><td><code>RUN_END</code> tag closes at the last close</td></tr>
+<tr><th scope="row">Several instruments</th><td>No extra rule</td><td>Bar timestamps must line up</td></tr>
+<tr><th scope="row">Where you can choose it</th><td>Everywhere, always the default</td><td>YAML config or MCP only</td></tr></tbody></table></div></div>
+<div class="flow" id="fc">
+<h3>C. Session start to steady state</h3>
+<figure>
+<div class="figh"><b>Fig 6</b> Paper session, order placement and reconciliation</div>
+<div class="seq" id="seq-c">
+<div class="ctl"><button data-act="prev">← Back</button><button data-act="next">Next step →</button><button data-act="all">Show all</button><span class="pos" aria-live="polite">17 steps</span></div>
+<div class="scroll" tabindex="0" role="group" aria-label="Live paper session sequence from start to steady state (scrolls sideways on narrow screens)">
+<svg class="" viewBox="0 0 1084 839" style="min-width:1084px;max-width:1214px" role="img" aria-label="Live paper session sequence from start to steady state">
+<line class="life" x1="74" y1="58" x2="74" y2="831"/>
+<line class="life" x1="226" y1="58" x2="226" y2="831"/>
+<line class="life" x1="378" y1="58" x2="378" y2="831"/>
+<line class="life" x1="530" y1="58" x2="530" y2="831"/>
+<line class="life" x1="682" y1="58" x2="682" y2="831"/>
+<line class="life" x1="834" y1="58" x2="834" y2="831"/>
+<line class="life" x1="986" y1="58" x2="986" y2="831"/>
+<rect class="band" x="6" y="417" width="1072" height="290"/><text x="14" y="432" class="tb" text-anchor="start">LOOP: each bar</text>
+<rect class="band" x="6" y="735" width="1072" height="80"/><text x="14" y="750" class="tb" text-anchor="start">LOOP: timer</text>
+<g class="bx head">
+<rect x="6" y="8" width="136" height="48"/><text x="74" y="29" class="tt" text-anchor="middle">Operator</text><text x="74" y="46" class="ts" text-anchor="middle">CLI</text></g>
+<g class="bx head">
+<rect x="158" y="8" width="136" height="48"/><text x="226" y="29" class="tt" text-anchor="middle">PostgreSQL</text><text x="226" y="46" class="ts" text-anchor="middle">session row</text></g>
+<g class="bx head">
+<rect x="310" y="8" width="136" height="48"/><text x="378" y="29" class="tt" text-anchor="middle">Session host</text><text x="378" y="46" class="ts" text-anchor="middle">live_*</text></g>
+<g class="bx head">
+<rect x="462" y="8" width="136" height="48"/><text x="530" y="29" class="tt" text-anchor="middle">Strategy</text><text x="530" y="46" class="ts" text-anchor="middle">same class</text></g>
+<g class="bx head">
+<rect x="614" y="8" width="136" height="48"/><text x="682" y="29" class="tt" text-anchor="middle">Order path</text><text x="682" y="46" class="ts" text-anchor="middle">permit checks</text></g>
+<g class="bx head">
+<rect x="766" y="8" width="136" height="48"/><text x="834" y="29" class="tt" text-anchor="middle">Redis</text><text x="834" y="46" class="ts" text-anchor="middle">Nautilus cache</text></g>
+<g class="bx head">
+<rect x="918" y="8" width="136" height="48"/><text x="986" y="29" class="tt" text-anchor="middle">IB Gateway</text><text x="986" y="46" class="ts" text-anchor="middle">TCP</text></g>
+<g class="st " data-step="1">
+<path class="ln" d="M74 99 H376" marker-end="url(#ah)"/><text x="226" y="93" class="tl" text-anchor="middle">live start &lt;session&gt;</text>
+<circle class="num" cx="74" cy="99" r="10"/><text x="74" y="103" class="tn" text-anchor="middle">1</text></g>
+<g class="st " data-step="2">
+<path class="ln" d="M378 151 H228" marker-end="url(#ah)"/><text x="302" y="130" class="tl" text-anchor="middle">claim the row,</text><text x="302" y="145" class="tl" text-anchor="middle">epoch + 1</text>
+<circle class="num" cx="378" cy="151" r="10"/><text x="378" y="155" class="tn" text-anchor="middle">2</text></g>
+<g class="st " data-step="3">
+<path class="ln" d="M378 188 h26 v16 h-22" marker-end="url(#ah)"/><text x="394" y="183" class="tl" text-anchor="start">static gate</text>
+<circle class="num" cx="378" cy="188" r="10"/><text x="378" y="192" class="tn" text-anchor="middle">3</text></g>
+<g class="st " data-step="4">
+<path class="ln" d="M378 235 H832" marker-end="url(#ah)"/><text x="606" y="229" class="tl" text-anchor="middle">reachable within 2 s?</text>
+<circle class="num" cx="378" cy="235" r="10"/><text x="378" y="239" class="tn" text-anchor="middle">4</text></g>
+<g class="st " data-step="5">
+<path class="ln" d="M378 272 H984" marker-end="url(#ah)"/><text x="682" y="266" class="tl" text-anchor="middle">connect one socket</text>
+<circle class="num" cx="378" cy="272" r="10"/><text x="378" y="276" class="tn" text-anchor="middle">5</text></g>
+<g class="st ret" data-step="6">
+<path class="ln" d="M986 309 H380" marker-end="url(#ah)"/><text x="682" y="303" class="tl" text-anchor="middle">accounts reported by the gateway</text>
+<circle class="num" cx="986" cy="309" r="10"/><text x="986" y="313" class="tn" text-anchor="middle">6</text></g>
+<g class="st ret" data-step="7">
+<path class="ln" d="M986 346 H380" marker-end="url(#ah)"/><text x="682" y="340" class="tl" text-anchor="middle">positions and open orders</text>
+<circle class="num" cx="986" cy="346" r="10"/><text x="986" y="350" class="tn" text-anchor="middle">7</text></g>
+<g class="st " data-step="8">
+<path class="ln" d="M378 383 H984" marker-end="url(#ah)"/><text x="682" y="377" class="tl" text-anchor="middle">warm up, then subscribe</text>
+<circle class="num" cx="378" cy="383" r="10"/><text x="378" y="387" class="tn" text-anchor="middle">8</text></g>
+<g class="st " data-step="9">
+<path class="ln" d="M986 446 H532" marker-end="url(#ah)"/><text x="758" y="440" class="tl" text-anchor="middle">bar closes</text>
+<circle class="num" cx="986" cy="446" r="10"/><text x="986" y="450" class="tn" text-anchor="middle">9</text></g>
+<g class="st " data-step="10">
+<path class="ln" d="M530 483 H680" marker-end="url(#ah)"/><text x="606" y="477" class="tl" text-anchor="middle">submit order</text>
+<circle class="num" cx="530" cy="483" r="10"/><text x="530" y="487" class="tn" text-anchor="middle">10</text></g>
+<g class="st " data-step="11">
+<path class="ln" d="M682 535 h26 v16 h-22" marker-end="url(#ah)"/><text x="698" y="515" class="tl" text-anchor="start">connected, fresh</text><text x="698" y="530" class="tl" text-anchor="start">and not late?</text>
+<circle class="num" cx="682" cy="535" r="10"/><text x="682" y="539" class="tn" text-anchor="middle">11</text></g>
+<g class="st " data-step="12">
+<path class="ln" d="M682 582 H984" marker-end="url(#ah)"/><text x="834" y="576" class="tl" text-anchor="middle">place order, once</text>
+<circle class="num" cx="682" cy="582" r="10"/><text x="682" y="586" class="tn" text-anchor="middle">12</text></g>
+<g class="st ret" data-step="13">
+<path class="ln" d="M986 619 H380" marker-end="url(#ah)"/><text x="682" y="613" class="tl" text-anchor="middle">accepted, rejected or filled</text>
+<circle class="num" cx="986" cy="619" r="10"/><text x="986" y="623" class="tn" text-anchor="middle">13</text></g>
+<g class="st " data-step="14">
+<path class="ln" d="M378 656 H832" marker-end="url(#ah)"/><text x="606" y="650" class="tl" text-anchor="middle">order, fill, position</text>
+<circle class="num" cx="378" cy="656" r="10"/><text x="378" y="660" class="tn" text-anchor="middle">14</text></g>
+<g class="st " data-step="15">
+<path class="ln" d="M378 693 H228" marker-end="url(#ah)"/><text x="302" y="687" class="tl" text-anchor="middle">closed trade</text>
+<circle class="num" cx="378" cy="693" r="10"/><text x="378" y="697" class="tn" text-anchor="middle">15</text></g>
+<g class="st " data-step="16">
+<path class="ln" d="M378 764 H228" marker-end="url(#ah)"/><text x="302" y="758" class="tl" text-anchor="middle">heartbeat (30 s)</text>
+<circle class="num" cx="378" cy="764" r="10"/><text x="378" y="768" class="tn" text-anchor="middle">16</text></g>
+<g class="st " data-step="17">
+<path class="ln" d="M378 801 H984" marker-end="url(#ah)"/><text x="682" y="795" class="tl" text-anchor="middle">re-check positions (60 s)</text>
+<circle class="num" cx="378" cy="801" r="10"/><text x="378" y="805" class="tn" text-anchor="middle">17</text></g></svg></div>
+<ol class="steps">
+<li data-step="1" tabindex="0"><b>live start &lt;session&gt;.</b> One process per session, run in the foreground.</li>
+<li data-step="2" tabindex="0"><b>claim the row, epoch + 1.</b> A row lock moves the session to running. <code>owner_epoch</code> fences later writes, so a replaced process cannot record trades.</li>
+<li data-step="3" tabindex="0"><b>static gate.</b> Paper mode, port and account prefix, checked before any connection. Refusal exits with code 3.</li>
+<li data-step="4" tabindex="0"><b>reachable within 2 s?</b> Without this check an unreachable Redis would hang the node forever.</li>
+<li data-step="5" tabindex="0"><b>connect one socket.</b> Data and execution share client id 10.</li>
+<li data-step="6" tabindex="0"><b>accounts reported by the gateway.</b> The second gate: every account the gateway actually reports must be a paper account.</li>
+<li data-step="7" tabindex="0"><b>positions and open orders.</b> The broker is authoritative. The cache is corrected towards it, and a strategy whose position the broker does not cover is not started.</li>
+<li data-step="8" tabindex="0"><b>warm up, then subscribe.</b> History fills the indicators first. Bars arrive through <code>reqHistoricalData(keepUpToDate=True)</code>.</li>
+<li data-step="9" tabindex="0"><b>bar closes.</b> Pushed over the open socket. At 100 one-minute lines that is under 2 bars a second.</li>
+<li data-step="10" tabindex="0"><b>submit order.</b> The strategy code does not know whether it is live or simulated.</li>
+<li data-step="11" tabindex="0"><b>connected, fresh and not late?</b> Orders are withheld unless trading is permitted, and after a reconnect bars more than 120 s late cannot trigger one.</li>
+<li data-step="12" tabindex="0"><b>place order, once.</b> Through the Nautilus risk and execution engines. Nothing is ever resubmitted automatically.</li>
+<li data-step="13" tabindex="0"><b>accepted, rejected or filled.</b> Logged, and rejections are counted on the session row.</li>
+<li data-step="14" tabindex="0"><b>order, fill, position.</b> Nautilus keeps its own state here. It can be rebuilt from IBKR.</li>
+<li data-step="15" tabindex="0"><b>closed trade.</b> Only closed trades reach Postgres, idempotently. There is no orders table.</li>
+<li data-step="16" tabindex="0"><b>heartbeat (30 s).</b> <code>live status</code> and the MCP session tools read this row instead of asking the process.</li>
+<li data-step="17" tabindex="0"><b>re-check positions (60 s).</b> A disagreement must be seen twice before it is corrected. If the broker contradicts a strategy's position, the session stops and leaves positions alone.</li></ol></div></figure>
+<figure>
+<div class="figh"><b>Fig 7</b> Two state machines decide whether an order may leave</div>
+<div class="scroll" tabindex="0" role="group" aria-label="Session and broker connection state machines (scrolls sideways on narrow screens)">
+<svg class="" viewBox="0 0 870 366" style="min-width:820px;max-width:974px" role="img" aria-label="Session and broker connection state machines"><text x="8" y="18" class="tg" text-anchor="start">SESSION (Postgres row)</text>
+<path class="ln " d="M158 61 L238 61" marker-end="url(#ah)"/><text x="198" y="53" class="tl" text-anchor="middle">start</text>
+<path class="ln " d="M388 52 L468 52" marker-end="url(#ah)"/><text x="428" y="44" class="tl" text-anchor="middle">stop</text>
+<path class="ln " d="M468 74 L388 74" marker-end="url(#ah)"/><text x="428" y="90" class="tl" text-anchor="middle">restart</text>
+<path class="ln " d="M618 61 L698 61" marker-end="url(#ah)"/><text x="658" y="53" class="tl" text-anchor="middle">seal</text>
+<path class="ln " d="M280 90 L280 112 L346 112 L346 94" marker-end="url(#ah)"/><text x="313" y="128" class="tl" text-anchor="middle">reclaim if heartbeat is older than 90 s</text>
+<g class="bx ">
+<rect x="8" y="32" width="150" height="58"/><text x="20" y="54" class="tt" text-anchor="start">created</text><text x="20" y="72" class="ts" text-anchor="start">frozen spec</text></g>
+<g class="bx ">
+<rect x="238" y="32" width="150" height="58"/><text x="250" y="54" class="tt" text-anchor="start">running</text><text x="250" y="72" class="ts" text-anchor="start">epoch + 1</text></g>
+<g class="bx ">
+<rect x="468" y="32" width="150" height="58"/><text x="480" y="54" class="tt" text-anchor="start">stopped</text><text x="480" y="72" class="ts" text-anchor="start">can resume</text></g>
+<g class="bx ">
+<rect x="698" y="32" width="150" height="58"/><text x="710" y="54" class="tt" text-anchor="start">sealed</text><text x="710" y="72" class="ts" text-anchor="start">terminal</text></g><text x="8" y="172" class="tg" text-anchor="start">BROKER CONNECTION (in the session process)</text>
+<path class="ln " d="M158 219 L238 219" marker-end="url(#ah)"/><text x="198" y="211" class="tl" text-anchor="middle">link up</text>
+<path class="ln " d="M388 219 L468 219" marker-end="url(#ah)"/><text x="428" y="211" class="tl" text-anchor="middle">clean check</text>
+<path class="ln " d="M543 248 L543 290 L424 290 L424 320 L392 320" marker-end="url(#ah)"/><text x="550" y="276" class="tl" text-anchor="start">link down</text>
+<path class="ln " d="M290 296 L290 252" marker-end="url(#ah)"/><text x="295" y="286" class="tl" text-anchor="start">link up</text>
+<path class="ln " d="M336 248 L336 292" marker-end="url(#ah)"/><text x="344" y="274" class="tl" text-anchor="start">drop</text>
+<path class="ln " d="M238 325 L162 325" marker-end="url(#ah)"/><text x="200" y="317" class="tl" text-anchor="middle">60 s</text>
+<path class="ln " d="M83 296 L83 270 L262 270 L262 252" marker-end="url(#ah)"/><text x="130" y="264" class="tl" text-anchor="middle">link up</text>
+<g class="bx ">
+<rect x="8" y="190" width="150" height="58"/><text x="20" y="212" class="tt" text-anchor="start">awaiting</text><text x="20" y="230" class="ts" text-anchor="start">first connect</text></g>
+<g class="bx ">
+<rect x="238" y="190" width="150" height="58"/><text x="250" y="212" class="tt" text-anchor="start">recovering</text><text x="250" y="230" class="ts" text-anchor="start">orders withheld</text></g>
+<g class="bx ok">
+<rect x="468" y="190" width="150" height="58"/><text x="480" y="212" class="tt" text-anchor="start">connected</text><text x="480" y="230" class="ts" text-anchor="start">orders permitted</text></g>
+<g class="bx ">
+<rect x="238" y="296" width="150" height="58"/><text x="250" y="318" class="tt" text-anchor="start">lost</text><text x="250" y="336" class="ts" text-anchor="start">orders withheld</text></g>
+<g class="bx ">
+<rect x="8" y="296" width="150" height="58"/><text x="20" y="318" class="tt" text-anchor="start">halted</text><text x="20" y="336" class="ts" text-anchor="start">orders withheld</text></g><text x="640" y="205" class="tl" text-anchor="start">Orders are permitted only in</text><text x="640" y="222" class="tl" text-anchor="start">connected with a fresh reading.</text><text x="640" y="246" class="tl" text-anchor="start">A live socket alone is not enough:</text><text x="640" y="263" class="tl" text-anchor="start">positions must reconcile first.</text></svg></div>
+<figcaption>Session status is stored and shared between processes. Connection state lives only in the session process.</figcaption></figure></div></section>
+<section id="protocols" role="tabpanel" aria-labelledby="t-protocols" tabindex="-1">
+<h2><span class="no">6</span>Protocols and streaming</h2>
+<p class="lead">The reference spends most of its streaming budget on pushing prices to millions of browsers. NTrader has one consumer that needs a stream, and it is a strategy, not a browser.</p>
+<figure>
+<div class="figh"><b>Fig 8</b> The same order, two shapes</div>
+<div class="scroll" tabindex="0" role="group" aria-label="Order path in the reference design compared with NTrader (scrolls sideways on narrow screens)">
+<svg class="" viewBox="0 0 1136 232" style="min-width:1000px;max-width:1272px" role="img" aria-label="Order path in the reference design compared with NTrader"><text x="8" y="24" class="tg" text-anchor="start">REFERENCE: retail broker, a process and a network hop per box</text>
+<g class="bx ">
+<rect x="8" y="34" width="134" height="66"/><text x="20" y="56" class="tt" text-anchor="start">Client</text><text x="20" y="74" class="ts" text-anchor="start">HTTPS</text></g>
+<path class="ln " d="M142 66 L170.333 66" marker-end="url(#ah)"/>
+<g class="bx ">
+<rect x="172" y="34" width="134" height="66"/><text x="184" y="56" class="tt" text-anchor="start">API gateway</text><text x="184" y="74" class="ts" text-anchor="start">auth, limits</text></g>
+<path class="ln " d="M306.333 66 L334.667 66" marker-end="url(#ah)"/>
+<g class="bx ">
+<rect x="337" y="34" width="134" height="66"/><text x="349" y="56" class="tt" text-anchor="start">OMS</text><text x="349" y="74" class="ts" text-anchor="start">validate</text></g>
+<path class="ln " d="M470.667 66 L499 66" marker-end="url(#ah)"/>
+<g class="bx ">
+<rect x="501" y="34" width="134" height="66"/><text x="513" y="56" class="tt" text-anchor="start">Order DB</text><text x="513" y="74" class="ts" text-anchor="start">Postgres</text></g>
+<path class="ln " d="M635 66 L663.333 66" marker-end="url(#ah)"/>
+<g class="bx ">
+<rect x="665" y="34" width="134" height="66"/><text x="677" y="56" class="tt" text-anchor="start">Kafka</text><text x="677" y="74" class="ts" text-anchor="start">buffer</text></g>
+<path class="ln " d="M799.333 66 L827.667 66" marker-end="url(#ah)"/>
+<g class="bx ">
+<rect x="830" y="34" width="134" height="66"/><text x="842" y="56" class="tt" text-anchor="start">Processor</text><text x="842" y="74" class="ts" text-anchor="start">retry, DLQ</text></g>
+<path class="ln " d="M963.667 66 L992 66" marker-end="url(#ah)"/>
+<g class="bx ext">
+<rect x="994" y="34" width="134" height="66"/><text x="1006" y="56" class="tt" text-anchor="start">Exchange</text><text x="1006" y="74" class="ts" text-anchor="start">webhook back</text></g><text x="8" y="144" class="tg" text-anchor="start">NTRADER: one session, function calls in one process until the socket</text>
+<g class="bx ">
+<rect x="8" y="154" width="134" height="66"/><text x="20" y="176" class="tt" text-anchor="start">Strategy</text><text x="20" y="194" class="ts" text-anchor="start">on_bar</text></g>
+<path class="ln " d="M142 186 L170.333 186" marker-end="url(#ah)"/>
+<g class="bx ">
+<rect x="172" y="154" width="134" height="66"/><text x="184" y="176" class="tt" text-anchor="start">Order path</text><text x="184" y="194" class="ts" text-anchor="start">permit checks</text></g>
+<path class="ln " d="M306.333 186 L334.667 186" marker-end="url(#ah)"/>
+<g class="bx ">
+<rect x="337" y="154" width="134" height="66"/><text x="349" y="176" class="tt" text-anchor="start">RiskEngine</text><text x="349" y="194" class="ts" text-anchor="start">Nautilus</text></g>
+<path class="ln " d="M470.667 186 L499 186" marker-end="url(#ah)"/>
+<g class="bx ">
+<rect x="501" y="154" width="134" height="66"/><text x="513" y="176" class="tt" text-anchor="start">ExecEngine</text><text x="513" y="194" class="ts" text-anchor="start">Nautilus</text></g>
+<path class="ln " d="M635 186 L663.333 186" marker-end="url(#ah)"/>
+<g class="bx ">
+<rect x="665" y="154" width="134" height="66"/><text x="677" y="176" class="tt" text-anchor="start">IB adapter</text><text x="677" y="194" class="ts" text-anchor="start">one TCP socket</text></g>
+<path class="ln " d="M799.333 186 L827.667 186" marker-end="url(#ah)"/>
+<g class="bx ">
+<rect x="830" y="154" width="134" height="66"/><text x="842" y="176" class="tt" text-anchor="start">IB Gateway</text><text x="842" y="194" class="ts" text-anchor="start">local process</text></g>
+<path class="ln " d="M963.667 186 L992 186" marker-end="url(#ah)"/>
+<g class="bx ext">
+<rect x="994" y="154" width="134" height="66"/><text x="1006" y="176" class="tt" text-anchor="start">IBKR</text><text x="1006" y="194" class="ts" text-anchor="start">paper account</text></g></svg></div>
+<figcaption>The reference needs durable hops because many users share a slow exchange link. NTrader has one writer, so a queue would add delay and a duplicate-order risk without absorbing any load.</figcaption></figure>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Link</th><th scope="col">Today</th><th scope="col">Why it fits</th><th scope="col">What would change it</th></tr></thead>
+<tbody>
+<tr><th scope="row">Browser ↔ server</th><td>HTTP with HTMX fragments</td><td>Results are written once and then read. Nothing on the page changes by itself</td><td>A live session page. SSE would be the natural step: one-way, plain HTTP, reconnects by itself</td></tr>
+<tr><th scope="row">AI client ↔ MCP server</th><td>JSON-RPC over stdio; client polls <code>get_job</code></td><td>Jobs take seconds to an hour, and polling survives a client restart</td><td>Remote clients, which would need HTTP transport and authentication</td></tr>
+<tr><th scope="row">Live host ↔ IB Gateway</th><td>One persistent TCP socket</td><td>The broker’s protocol. Bars, orders and fills share an ordered stream</td><td>Nothing. This is imposed by IBKR</td></tr>
+<tr><th scope="row">Vendors → importer</th><td>Files and polled REST</td><td>History is bulk data. Completeness matters more than speed</td><td>Intraday crypto trading, where a vendor WebSocket would be needed</td></tr>
+<tr><th scope="row">Inside a session</th><td>Nautilus MessageBus, in process</td><td>Function-call latency and one ordered timeline, identical in backtest and live</td><td>Several processes needing the same events. Redis Streams first, Kafka only at a much larger scale</td></tr>
+<tr><th scope="row">Session → everyone else</th><td>A Postgres row, updated every 30 s</td><td>No extra moving part. Readers see the age of the last heartbeat</td><td>Sub-30-second monitoring or alerts</td></tr></tbody></table></div>
+<h3>Choosing between push options</h3>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Option</th><th scope="col">Strength</th><th scope="col">Weakness</th><th scope="col">Verdict here</th></tr></thead>
+<tbody>
+<tr><th scope="row">Polling</th><td>Simplest, stateless</td><td>Wasted requests, stale by one interval</td><td>Right for job status and heartbeats</td></tr>
+<tr><th scope="row">SSE</th><td>Server push over HTTP, automatic reconnect</td><td>One direction, a connection per tab</td><td>First choice if a live dashboard is built</td></tr>
+<tr><th scope="row">WebSocket</th><td>Two directions, low overhead</td><td>Its own auth, heartbeat and scaling story</td><td>Not needed; orders do not come from the browser</td></tr>
+<tr><th scope="row">Kafka</th><td>Durable replay, many consumers, back-pressure</td><td>A cluster to run inside 4 GiB</td><td>No. There is one producer and one consumer</td></tr></tbody></table></div></section>
+<section id="storage" role="tabpanel" aria-labelledby="t-storage" tabindex="-1">
+<h2><span class="no">7</span>Storage split and schema</h2>
+<p class="lead">Each store has one job. If two disagree, the order of authority is IBKR, then Postgres for results, then Redis.</p>
+<div class="three">
+<div>
+<h3>Parquet</h3>
+<p><b>Holds</b> market bars.</p>
+<p><b>Why</b> columnar scans, native to Nautilus, cheap to copy and rebuild. No server memory.</p>
+<p><b>Loses</b> transactions and row updates, hence the completeness marker.</p></div>
+<div>
+<h3>PostgreSQL</h3>
+<p><b>Holds</b> runs, trades, sessions, studies, regimes and coverage.</p>
+<p><b>Why</b> constraints, row locks and JSONB in one place. The live fence depends on row locks.</p>
+<p><b>Note</b> a TimescaleDB image, but no hypertable has ever been created.</p></div>
+<div>
+<h3>Redis</h3>
+<p><b>Holds</b> live orders, fills and positions for Nautilus.</p>
+<p><b>Why</b> it is the cache database Nautilus supports, and it survives a restart.</p>
+<p><b>Role</b> disposable. On conflict the broker wins.</p></div></div>
+<figure>
+<div class="figh"><b>Fig 9</b> Main tables</div>
+<div class="scroll" tabindex="0" role="group" aria-label="Entity relationships for runs, trades, sessions and research tables (scrolls sideways on narrow screens)">
+<svg class="" viewBox="0 0 1176 545" style="min-width:1040px;max-width:1317px" role="img" aria-label="Entity relationships for runs, trades, sessions and research tables">
+<g transform="translate(18,0)"><text x="8" y="16" class="tg" text-anchor="start">RUNS</text><text x="430" y="16" class="tg" text-anchor="start">TRADES AND SESSIONS</text><text x="850" y="16" class="tg" text-anchor="start">RESEARCH</text>
+<path class="ln " d="M118 208 L118 248" marker-end="url(#ah)"/><text x="126" y="234" class="tl" text-anchor="start">1 : 1</text>
+<path class="ln " d="M10 190 L-7 190 L-7 375 L8 375" marker-end="url(#ah)"/><text x="0" y="335" class="tl" text-anchor="start">1 : 1</text>
+<path class="ln " d="M-7 375 L-7 465 L8 465" marker-end="url(#ah)"/><text x="0" y="425" class="tl" text-anchor="start">1 : N</text>
+<path class="ln " d="M250 90 L428 90" marker-end="url(#ah)"/><text x="338" y="82" class="tl" text-anchor="middle">1 : N, cascade</text>
+<path class="ln " d="M540 290 L540 210" marker-end="url(#ah)"/><text x="548" y="254" class="tl" text-anchor="start">1 : N</text>
+<path class="ln " d="M430 360 L340 360 L340 140 L252 140" marker-end="url(#ah)"/><text x="346" y="240" class="tl" text-anchor="start">linked_backtest_run_id</text>
+<path class="ln soft" d="M430 400 L300 400 L300 172 L252 172" marker-end="url(#ah)"/><text x="365" y="418" class="tl" text-anchor="middle">sealed_run_id (no FK)</text>
+<path class="ln " d="M900 176 L900 218" marker-end="url(#ah)"/><text x="908" y="202" class="tl" text-anchor="start">1 : N</text>
+<path class="ln " d="M1090 130 L1112 130 L1112 420 L1092 420" marker-end="url(#ah)"/><text x="1118" y="280" class="tl" text-anchor="start">1 : N</text>
+<path class="ln " d="M900 322 L900 364" marker-end="url(#ah)"/><text x="908" y="348" class="tl" text-anchor="start">0..1 : N</text>
+<path class="ln soft" d="M850 420 L800 420 L800 530 L275 530 L275 200 L252 200" marker-end="url(#ah)"/><text x="540" y="522" class="tl" text-anchor="middle">research_trials.run_id (no FK)</text>
+<g class="bx key">
+<rect x="10" y="26" width="240" height="182"/>
+<line class="hr" x1="10" x2="250" y1="53" y2="53"/><text x="20" y="45" class="tt" text-anchor="start">backtest_runs</text><text x="20" y="70" class="tm" text-anchor="start">id PK · run_id UUID</text><text x="20" y="86" class="tm" text-anchor="start">strategy_type, instrument_symbol</text><text x="20" y="102" class="tm" text-anchor="start">config_snapshot JSONB</text><text x="20" y="118" class="tm" text-anchor="start">run_type (backtest | paper …)</text><text x="20" y="134" class="tm" text-anchor="start">config_hash</text><text x="20" y="150" class="tm" text-anchor="start">git_commit, git_dirty</text><text x="20" y="166" class="tm" text-anchor="start">strategies_commit</text><text x="20" y="182" class="tm" text-anchor="start">reproduced_from_run_id</text><text x="20" y="198" class="tm" text-anchor="start">execution_status</text></g>
+<g class="bx ">
+<rect x="10" y="250" width="240" height="70"/>
+<line class="hr" x1="10" x2="250" y1="277" y2="277"/><text x="20" y="269" class="tt" text-anchor="start">performance_metrics</text><text x="20" y="294" class="tm" text-anchor="start">backtest_run_id FK</text><text x="20" y="310" class="tm" text-anchor="start">Sharpe, drawdown, P&amp;L …</text></g>
+<g class="bx ">
+<rect x="10" y="340" width="240" height="70"/>
+<line class="hr" x1="10" x2="250" y1="367" y2="367"/><text x="20" y="359" class="tt" text-anchor="start">run_equity_curves</text><text x="20" y="384" class="tm" text-anchor="start">backtest_run_id FK</text><text x="20" y="400" class="tm" text-anchor="start">daily curve</text></g>
+<g class="bx ">
+<rect x="10" y="430" width="240" height="70"/>
+<line class="hr" x1="10" x2="250" y1="457" y2="457"/><text x="20" y="449" class="tt" text-anchor="start">run_baselines</text><text x="20" y="474" class="tm" text-anchor="start">backtest_run_id FK</text><text x="20" y="490" class="tm" text-anchor="start">part: full | in | out of sample</text></g>
+<g class="bx key">
+<rect x="430" y="26" width="290" height="182"/>
+<line class="hr" x1="430" x2="720" y1="53" y2="53"/><text x="440" y="45" class="tt" text-anchor="start">trades</text><text x="440" y="70" class="tm" text-anchor="start">id PK · instrument_id</text><text x="440" y="86" class="tm" text-anchor="start">backtest_run_id FK, nullable</text><text x="440" y="102" class="tm" text-anchor="start">session_id FK, nullable</text><text x="440" y="118" class="tm" text-anchor="start">trade_id, client_order_id</text><text x="440" y="134" class="tm" text-anchor="start">entry / exit price and time</text><text x="440" y="150" class="tm" text-anchor="start">CHECK: at least one owner</text><text x="440" y="166" class="tm" text-anchor="start">UNIQUE (session_id, trade_id,</text><text x="440" y="182" class="tm" text-anchor="start">        client_order_id)</text><text x="440" y="198" class="tm" text-anchor="start">metadata JSON, 16 KB cap</text></g>
+<g class="bx key">
+<rect x="430" y="290" width="290" height="150"/>
+<line class="hr" x1="430" x2="720" y1="317" y2="317"/><text x="440" y="309" class="tt" text-anchor="start">trading_sessions</text><text x="440" y="334" class="tm" text-anchor="start">id PK · session_id UUID · name</text><text x="440" y="350" class="tm" text-anchor="start">status · spec JSONB</text><text x="440" y="366" class="tm" text-anchor="start">owner_epoch  (fencing token)</text><text x="440" y="382" class="tm" text-anchor="start">last_heartbeat_at, last_bar_at</text><text x="440" y="398" class="tm" text-anchor="start">runtime_flags JSONB</text><text x="440" y="414" class="tm" text-anchor="start">linked_backtest_run_id FK</text><text x="440" y="430" class="tm" text-anchor="start">sealed_run_id</text></g>
+<g class="bx key">
+<rect x="850" y="26" width="240" height="150"/>
+<line class="hr" x1="850" x2="1090" y1="53" y2="53"/><text x="860" y="45" class="tt" text-anchor="start">research_studies</text><text x="860" y="70" class="tm" text-anchor="start">id PK · study_id UUID · slug</text><text x="860" y="86" class="tm" text-anchor="start">hypothesis, param_space</text><text x="860" y="102" class="tm" text-anchor="start">is_start … oos_end</text><text x="860" y="118" class="tm" text-anchor="start">trial_budget, fill_model</text><text x="860" y="134" class="tm" text-anchor="start">pass_criteria, status</text><text x="860" y="150" class="tm" text-anchor="start">contaminated</text><text x="860" y="166" class="tm" text-anchor="start">→ research_study_events 1 : N</text></g>
+<g class="bx ">
+<rect x="850" y="220" width="240" height="102"/>
+<line class="hr" x1="850" x2="1090" y1="247" y2="247"/><text x="860" y="239" class="tt" text-anchor="start">research_candidates</text><text x="860" y="264" class="tm" text-anchor="start">study_pk FK · version</text><text x="860" y="280" class="tm" text-anchor="start">params, candidate_hash</text><text x="860" y="296" class="tm" text-anchor="start">source_run_id (no FK)</text><text x="860" y="312" class="tm" text-anchor="start">frozen_at</text></g>
+<g class="bx ">
+<rect x="850" y="366" width="240" height="102"/>
+<line class="hr" x1="850" x2="1090" y1="393" y2="393"/><text x="860" y="385" class="tt" text-anchor="start">research_trials</text><text x="860" y="410" class="tm" text-anchor="start">study_pk, candidate_pk FK</text><text x="860" y="426" class="tm" text-anchor="start">analysis_pk FK (analyses)</text><text x="860" y="442" class="tm" text-anchor="start">job_id UNIQUE · run_id</text><text x="860" y="458" class="tm" text-anchor="start">role, counted, config_hash</text></g></g></svg></div>
+<figcaption>Dashed lines are references without a foreign key. <code>research_analyses</code> is folded into its neighbours. Column lists are shortened.</figcaption></figure>
+<h3>Tables outside the figure</h3>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Group</th><th scope="col">Tables</th><th scope="col">Notes</th></tr></thead>
+<tbody>
+<tr><th scope="row">Reference data</th><td><code>catalog_instruments</code>, <code>instrument_metadata</code>, <code>catalog_dividends</code>, <code>catalog_stock_splits</code></td><td>Joined by ticker and catalog name, without foreign keys. Coverage dates and bar counts are kept per timeframe</td></tr>
+<tr><th scope="row">Regimes</th><td><code>regime_calendar_versions</code> → <code>regime_labels</code>, <code>regime_calendar_builds</code>; <code>regime_reports</code></td><td>Append-only, enforced by a trigger. Reports record whether their labels used hindsight</td></tr>
+<tr><th scope="row">Legacy</th><td><code>market_data</code></td><td>A plain table from an early migration, used by the older <code>DataService</code>. Parquet replaced it</td></tr></tbody></table></div>
+<h3>Worth knowing</h3>
+<ul>
+<li><b>Trades have two possible owners.</b> A backtest trade belongs to a run, a live trade to a session, and sealing links the two. A check constraint refuses orphans.</li>
+<li><b>Equity curves are JSON documents</b>, one row per run. Reading a whole curve is cheap; querying across curves is not.</li>
+<li><b>Soft references.</b> Study trials point at runs by UUID without a foreign key, so deleting a run can leave a dangling trial.</li></ul></section>
+<section id="contracts" role="tabpanel" aria-labelledby="t-contracts" tabindex="-1">
+<h2><span class="no">8</span>API contracts and integration boundaries</h2>
+<p class="lead">Five surfaces, each with a different consumer. The route, command and tool lists come from the loaded application objects, not from documentation.</p>
+<h3>Strategy plugin</h3><pre><code>@register_strategy(
+    name="sma_crossover",
+    description="Simple Moving Average Crossover …",
+    aliases=["sma", "smacrossover"],
+)
+class SMACrossover(Strategy):    # plain Nautilus strategy: on_start, on_bar, on_stop
+    …
+
+StrategyRegistry.set_config("sma_crossover", SMAConfig)          # Nautilus StrategyConfig
+StrategyRegistry.set_param_model("sma_crossover", SMAParameters) # Pydantic: form, CLI and sweep validation</code></pre>
+<p>There is no “is live” flag. A strategy may attach a note to each trade, up to 16 KB of JSON, through <code>src/core/trade_annotations.py</code>. Parameter precedence is overrides, then settings, then model defaults.</p>
+<h3>Web and REST, 30 routes</h3>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Route</th><th scope="col">Purpose</th><th scope="col">Notes</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>GET /</code></th><td>Dashboard</td><td></td></tr>
+<tr><th scope="row"><code>GET /backtests/</code>, <code>/backtests/fragment</code></th><td>Run list with filters</td><td>HTMX fragment</td></tr>
+<tr><th scope="row"><code>GET, POST /backtests/run</code></th><td>Form, then run</td><td>409 when another run is active; <code>HX-Redirect</code> to the result</td></tr>
+<tr><th scope="row"><code>GET /backtests/{run_id}</code></th><td>Run detail</td><td>Also <code>/trades-table</code>, <code>/export</code></td></tr>
+<tr><th scope="row"><code>DELETE /backtests/{run_id}</code>, <code>POST …/rerun</code></th><td>Delete, rerun</td><td><b class="tag gap">gap</b> Placeholders: both respond, neither acts yet</td></tr>
+<tr><th scope="row"><code>GET /explorer/…</code></th><td>Catalog browser</td><td>Ticker list, chart, stats, metadata</td></tr>
+<tr><th scope="row"><code>GET /api/timeseries</code>, <code>/api/chart/catalog/{ticker}</code></th><td>Bars as JSON</td><td>For the charts</td></tr>
+<tr><th scope="row"><code>GET /api/trades, equity, equity-curve, drawdown, statistics, indicators …</code></th><td>Run data as JSON</td><td>Keyed by run</td></tr></tbody></table></div>
+<h3>CLI, 35 commands</h3>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Group</th><th scope="col">Commands</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>backtest</code></th><td>run, run-multi, list, show, compare, reproduce</td></tr>
+<tr><th scope="row"><code>data</code></th><td>import, list, check, connect, fetch</td></tr>
+<tr><th scope="row"><code>live</code></th><td>check, create, start, status, list, reconcile, seal</td></tr>
+<tr><th scope="row"><code>strategy</code></th><td>list, create, validate</td></tr>
+<tr><th scope="row"><code>report</code></th><td>summary, generate, list, export-all</td></tr>
+<tr><th scope="row"><code>metadata</code></th><td>unresolved, apply-overrides, coverage, backtestable</td></tr>
+<tr><th scope="row"><code>catalog</code></th><td>validate-fmp, restamp-venues, backfill-coverage-starts</td></tr>
+<tr><th scope="row">top level</th><td>import, history, run-simple</td></tr></tbody></table></div>
+<h3>MCP research server, 45 tools</h3>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Area</th><th scope="col">Tools</th></tr></thead>
+<tbody>
+<tr><th scope="row">Discover</th><td>server_info, list_strategies, describe_strategy, list_catalogs, catalog_availability, validate_config</td></tr>
+<tr><th scope="row">Jobs</th><td>submit_backtest, get_job, list_jobs, cancel_job</td></tr>
+<tr><th scope="row">Results</th><td>get_run, compare_runs, search_runs, export_results, get_trades, get_equity_curve, get_regime_breakdown, export_bars</td></tr>
+<tr><th scope="row">Studies</th><td>create_study, get_study, list_studies, update_study, freeze_candidate, new_candidate_version, submit_benchmark, reproduce_run, run_out_of_sample, get_scorecard</td></tr>
+<tr><th scope="row">Robustness</th><td>submit_sweep, run_sensitivity, run_monte_carlo, submit_breadth, submit_cost_stress, submit_walk_forward, get_analysis</td></tr>
+<tr><th scope="row">Portfolio</th><td>get_sleeve_correlation, run_portfolio_backtest</td></tr>
+<tr><th scope="row">Regimes</th><td>build_regime_calendar, get_regime_labels, get_regime_scorecard, run_regime_attribution, run_regime_filter_test</td></tr>
+<tr><th scope="row">Paper, read-only</th><td>paper_commands, list_sessions, get_session</td></tr></tbody></table></div>
+<p>Errors have one shape: <code>{ok: false, error: {code, message, fix}}</code>. The <code>fix</code> text tells the client what to do next.</p>
+<h3>Outside systems</h3>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">System</th><th scope="col">Used for</th><th scope="col">Contract and limits</th></tr></thead>
+<tbody>
+<tr><th scope="row">IB Gateway</th><td>History, live bars, orders, account</td><td>TCP API. Split client ids. 100 data lines</td></tr>
+<tr><th scope="row">FirstRate</th><td>Bulk history, five asset classes</td><td>CSV or ZIP. Start-stamped bars, shifted once on import</td></tr>
+<tr><th scope="row">Kraken</th><td>Archive and recent candles</td><td>Archive with SHA256SUMS over HTTP range reads. REST returns 720 candles and is not saved</td></tr>
+<tr><th scope="row">FMP</th><td>Venue, currency, sector, company details</td><td>HTTPS REST. A ticker with no venue is skipped</td></tr>
+<tr><th scope="row">Generic CSV</th><td>Anything else</td><td><code>src/services/csv_loader.py</code>, bar timeframe required</td></tr></tbody></table></div>
+<h3>Next to the reference API</h3>
+<p>The reference needs two endpoints: <code>GET /api/v1/stock/price</code> (history plus an SSE stream) and <code>POST /api/v1/order</code>. NTrader deliberately has no order endpoint. Orders can only come from a strategy inside a session that passed both gates.</p></section>
+<section id="reliability" role="tabpanel" aria-labelledby="t-reliability" tabindex="-1">
+<h2><span class="no">9</span>Reliability, bottlenecks and failure modes</h2>
+<p class="lead">The ways the system can be wrong or go down, what the code does about each, and what is still open.</p>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Failure</th><th scope="col">What happens today</th><th scope="col">Still open</th></tr></thead>
+<tbody>
+<tr><th scope="row">Importer runs out of memory</th><td>Streams 250k rows at a time. <code>import-unit.sh</code> caps the unit at 2 GiB, no swap; exit 137 marks a kill. The marker forces a clean retry</td><td>The cap applies only if you use the script</td></tr>
+<tr><th scope="row">Backtest runs out of memory</th><td>Nothing specific. The whole bar range becomes Python objects</td><td><b class="tag gap">gap</b> No cap on web runs or MCP workers. The kernel picks what to kill, which may be another NTrader process</td></tr>
+<tr><th scope="row">Web server freezes in a run</th><td>Lock and 409 for a second run</td><td><b class="tag gap">gap</b> The engine blocks the event loop, so the timeout never fires</td></tr>
+<tr><th scope="row">Result fails to save</th><td>Warning in the log; <code>run_id</code> still returned</td><td><b class="tag gap">gap</b> Only the MCP worker checks. CLI and web can report a run that does not exist</td></tr>
+<tr><th scope="row">Gateway disconnects</th><td>Orders withheld at once. Halted after 60 s, recoverable. Trading returns only after a clean reconcile</td><td>Resting orders at the broker keep working while the host is blind</td></tr>
+<tr><th scope="row">Cache disagrees with broker</th><td>Two sightings, then corrected towards the broker. A contradicted strategy position stops the session</td><td>Up to about 2 minutes before correction</td></tr>
+<tr><th scope="row">Host process dies</th><td>Heartbeat goes stale after 90 s and another start may reclaim the row. The epoch fence blocks the old writer</td><td>No supervisor in the repo restarts it</td></tr>
+<tr><th scope="row">Redis is down</th><td>Start refused in 2 s</td><td>Behaviour when Redis drops mid-session is not described here</td></tr>
+<tr><th scope="row">Strategy throws</th><td><code>StrategyGuard</code> contains it. Otherwise Nautilus would exit the process</td><td>That strategy is marked degraded; nothing closes its position</td></tr>
+<tr><th scope="row">Order rejected</th><td>Logged and counted. Never resubmitted</td><td>The strategy has to notice and act</td></tr>
+<tr><th scope="row">Bad vendor price</th><td>Broken OHLC is logged</td><td><b class="tag gap">gap</b> A plausible wrong low passes and can trigger stops in a backtest</td></tr></tbody></table></div>
+<h3>Gap and fill realism</h3>
+<p>A protective stop does not protect overnight. With the default model a stop that gaps fills at its trigger, so any strategy that holds overnight looks safer than it is. <code>gap_aware</code> removes that bias. It is the option to use for overnight holds, and it is also the option the web form and CLI flags cannot select. See <a href="#flows" data-go="fb">Flow B</a>.</p>
+<h3>Tick, margin and cost rules by asset class</h3>
+<div class="scroll" tabindex="0">
+<table class="">
+<thead>
+<tr><th scope="col">Asset class</th><th scope="col">Tick and size</th><th scope="col">Costs</th><th scope="col">Margin and shorts</th></tr></thead>
+<tbody>
+<tr><th scope="row">Stocks, ETFs</th><td>0.01, or 0.0001 if a loaded low is under $1; whole shares</td><td>$0.005 a share, $1 minimum, 0.5% cap; optional slippage, 0 by default</td><td><b class="tag gap">gap</b> No margin gate. Leverage is limited only by position sizing</td></tr>
+<tr><th scope="row">Futures (ES, NQ, CL, GC, ZN)</th><td>Per-contract multiplier: 50, 20, 1000, 100, 1000</td><td>Commission per contract; no slippage drag</td><td>Dollars per contract from <code>contract_specs.yaml</code>, marked approximate</td></tr>
+<tr><th scope="row">FX</th><td>Per-pair spec</td><td>0.20 bp, $2 minimum, half the spread</td><td>3% of notional. A missing conversion rate fails the run</td></tr>
+<tr><th scope="row">Spot crypto</th><td>Per-coin spec</td><td>Kraken tier 2: 0.30% maker, 0.60% taker, half the spread</td><td>100% of notional, long only</td></tr></tbody></table></div>
+<h3>Research hygiene</h3>
+<p>A backtest can be technically right and still mislead, because trying enough variants always finds a winner. The study tables treat that as a data-integrity problem:</p>
+<ul>
+<li>The in-sample and out-of-sample split is fixed when a study is created.</li>
+<li>Each trial is counted against a budget in the same transaction that submits it.</li>
+<li>A candidate is frozen with a hash before its out-of-sample test.</li>
+<li>The out-of-sample test runs once. A repeat needs a written reason and marks the study contaminated.</li>
+<li>A missing gate threshold never counts as a pass.</li>
+<li>Scorecards add walk-forward, cost stress, breadth, Monte Carlo, a deflated Sharpe ratio and a random-entry baseline.</li></ul>
+<h3>Known limitations and loose ends</h3>
+<p>Open items, besides the rows tagged <b class="tag gap">gap</b> above.</p>
+<ul>
+<li>The web delete and rerun routes are placeholders. They return a success response but do not delete or run anything.</li>
+<li><code>docker-compose.yml</code> mounts <code>scripts/init_db.sql</code>, which is not in the repo.</li>
+<li>The compose IB Gateway sets <code>READ_ONLY_API: "yes"</code>, so orders through that container would be refused.</li>
+<li>The dashboard loads its chart library from a public CDN, so charts fail offline.</li>
+<li><code>REDIS_URL</code> is set but nothing reads it.</li></ul></section>
+<section id="discuss" role="tabpanel" aria-labelledby="t-discuss" tabindex="-1">
+<h2><span class="no">10</span>Open questions</h2>
+<p class="lead">Five decisions with real trade-offs, most consequential first. Each has a leaning, not a conclusion.</p>
+<article class="topic">
+<h3><span class="no">1</span>Where should live orders be recorded?</h3>
+<p>Postgres gets closed trades only. Order intents, rejections, fills and the price at signal time live in Redis and log files. That makes the main question of paper trading, how far fills drift from the backtest, unanswerable.</p>
+<div class="two">
+<div>
+<h4>Option A</h4>
+<p>Add an append-only order ledger in Postgres: intent, signal price, each status change, fill. Written by the session under the same epoch fence.</p></div>
+<div>
+<h4>Option B</h4>
+<p>Keep Postgres small and rebuild an order history from logs when needed. No new write on the order path, but no reliable join either.</p></div></div>
+<p><b>Leaning:</b> A. Write the intent before submission, and decide what happens if that write fails: refuse the order, or trade without a record?</p>
+<p class="ref-n"><b>In the reference:</b> the order row is created first and carries a nullable <code>exchange_order_id</code>. That pattern fits here almost unchanged.</p></article>
+<article class="topic">
+<h3><span class="no">2</span>Who enforces risk above the strategy?</h3>
+<p>The gates decide whether a session may trade, not how much. No account-level limit on notional, daily loss or position size was found in the live code. Equity backtests also skip the margin gate, so both sides trust the strategy’s own sizing.</p>
+<div class="two">
+<div>
+<h4>Option A</h4>
+<p>A risk layer in the order path with hard limits per session and per account, running in backtests too so that results stay comparable.</p></div>
+<div>
+<h4>Option B</h4>
+<p>Leave sizing to strategies while everything is on paper, and rely on IBKR to refuse what the account cannot carry.</p></div></div>
+<p><b>Leaning:</b> A, before any real-money discussion. The open part is multi-session: limits per account need state shared between processes.</p>
+<p class="ref-n"><b>In the reference:</b> fraud and limit checks sit in the API gateway, ahead of the order service.</p></article>
+<article class="topic">
+<h3><span class="no">3</span>Should <code>gap_aware</code> be the default fill model?</h3>
+<p>The realistic model is opt-in and cannot be chosen from the web form or CLI flags. A study run through MCP and the same strategy run from the web form can report different risk without any visible reason.</p>
+<div class="two">
+<div>
+<h4>Option A</h4>
+<p>Make it the default everywhere and offer the old model by name for comparison.</p></div>
+<div>
+<h4>Option B</h4>
+<p>Keep the default, expose the choice in every interface, and label each result with its model.</p></div></div>
+<p><b>Leaning:</b> A for anything held overnight, done as a dated switch. Old runs stop being comparable, and the aligned-timestamp rule will reject some multi-instrument runs.</p>
+<p class="ref-n"><b>In the reference:</b> no equivalent; the exchange decides the price.</p></article>
+<article class="topic">
+<h3><span class="no">4</span>How do we prove which data a run used?</h3>
+<p><code>config_hash</code> covers the catalog’s name, not its contents. Re-importing a series can change results while the hash stays the same, so “reproducible” holds only until the next import.</p>
+<div class="two">
+<div>
+<h4>Option A</h4>
+<p>Fingerprint each series at import, from footer statistics or a content hash, and store it on the run.</p></div>
+<div>
+<h4>Option B</h4>
+<p>Make catalogs immutable: every import creates a new dated version, and runs name the version.</p></div></div>
+<p><b>Leaning:</b> A. It is one column and a small import step. B is stronger but doubles disk use for each rebuild.</p>
+<p class="ref-n"><b>In the reference:</b> no equivalent. Prices there are facts that arrive once; here history gets revised.</p></article>
+<article class="topic">
+<h3><span class="no">5</span>Should all backtests go through one job runner?</h3>
+<p>The web server runs the engine on its own event loop. The MCP server already has a better answer: a queue, a child process, cancel, recovery and a check that the result was saved. Neither has a memory limit.</p>
+<div class="two">
+<div>
+<h4>Option A</h4>
+<p>Move web runs onto the job runner and give each worker a memory cap. One queue then protects the 4 GiB.</p></div>
+<div>
+<h4>Option B</h4>
+<p>Keep the web run in process and move it to a thread. Smaller change, but no hard cancel, no memory isolation and a shared random state.</p></div></div>
+<p><b>Leaning:</b> A. It also fixes silent save failures for web users. The cost is a progress page, and moving the job store out of the MCP package.</p>
+<p class="ref-n"><b>In the reference:</b> slow work is moved behind Kafka so the front door stays responsive. A file-backed queue is the same idea at this scale.</p></article>
+<h3>Smaller questions</h3>
+<ul>
+<li>Use Timescale for something, or switch to a plain Postgres image?</li>
+<li>Should a failed save fail the run?</li>
+<li>What would it take to load bars as a stream, so that memory stops limiting backtest length?</li>
+<li>Should imports quarantine suspicious prices or only flag them?</li>
+<li>If the dashboard is ever reachable beyond a private network, what is the smallest acceptable login?</li></ul></section></main></div>
+
+<div id="tip" role="status"></div><script type="application/json" id="nodes">{
+ "cli": [
+  "CLI",
+  "Entry point for everything that writes market data or starts a session.",
+  [
+   "src/cli/main.py",
+   "src/cli/commands/ (backtest, data, live, report, strategy …)"
+  ],
+  [
+   "35 leaf commands. <code>live start<\/code> has stable exit codes: 0 clean, 1 config/state/DB/reconcile failure, 2 usage, 3 safety gate refused, 4 broker unreachable.",
+   "Runs the simulation in its own process, so a crash costs one run."
+  ]
+ ],
+ "web": [
+  "Web UI + REST",
+  "Server-rendered dashboard for one user.",
+  [
+   "src/api/web.py",
+   "src/api/ui/",
+   "src/api/rest/"
+  ],
+  [
+   "<code>POST /backtests/run<\/code> runs the engine inside the server process under one <code>asyncio.Lock<\/code>; a second request gets 409.",
+   "<code>engine.run()<\/code> is synchronous, so the whole server freezes during a run and the <code>wait_for<\/code> timeout cannot interrupt it.",
+   "Delete and rerun routes are placeholders that do nothing yet. The app has no authentication, so network placement is the only control."
+  ]
+ ],
+ "mcp": [
+  "Research MCP server",
+  "The research workflow as tools for an AI client.",
+  [
+   "src/mcp_server/server.py",
+   "src/mcp_server/paper/",
+   "src/mcp_server/worker.py"
+  ],
+  [
+   "45 tools in <code>REGISTERED_TOOLS<\/code>, pinned by a test.",
+   "Reads paper sessions, but cannot start or stop one; <code>paper_commands<\/code> hands back CLI text for a person to run.",
+   "Reads PostgreSQL directly (not drawn, to keep the picture readable)."
+  ]
+ ],
+ "worker": [
+  "Job worker",
+  "A fresh process per research job.",
+  [
+   "python -m src.mcp_server.worker DIR",
+   "~/.ntrader/mcp/jobs"
+  ],
+  [
+   "File-backed store: request, status, progress, log and result per job. One owner through <code>flock<\/code>.",
+   "Cancel is SIGTERM, then SIGKILL after 3 s. Default timeout 3,600 s. A restarted server adopts live workers.",
+   "Checks that the run row exists before it reports done. It has no memory limit of its own."
+  ]
+ ],
+ "vendors": [
+  "Data vendors",
+  "Files and polled REST, never a stream.",
+  [
+   "src/services/firstrate/",
+   "src/services/crypto/",
+   "src/services/metadata/fmp_client.py",
+   "src/services/csv_loader.py"
+  ],
+  [
+   "FirstRate files for stocks, ETFs, futures, FX and crypto; the Kraken OHLCVT archive over HTTP range reads with SHA256SUMS.",
+   "FMP answers one question: which venue and currency a ticker has (300 requests/min)."
+  ]
+ ],
+ "ibg": [
+  "IB Gateway",
+  "The only broker connection, and the authority on positions.",
+  [
+   "src/services/ibkr_client.py (history)",
+   "src/core/live_node_builder.py (live node)"
+  ],
+  [
+   "Client ids are split: 10 live data and execution, 11 reconcile command, 1–6 historical fetches.",
+   "Historical fetch is limited to 45 requests/s, 90% of the documented 50."
+  ]
+ ],
+ "ingest": [
+  "Ingestion services",
+  "Turn vendor files into verified, close-stamped bars.",
+  [
+   "src/services/firstrate/import_service.py",
+   "src/services/firstrate/series_writer.py",
+   "src/services/bar_timestamps.py",
+   "scripts/import-unit.sh"
+  ],
+  [
+   "Memory depends on chunk size, not file size.",
+   "A <code>.import-incomplete<\/code> marker stays until the series is verified and its metadata is saved.",
+   "Raw OHLC problems are warnings. Nothing filters a wrong but well-formed price."
+  ]
+ ],
+ "live": [
+  "Live / paper host",
+  "Real-time control code around a Nautilus TradingNode.",
+  [
+   "src/core/live_session_runner.py",
+   "src/core/live_gate.py",
+   "src/core/live_account_gate.py",
+   "src/core/live_order_path.py",
+   "src/core/live_connection_monitor.py",
+   "src/core/live_runtime_reconcile.py"
+  ],
+  [
+   "36 files, 15,885 lines: about half of <code>src/core<\/code>.",
+   "Real money is unreachable today: the gate needs a flag that no CLI option sets.",
+   "No account-level cap on notional, daily loss or position size was found."
+  ]
+ ],
+ "parquet": [
+  "Parquet catalogs",
+  "Source of truth for market data.",
+  [
+   "src/services/data_catalog.py",
+   "NAUTILUS_PATH, CATALOG_BASE_PATH"
+  ],
+  [
+   "Nautilus <code>ParquetDataCatalog<\/code>: a folder per instrument and bar type, one part per 250k rows.",
+   "A run loads its whole range as Python objects in memory."
+  ]
+ ],
+ "pg": [
+  "PostgreSQL 16",
+  "Everything relational. The image is TimescaleDB, but no hypertable exists.",
+  [
+   "src/db/models/",
+   "src/db/repositories/",
+   "alembic/versions/ (head c5f8d2a6b1e7)"
+  ],
+  [
+   "Async repositories (asyncpg) for web and persistence, sync ones (psycopg2) for CLI, MCP and the live host.",
+   "The <code>trading_sessions<\/code> row doubles as the status channel between processes."
+  ]
+ ],
+ "redis": [
+  "Redis 7",
+  "Nautilus cache database for live sessions.",
+  [
+   "src/core/live_cache.py"
+  ],
+  [
+   "Orders, fills and positions keyed by a trader id derived from the session UUID, with AOF on.",
+   "Not a queue and not pub/sub. A 2 s reachability check runs first, because an unreachable Redis would hang the node forever."
+  ]
+ ],
+ "orch": [
+  "BacktestOrchestrator",
+  "One path from request to stored run.",
+  [
+   "src/core/backtest_orchestrator.py",
+   "src/models/backtest_request.py",
+   "src/services/provenance.py"
+  ],
+  [
+   "Stamps git commit, dirty flag, submodule commit and a <code>config_hash<\/code>.",
+   "A failed save is logged as a warning and a <code>run_id<\/code> is still returned; only the MCP worker checks.",
+   "An older runner, <code>src/core/backtest_runner.py<\/code> (1,769 lines), still exists."
+  ]
+ ],
+ "engine": [
+  "Nautilus BacktestEngine",
+  "Event loop, matching engine and accounts (nautilus_trader 1.220.0).",
+  [
+   "src/core/backtest_venue.py"
+  ],
+  [
+   "A fresh engine for every run. Venue is HEDGING with a MARGIN account.",
+   "Bars drive the clock: a strategy sees bar T only at T's close."
+  ]
+ ],
+ "fill": [
+  "Fill model",
+  "Decides what price an order gets.",
+  [
+   "src/core/fill_models.py"
+  ],
+  [
+   "<code>default<\/code>: a gapped stop fills at its trigger, which is optimistic.",
+   "<code>gap_aware<\/code>: a gapped stop fills at the open. Available through YAML or MCP only."
+  ]
+ ],
+ "gate": [
+  "Margin gate",
+  "Refuses orders the account cannot carry.",
+  [
+   "src/core/margin_gate.py"
+  ],
+  [
+   "Wraps the message-bus endpoint <code>RiskEngine.execute<\/code>, because this Nautilus version never refuses over-margin orders on margin accounts.",
+   "Not installed for equity runs. There are no margin calls or liquidations."
+  ]
+ ],
+ "extract": [
+  "Results extractor",
+  "Same metrics for a backtest and a sealed paper session.",
+  [
+   "src/core/results_extractor.py",
+   "src/core/mark_to_market.py"
+  ],
+  [
+   "Daily mark-to-market equity, trade statistics and a random-entry baseline. A baseline failure does not fail the run.",
+   "NaN and infinity are refused at the database boundary."
+  ]
+ ],
+ "registry": [
+  "@register_strategy",
+  "The whole plugin contract.",
+  [
+   "src/core/strategy_registry.py",
+   "src/core/strategy_factory.py"
+  ],
+  [
+   "Name, description, config class, optional Pydantic parameter model, defaults and aliases.",
+   "An import error during discovery is only a warning, so a broken strategy goes missing quietly."
+  ]
+ ],
+ "builtin": [
+  "Built-in examples",
+  "Public reference strategies.",
+  [
+   "src/core/strategies/sma_crossover.py"
+  ],
+  [
+   "Simple moving-average examples that exercise the contract. The buy-and-hold benchmark lives apart in <code>src/core/benchmarks/<\/code> and is not in the registry."
+  ]
+ ],
+ "custom": [
+  "Private submodule",
+  "A separate private repository mounted at one path. Treated as opaque here.",
+  [
+   "src/core/strategies/custom (git submodule)"
+  ],
+  [
+   "Core code never imports it by name; discovery finds it by path.",
+   "Its commit is stamped on every run, so results stay traceable without exposing contents."
+  ]
+ ]
+}</script><script>
+(function(){var d=document,R=d.documentElement,$=function(s,r){return Array.prototype.slice.call((r||d).querySelectorAll(s))};
+var tabs=$('nav a'),ids=tabs.map(function(a){return a.hash.slice(1)});
+function show(id,focus){var i=ids.indexOf(id);if(i<0)i=0;$('main>section').forEach(function(s,j){s.classList.toggle('on',i===j)});tabs.forEach(function(t,j){t.setAttribute('aria-selected',i===j);t.tabIndex=i===j?0:-1});
+var n=tabs[i].parentNode;if(n.scrollWidth>n.clientWidth)n.scrollLeft=tabs[i].offsetLeft-40;if(focus)tabs[i].focus({preventScroll:true})}
+function go(id,f){try{history.pushState(null,'','#'+id)}catch(e){}show(id,f);window.scrollTo(0,0)}
+d.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(a){e.preventDefault();go(a.hash.slice(1));if(a.dataset.go)flow($('[data-flow='+a.dataset.go+']')[0])}});
+window.addEventListener('popstate',function(){show(location.hash.slice(1))});window.addEventListener('hashchange',function(){show(location.hash.slice(1))});
+$('nav div')[0].addEventListener('keydown',function(e){var k={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];if(!k)return;e.preventDefault();var i=tabs.indexOf(d.activeElement);go(ids[(i+k+ids.length)%ids.length],true)});
+var fl=$('.sub button');function flow(b){fl.forEach(function(x){var on=x===b;x.setAttribute('aria-selected',on);d.getElementById(x.dataset.flow).classList.toggle('on',on)})}fl.forEach(function(b){b.onclick=function(){flow(b)}});flow(fl[0]);
+var key=function(el,fn){el.addEventListener('click',fn);el.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}})};
+var N=JSON.parse(d.getElementById('nodes').textContent),box=d.getElementById('detail');
+function node(g){var n=N[g.dataset.node];$('.hit').forEach(function(x){x.classList.toggle('sel',x===g)});box.innerHTML='<h4>'+n[0]+'</h4><p>'+n[1]+'</p><div class="paths">'+n[2].map(function(p){return '<code>'+p+'</code>'}).join('')+'</div><ul>'+n[3].map(function(p){return '<li>'+p+'</li>'}).join('')+'</ul>'}
+$('.hit').forEach(function(g){key(g,function(){node(g)})});
+node($('[data-node=orch]')[0]);$('.seq').forEach(function(q){var c=0,n=$('.steps li',q).length;function set(i){c=Math.max(0,Math.min(n,i));q.classList.toggle('go',c>0);$('[data-step]',q).forEach(function(e){var s=+e.dataset.step;e.classList.toggle('cur',s===c);e.classList.toggle('past',s<c)});$('.pos',q)[0].textContent=c?'Step '+c+' of '+n:n+' steps'}
+$('button',q).forEach(function(b){b.onclick=function(){var a=b.dataset.act;set(a==='all'?0:a==='next'?(c>=n?1:c+1):Math.max(1,c-1))}});$('[data-step]',q).forEach(function(e){key(e,function(){set(+e.dataset.step)})})});
+var tip=d.getElementById('tip');function at(e,x,y){tip.textContent=e.dataset.tip;tip.style.opacity=1;tip.style.left=Math.min(x+14,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(y+16)+'px'}
+$('.bar').forEach(function(b){b.addEventListener('mousemove',function(e){at(b,e.clientX,e.clientY)});b.addEventListener('focus',function(){var r=b.getBoundingClientRect();at(b,r.left+r.width/2,r.top)});['mouseleave','blur'].forEach(function(k){b.addEventListener(k,function(){tip.style.opacity=0})})});
+var th=d.getElementById('theme');function dark(){return R.dataset.theme?R.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches}function lab(){th.textContent=dark()?'Light theme':'Dark theme'}
+th.onclick=function(){R.dataset.theme=dark()?'light':'dark';try{localStorage.setItem('ntsd-theme',R.dataset.theme)}catch(e){}lab()};lab();show(location.hash.slice(1))})();
+</script></body></html>
