@@ -29,7 +29,7 @@ svg .grp{fill:none;stroke:var(--rule)}svg .grp.red{stroke:var(--red);stroke-dash
 svg .ln{fill:none;stroke:var(--fg);stroke-width:1.4}svg .ln.soft,svg .ret .ln{stroke-dasharray:5 4}#ah path{fill:var(--fg)}
 svg .life{stroke:var(--rule)}svg .band{fill:none;stroke:var(--mut);stroke-dasharray:3 4}svg .num{fill:var(--fg)}svg .tn{fill:var(--bg);font-size:11px;font-weight:700}
 svg .st{cursor:pointer}.seq.go .st{opacity:.22}.seq.go .st.past{opacity:.6}.seq.go .st.cur{opacity:1}.seq .cur .num{fill:var(--red)}.seq .cur .ln{stroke:var(--red);stroke-width:2.4}
-.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}.pos{font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:4px;padding:8px 0;position:sticky;top:0;background:var(--bg);z-index:2}.pos{font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
 .steps{columns:2;column-gap:40px;font-size:15px;padding-left:28px;margin-top:16px}.steps li{break-inside:avoid;padding:5px 8px;margin:0;cursor:pointer;border-left:3px solid transparent}.steps li::marker{font-weight:700}.steps li.cur{background:var(--soft);border-left-color:var(--red)}
 .sub{display:flex;flex-wrap:wrap;gap:0;border-bottom:2px solid var(--fg)}.sub button{border:0;padding:10px 18px;font-size:16px}.sub button[aria-selected=true]{background:var(--fg);color:var(--bg)}html:not(.js) .sub,html:not(.js) .ctl{display:none}.js .flow{display:none}.js .flow.on{display:block}
 .detail{background:var(--soft);padding:16px 20px;margin-top:12px;min-height:150px}.detail h4{font-size:18px}.detail p{margin:4px 0}.detail .paths{display:flex;flex-wrap:wrap;gap:4px 18px;margin:8px 0}
@@ -39,7 +39,7 @@ svg .grid{stroke:var(--rule)}svg .ref{stroke:var(--mut);stroke-width:1.5;stroke-
 svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up{fill:var(--bg)}svg .cd.dn{fill:var(--mut)}svg .dot{stroke:var(--bg);stroke-width:2}svg .dot.a{fill:var(--fill2)}svg .dot.b{fill:var(--fill)}
 #tip{position:fixed;pointer-events:none;background:var(--fg);color:var(--bg);padding:6px 10px;font-size:14px;max-width:280px;opacity:0;z-index:9}
 .topic{border-top:2px solid var(--fg);padding:12px 0 16px;margin-top:20px}.topic h3{margin:4px 0 8px;font-size:22px}.topic .ref-n{color:var(--mut)}details{margin:12px 0}summary{cursor:pointer;padding:6px 0}
-@media(max-width:900px){.wrap{display:block}nav{border:0;border-bottom:1px solid var(--rule);position:sticky;top:0;background:var(--bg);z-index:5}nav div{position:static;display:flex;overflow-x:auto;padding:0 8px}nav a{padding:12px 10px;white-space:nowrap;border-left:0;border-bottom:4px solid transparent;gap:6px}nav a span{width:auto}nav a[aria-selected=true]{border-bottom-color:var(--red)}main{padding:16px 16px 56px}header{padding:16px}.two,.three{grid-template-columns:1fr}.steps{columns:1}h2{font-size:27px}.lead{font-size:18px}table{min-width:620px}html{scroll-padding-top:64px}}
+@media(max-width:900px){.wrap{display:block}nav{border:0;border-bottom:1px solid var(--rule);position:sticky;top:0;background:var(--bg);z-index:5}nav div{position:static;display:flex;overflow-x:auto;padding:0 8px}nav a{padding:12px 10px;white-space:nowrap;border-left:0;border-bottom:4px solid transparent;gap:6px}nav a span{width:auto}nav a[aria-selected=true]{border-bottom-color:var(--red)}main{padding:16px 16px 56px}header{padding:16px}.two,.three{grid-template-columns:1fr}.steps{columns:1}.ctl{top:62px}h2{font-size:27px}.lead{font-size:18px}table{min-width:620px}html{scroll-padding-top:64px}}
 @media print{.js section,.js .flow{display:block!important}nav,.ctl,.sub,#theme,#detail{display:none!important}.wrap{display:block}section{break-before:page}svg{min-width:0!important}}
 @media(prefers-reduced-motion:no-preference){.seq .st{transition:opacity .15s}}
 </style>
@@ -131,7 +131,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <h3>In scope</h3>
 <ul>
 <li><b>Data ingestion:</b> vendor files and REST into verified Parquet catalogs.</li>
-<li><b>Backtesting:</b> one instrument, or several in one account, over stocks, ETFs, futures, FX and spot crypto.</li>
+<li><b>Backtesting:</b> one instrument, or several in one engine run, over stocks, ETFs, futures, FX and spot crypto.</li>
 <li><b>Research studies:</b> sweeps, walk-forward, cost stress, breadth, Monte Carlo, regimes, and one-time out-of-sample tests.</li>
 <li><b>Paper trading:</b> long-running sessions against an IBKR paper account.</li>
 <li><b>Dashboard and reports:</b> runs, charts, trades, comparisons, exports.</li>
@@ -165,7 +165,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <tr><th scope="row">Historical OHLCV</th><td>Named Parquet catalogs, <code>data import</code>, <code>data check</code>, web explorer</td><td>No filter for wrong but well-formed prices</td></tr>
 <tr><th scope="row">Real-time OHLCV</th><td>IBKR bars pushed to the live host over TCP</td><td>Goes to strategies only. The web UI has no live price view</td></tr>
 <tr><th scope="row">Order and trade status</th><td><code>live status</code>, MCP <code>get_session</code>, <code>trades</code> table</td><td><b class="tag gap">gap</b> No order history in Postgres; signal price is not recorded</td></tr>
-<tr><th scope="row">Multi-asset backtests</th><td>Per-asset fees, margin, tick size and session close; shared account with <code>backtest run-multi</code></td><td><b class="tag gap">gap</b> <code>run-multi</code> results are not saved to the database yet</td></tr>
+<tr><th scope="row">Multi-asset backtests</th><td>Per-asset fees, margin, tick size and session close. <code>backtest run-multi</code> runs several instruments in one engine, with one account per venue</td><td><b class="tag gap">gap</b> Each venue gets the full starting balance, so a two-venue run deploys twice the capital. <code>run-multi</code> results are not saved to the database yet</td></tr>
 <tr><th scope="row">Study runs</th><td><code>research_*</code> tables, trial budgets, frozen candidates, one-time out-of-sample run</td><td>MCP only. No CLI or web screens</td></tr>
 <tr><th scope="row">Strategy discovery</th><td><code>@register_strategy</code> and <code>StrategyRegistry.discover()</code></td><td>An import error is a warning, so a broken strategy is just absent</td></tr>
 <tr><th scope="row">Compare paper with backtest</th><td><code>live seal</code> turns a stopped session into a <code>run_type='paper'</code> row with the same metrics</td><td>Trade-level only. Slippage cannot be computed</td></tr></tbody></table></div></section>
@@ -511,7 +511,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <li data-step="9" tabindex="0"><b>fill the order.</b> <code>default</code>: a market order fills at T's close, and a gapped stop at its trigger. <code>gap_aware</code>: gapped stops fill at the open, and orders tagged for the next open fill at T+1's open.</li>
 <li data-step="10" tabindex="0"><b>fill and position events.</b> Commissions and any slippage drag are booked here.</li>
 <li data-step="11" tabindex="0"><b>account, orders, positions.</b> Then mark-to-market daily equity, statistics and a random-entry baseline.</li>
-<li data-step="12" tabindex="0"><b>save run, metrics, curve, trades.</b> One transaction, with savepoints for trades and baselines. Failed runs are saved too.</li>
+<li data-step="12" tabindex="0"><b>save run, metrics, curve, trades.</b> One transaction, with savepoints for the curve, trades and baselines. The curve is best effort. Failed runs are saved too.</li>
 <li data-step="13" tabindex="0"><b>run_id.</b> Returned even if the save failed. The MCP worker checks that the row exists; the web page redirects regardless.</li></ol></div></figure>
 <figure>
 <div class="figh"><b>Fig 5</b> What the fill model changes (illustrative prices)</div>
@@ -639,7 +639,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <li data-step="12" tabindex="0"><b>place order, once.</b> Through the Nautilus risk and execution engines. Nothing is ever resubmitted automatically.</li>
 <li data-step="13" tabindex="0"><b>accepted, rejected or filled.</b> Logged, and rejections are counted on the session row.</li>
 <li data-step="14" tabindex="0"><b>order, fill, position.</b> Nautilus keeps its own state here. It can be rebuilt from IBKR.</li>
-<li data-step="15" tabindex="0"><b>closed trade.</b> A running session writes only closed trades, idempotently. There is no orders table. A forced seal later adds any position still held, as a trade without an exit.</li>
+<li data-step="15" tabindex="0"><b>closed trade.</b> A running session writes only closed trades, idempotently. There is no orders table. A forced seal can later add positions found in the session cache, as trades without an exit.</li>
 <li data-step="16" tabindex="0"><b>heartbeat (30 s).</b> <code>live status</code> and the MCP session tools read this row instead of asking the process.</li>
 <li data-step="17" tabindex="0"><b>re-check positions (60 s).</b> A disagreement must be seen twice before it is corrected. If the broker contradicts a strategy's position, the session stops and leaves positions alone.</li></ol></div></figure>
 <figure>
@@ -661,6 +661,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <rect x="698" y="32" width="150" height="58"/><text x="710" y="54" class="tt" text-anchor="start">sealed</text><text x="710" y="72" class="ts" text-anchor="start">terminal</text></g><text x="8" y="172" class="tg" text-anchor="start">BROKER CONNECTION (in the session process)</text>
 <path class="ln " d="M158 219 L238 219" marker-end="url(#ah)"/><text x="198" y="211" class="tl" text-anchor="middle">link up</text>
 <path class="ln " d="M388 219 L468 219" marker-end="url(#ah)"/><text x="428" y="211" class="tl" text-anchor="middle">clean check</text>
+<path class="ln " d="M468 237 L392 237" marker-end="url(#ah)"/><text x="428" y="263" class="tl" text-anchor="middle">3 failed checks</text>
 <path class="ln " d="M543 248 L543 290 L424 290 L424 320 L392 320" marker-end="url(#ah)"/><text x="550" y="276" class="tl" text-anchor="start">link down</text>
 <path class="ln " d="M290 296 L290 252" marker-end="url(#ah)"/><text x="295" y="286" class="tl" text-anchor="start">link up</text>
 <path class="ln " d="M336 248 L336 292" marker-end="url(#ah)"/><text x="344" y="274" class="tl" text-anchor="start">drop</text>
@@ -676,7 +677,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <rect x="238" y="296" width="150" height="58"/><text x="250" y="318" class="tt" text-anchor="start">lost</text><text x="250" y="336" class="ts" text-anchor="start">orders withheld</text></g>
 <g class="bx ">
 <rect x="8" y="296" width="150" height="58"/><text x="20" y="318" class="tt" text-anchor="start">halted</text><text x="20" y="336" class="ts" text-anchor="start">orders withheld</text></g><text x="640" y="205" class="tl" text-anchor="start">Orders are permitted only in</text><text x="640" y="222" class="tl" text-anchor="start">connected with a fresh reading.</text><text x="640" y="246" class="tl" text-anchor="start">A live socket alone is not enough:</text><text x="640" y="263" class="tl" text-anchor="start">positions must reconcile first.</text></svg></div>
-<figcaption>Session status is stored and shared between processes. Connection state lives only in the session process and is read every 30 s, so “link down” means a poll saw the loss. A reading older than 60 s also withdraws permission, which covers a stalled poll.</figcaption></figure></div></section>
+<figcaption>Session status is stored and shared between processes. Connection state lives only in the session process and is read every 30 s, so “link down” means a poll saw the loss. A reading older than 60 s also withdraws permission, which covers a stalled poll. Three position checks in a row that get no answer from the broker withdraw it too, even with the link up, and the next clean check restores it. That withheld time is kept with the session across a restart. The 60 s halt clock runs in recovering as well as in lost.</figcaption></figure></div></section>
 <section id="protocols" role="tabpanel" aria-labelledby="t-protocols" tabindex="-1">
 <h2><span class="no">6</span>Protocols and streaming</h2>
 <p class="lead">The reference spends most of its streaming budget on pushing prices to millions of browsers. NTrader has one consumer that needs a stream, and it is a strategy, not a browser.</p>
@@ -770,8 +771,8 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <div class="scroll" tabindex="0" role="group" aria-label="Entity relationships for runs, trades, sessions and research tables (scrolls sideways on narrow screens)">
 <svg class="" viewBox="0 0 1176 545" style="min-width:1040px;max-width:1317px" role="img" aria-label="Entity relationships for runs, trades, sessions and research tables">
 <g transform="translate(18,0)"><text x="8" y="16" class="tg" text-anchor="start">RUNS</text><text x="430" y="16" class="tg" text-anchor="start">TRADES AND SESSIONS</text><text x="850" y="16" class="tg" text-anchor="start">RESEARCH</text>
-<path class="ln " d="M118 208 L118 248" marker-end="url(#ah)"/><text x="126" y="234" class="tl" text-anchor="start">1 : 1</text>
-<path class="ln " d="M10 190 L-7 190 L-7 375 L8 375" marker-end="url(#ah)"/><text x="0" y="335" class="tl" text-anchor="start">1 : 1</text>
+<path class="ln " d="M118 208 L118 248" marker-end="url(#ah)"/><text x="126" y="234" class="tl" text-anchor="start">1 : 0..1</text>
+<path class="ln " d="M10 190 L-7 190 L-7 375 L8 375" marker-end="url(#ah)"/><text x="0" y="335" class="tl" text-anchor="start">1 : 0..1</text>
 <path class="ln " d="M-7 375 L-7 465 L8 465" marker-end="url(#ah)"/><text x="0" y="425" class="tl" text-anchor="start">1 : N</text>
 <path class="ln " d="M250 90 L428 90" marker-end="url(#ah)"/><text x="338" y="82" class="tl" text-anchor="middle">1 : N, cascade</text>
 <path class="ln " d="M540 290 L540 210" marker-end="url(#ah)"/><text x="548" y="254" class="tl" text-anchor="start">1 : N</text>
@@ -789,7 +790,7 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <line class="hr" x1="10" x2="250" y1="277" y2="277"/><text x="20" y="269" class="tt" text-anchor="start">performance_metrics</text><text x="20" y="294" class="tm" text-anchor="start">backtest_run_id FK</text><text x="20" y="310" class="tm" text-anchor="start">Sharpe, drawdown, P&amp;L …</text></g>
 <g class="bx ">
 <rect x="10" y="340" width="240" height="70"/>
-<line class="hr" x1="10" x2="250" y1="367" y2="367"/><text x="20" y="359" class="tt" text-anchor="start">run_equity_curves</text><text x="20" y="384" class="tm" text-anchor="start">backtest_run_id FK</text><text x="20" y="400" class="tm" text-anchor="start">daily curve</text></g>
+<line class="hr" x1="10" x2="250" y1="367" y2="367"/><text x="20" y="359" class="tt" text-anchor="start">run_equity_curves</text><text x="20" y="384" class="tm" text-anchor="start">backtest_run_id FK</text><text x="20" y="400" class="tm" text-anchor="start">daily curve, backtests only</text></g>
 <g class="bx ">
 <rect x="10" y="430" width="240" height="70"/>
 <line class="hr" x1="10" x2="250" y1="457" y2="457"/><text x="20" y="449" class="tt" text-anchor="start">run_baselines</text><text x="20" y="474" class="tm" text-anchor="start">backtest_run_id FK</text><text x="20" y="490" class="tm" text-anchor="start">part: full | in | out of sample</text></g>
@@ -821,8 +822,8 @@ svg .wick{stroke:var(--fg)}svg .cd{stroke:var(--fg);stroke-width:1.25}svg .cd.up
 <h3>Worth knowing</h3>
 <ul>
 <li><b>Trades have two possible owners.</b> A backtest trade belongs to a run, a live trade to a session, and sealing links the two. A check constraint refuses orphans.</li>
-<li><b>Open trades have no exit.</b> A running session writes closed trades only. A forced seal (<code>live seal --force</code>) also records each position still held as a trade with a null exit, and leaves it out of the closed-trade metrics.</li>
-<li><b>Equity curves are JSON documents</b>, one row per run. Reading a whole curve is cheap; querying across curves is not.</li>
+<li><b>Open trades have no exit.</b> A running session writes closed trades only. A forced seal (<code>live seal --force</code>) also records each eligible position in the session’s Redis cache as a trade with a null exit, and leaves it out of the closed-trade metrics. It never asks the broker. An empty cache is sealed as “holdings unknown”, positions of another account are counted but not recorded, and working orders are reported but not cancelled.</li>
+<li><b>Equity curves are JSON documents</b>, at most one row per backtest. The write is best effort, so a run can exist without one. A sealed paper run never has a row: its closed-trade series sits in <code>config_snapshot.session_conditions.equity_series</code>.</li>
 <li><b>Soft references.</b> Study trials point at runs by UUID without a foreign key, so deleting a run can leave a dangling trial.</li></ul></section>
 <section id="contracts" role="tabpanel" aria-labelledby="t-contracts" tabindex="-1">
 <h2><span class="no">8</span>API contracts and integration boundaries</h2>
@@ -1268,8 +1269,9 @@ var key=function(el,fn){el.addEventListener('click',fn);el.addEventListener('key
 var N=JSON.parse(d.getElementById('nodes').textContent),box=d.getElementById('detail');
 function node(g){var n=N[g.dataset.node];$('.hit').forEach(function(x){x.classList.toggle('sel',x===g)});box.innerHTML='<h4>'+n[0]+'</h4><p>'+n[1]+'</p><div class="paths">'+n[2].map(function(p){return '<code>'+p+'</code>'}).join('')+'</div><ul>'+n[3].map(function(p){return '<li>'+p+'</li>'}).join('')+'</ul>'}
 $('.hit').forEach(function(g){key(g,function(){node(g)})});
-node($('[data-node=orch]')[0]);$('.seq').forEach(function(q){var c=0,n=$('.steps li',q).length;function set(i){c=Math.max(0,Math.min(n,i));q.classList.toggle('go',c>0);$('[data-step]',q).forEach(function(e){var s=+e.dataset.step;e.classList.toggle('cur',s===c);e.classList.toggle('past',s<c)});$('.pos',q)[0].textContent=c?'Step '+c+' of '+n:n+' steps'}
-$('button',q).forEach(function(b){b.onclick=function(){var a=b.dataset.act;set(a==='all'?0:a==='next'?(c>=n?1:c+1):Math.max(1,c-1))}});$('[data-step]',q).forEach(function(e){key(e,function(){set(+e.dataset.step)})})});
+node($('[data-node=orch]')[0]);$('.seq').forEach(function(q){var c=0,n=$('.steps li',q).length;function reveal(page){var g=$('.st.cur',q)[0];if(!g)return;var w=$('.scroll',q)[0],a=w.getBoundingClientRect(),b=g.getBoundingClientRect(),n=$('.num',g)[0].getBoundingClientRect(),x=b.width<a.width-24?b.left+b.width/2-a.left-a.width/2:n.left-b.left<b.right-n.right?n.left-a.left-16:n.right-a.right+16;w.scrollLeft+=x;if(page&&(b.top<150||b.bottom>innerHeight-24))window.scrollBy(0,b.top-innerHeight/2)}
+function set(i,page){c=Math.max(0,Math.min(n,i));q.classList.toggle('go',c>0);$('[data-step]',q).forEach(function(e){var s=+e.dataset.step;e.classList.toggle('cur',s===c);e.classList.toggle('past',s<c)});$('.pos',q)[0].textContent=c?'Step '+c+' of '+n:n+' steps';reveal(page)}
+$('button',q).forEach(function(b){b.onclick=function(){var a=b.dataset.act;set(a==='all'?0:a==='next'?(c>=n?1:c+1):Math.max(1,c-1),true)}});$('[data-step]',q).forEach(function(e){key(e,function(){set(+e.dataset.step)})})});
 var tip=d.getElementById('tip');function at(e,x,y){tip.textContent=e.dataset.tip;tip.style.opacity=1;tip.style.left=Math.min(x+14,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(y+16)+'px'}
 $('.bar').forEach(function(b){b.addEventListener('mousemove',function(e){at(b,e.clientX,e.clientY)});b.addEventListener('focus',function(){var r=b.getBoundingClientRect();at(b,r.left+r.width/2,r.top)});['mouseleave','blur'].forEach(function(k){b.addEventListener(k,function(){tip.style.opacity=0})})});
 var th=d.getElementById('theme');function dark(){return R.dataset.theme?R.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches}function lab(){th.textContent=dark()?'Light theme':'Dark theme'}
