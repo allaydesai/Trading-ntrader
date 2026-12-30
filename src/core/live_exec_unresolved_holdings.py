@@ -23,14 +23,25 @@ when an upgrade makes the engine's own pass survive such a holding.
 
 from typing import Any
 
-__all__ = ["install_unresolved_holding_tolerance"]
+__all__ = ["NOT_FOUND_MESSAGES", "install_unresolved_holding_tolerance"]
+
+#: How the adapter's ``get_instrument`` words "IBKR cannot describe this": its
+#: not-found error, and the two for a combo (``BAG``) it cannot build. It has no
+#: exception type for them. Reworded upstream, the error is raised again and the start
+#: fails loudly; the tests drive the real adapter, so they fail first.
+NOT_FOUND_MESSAGES = (
+    "Instrument not found for contract",
+    "Failed to load BAG contract",
+    "Invalid BAG contract",
+)
 
 
 def install_unresolved_holding_tolerance(client: Any) -> None:
     """Make ``client.instrument_provider.get_instrument`` return ``None`` for "not found".
 
-    Only the adapter's own ``ValueError`` is read that way. Anything else still
-    raises, so adapter drift keeps failing the start.
+    Only the adapter's own :data:`NOT_FOUND_MESSAGES` are read that way. Any other
+    error, ``ValueError`` included, still raises, so adapter drift keeps failing the
+    start.
 
     Args:
         client: The IB execution client, immediately after the factory built it
@@ -47,7 +58,9 @@ def install_unresolved_holding_tolerance(client: Any) -> None:
     async def get_instrument(contract: Any) -> Any | None:
         try:
             return await stock(contract)
-        except ValueError:
+        except ValueError as error:
+            if not str(error).startswith(NOT_FOUND_MESSAGES):
+                raise
             return None  # the adapter has already logged the contract as an error
 
     provider.get_instrument = get_instrument

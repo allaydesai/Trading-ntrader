@@ -177,14 +177,25 @@ class TestTheTolerance:
         assert await provider.get_instrument(_contract("NVDA", NVDA_CON_ID)) == NVDA
         assert await provider.get_instrument(_contract("ODD", ODD_CON_ID)) is None
 
-    async def test_any_other_error_is_not_swallowed(self):
+    async def test_a_combo_the_adapter_cannot_build_is_not_found_either(self):
+        """Story 5.7 names a ``BAG`` among the holdings that must not stop a session."""
+        combo = _contract("SPREAD", 222)
+        combo.secType = "BAG"
+
+        assert await _session().client.instrument_provider.get_instrument(combo) is None
+
+    @pytest.mark.parametrize("error", [RuntimeError, ValueError])
+    async def test_any_other_error_is_not_swallowed(self, error):
+        """A ``ValueError`` too, unless it is the adapter's own "not found": the broker
+        reader uses this provider, so it would log a parsing failure as a missing contract."""
+
         async def _broken(contract):
-            raise RuntimeError("adapter drift")
+            raise error("adapter drift")
 
         client = SimpleNamespace(instrument_provider=SimpleNamespace(get_instrument=_broken))
         install_unresolved_holding_tolerance(client)
 
-        with pytest.raises(RuntimeError, match="adapter drift"):
+        with pytest.raises(error, match="adapter drift"):
             await client.instrument_provider.get_instrument(object())
 
     def test_a_provider_without_the_method_is_loud_at_build_time(self):
