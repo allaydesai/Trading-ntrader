@@ -57,7 +57,7 @@ The engine must be configured in this exact order. Violations cause cryptic erro
 
 ```python
 config = BacktestEngineConfig(trader_id=TraderId("BACKTESTER-001"))
-engine = BacktestEngine(config=config)
+engine = new_backtest_engine(config)  # src.core.backtest_venue: our risk statistics too
 
 # 1. Add venue FIRST (before instrument)
 engine.add_venue(venue=venue, oms_type=OmsType.HEDGING,
@@ -1009,6 +1009,12 @@ logged and swallowed, and a refusal from IB is logged as "Unknown subscription e
 to its live fill handler. The engine recognises a repeated fill only within the position's current
 cycle, so after buy, sell, buy on one day a restart would replay the sell and turn a held position
 flat. The patch returns `[]`, as 1.220 did.
+
+**A holding IBKR cannot describe is skipped in Nautilus's own pass**
+(`src/core/live_exec_unresolved_holdings.py`, same factory). `get_instrument` raises for it, which
+loses the adapter's whole mass status; 1.221 turns that into a failed startup reconciliation and
+never starts the trader (1.220 only warned). The patch returns `None`, the adapter skips the row,
+and our own `reconcile` phase still names it, or refuses the start when its symbol is held.
 
 **The catch-up burst it exposes.** The resubscribe's history request replays every bar that closed
 during the outage. The adapter's only guard drops bars older than the last one it saw, and
