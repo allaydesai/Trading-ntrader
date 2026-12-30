@@ -1,63 +1,57 @@
-"""Make the IB adapter's bar resubscribe work after a reconnect (Story 5.9).
+"""Record a bar resubscribe after a reconnect, and stop a session it fails (Story 5.9).
 
-**This module patches an upstream defect** (PO ruling, Allay 2026-10-12: "fix it
-ourselves"), in the ``live_exec_avg_px`` shape: a narrow instance-level patch,
-applied where the node builder's factory builds the client.
+**What the adapter does itself.** On every reconnect ``_resubscribe_all`` calls
+each subscription's stored handle, ``partial(subscribe_historical_bars, ...,
+params=)``, which re-issues the history request. Up to nautilus 1.220 that handle
+could not be called (upstream #3002) and this module carried the fix; 1.221 fixed
+it, so nothing here makes the request work any more.
 
-The defect, read off the installed 1.220.0 wheel and driven for real by
-``tests/component/core/test_live_bar_resubscribe.py``: ``_subscribe`` stores a
-historical-bars subscription's handle as ``partial(subscribe_historical_bars,
-bar_type=, contract=, use_rth=, handle_revised_bars=, start=)``
-(``client/market_data.py:147-152, 457-465``). ``subscribe_historical_bars``
-takes no ``start`` and requires a ``params`` (``:416-423``), so on every
-reconnect ``_resubscribe_all`` (``client/client.py:325-342``) raises
-``TypeError`` on that handle, logs it and carries on. Measured live (P23,
-2026-10-12): the session stays connected, reconciled and permitted to trade,
-and never receives another bar.
+**What it still does not do** is tell anyone when the feed stays dead. A
+resubscribe that raises is logged and swallowed, and one IB refuses is logged as
+"Unknown subscription error"; either way the session stays connected, reconciled
+and permitted to trade, and never receives another bar (measured live, P23,
+2026-10-12). PO ruling R2: the session then stops with exit ``1``, as adapter
+drift does (Story 5.8), rather than sit up unable to hear a price.
 
-The patch is an **instance** attribute on the ``InteractiveBrokersClient``.
-``_subscribe`` compares ``subscription_method == self.subscribe_historical_bars``
-with both sides looked up at call time, so the stored partial wraps this
-wrapper, keeping the keyword shape the adapter reads back (``start`` for the
-history filter, ``handle_revised_bars``). A call **with** ``params`` is the
-adapter's own initial path and is delegated unchanged. A call **without**
-``params`` can only be the stored handle, i.e. a resubscribe: it is delegated
-with ``params={"start_ns": None}``, which keeps the adapter's 300-bar window, and
-the stored ``start`` keyword still filters the replay. Must be installed before
-the first ``subscribe_bars`` (measured: a wrapper installed after leaves the
-stored partial pointing at the stock method), so it runs inside
-``node.build()``.
+**How.** An **instance** attribute on the ``InteractiveBrokersClient`` wraps
+``subscribe_historical_bars``. ``_subscribe`` compares ``subscription_method ==
+self.subscribe_historical_bars`` with both sides looked up at call time, so the
+stored partial wraps this wrapper. Every call is delegated unchanged. A call whose
+``params`` is the very dict the stored handle carries can only be that handle,
+i.e. a resubscribe. Must be installed before the first ``subscribe_bars`` (a
+wrapper installed after leaves the stored partial pointing at the stock method),
+so it runs inside ``node.build()``.
 
 **Installed via the exec factory** because the client is shared: data and exec
-use one ``(host, port, client_id)`` (``factories.py:112-127``), so the exec
-client's ``_client`` is the data client's (story D-A). A data-factory subclass
-would break two integration pins for nothing.
+use one ``(host, port, client_id, fetch_all_open_orders)`` (``factories.py``), so
+the exec client's ``_client`` is the data client's (story D-A). A data-factory
+subclass would break two integration pins for nothing.
 
 **What it records.** One :data:`RESUBSCRIBED_EVENT` per bar subscription whose
-history request was re-issued. A resubscribe that raises anyway is logged as
+history request was re-issued. A resubscribe that raises is logged as
 :data:`RESUBSCRIBE_FAILED_EVENT` (bar type and error type, never the error's
 text: third-party messages can carry the account, NFR26), noted on the client
-for :class:`BarFeedWatch`, and re-raised, so the adapter's own log is
-unchanged. PO ruling R2: the session then stops with exit ``1``, as adapter
-drift does (Story 5.8), rather than sit up unable to hear a price.
+for :class:`BarFeedWatch`, and re-raised, so the adapter's own log is unchanged.
+
+**What the replay may skip.** The adapter drops a replayed bar older than
+``_subscription_start_times``, which it moves to the *last* disconnection. When
+the connection drops again before a replay arrives, that is later than bars never
+delivered, and the strategy's indicators would silently miss them. So the wrapper
+puts the first subscription's start back, as the 1.220 handle had it; the adapter's
+``_bar_type_to_last_bar`` guard drops whatever was already delivered.
 
 **A refusal IB sends back** (code review P9, Allay 2026-10-13). IB refuses a
 history request through its error callback, not by a raise: a pacing ``162``,
 a ``504`` not-connected. The adapter retries only ``10189``/``366``/``102`` and
 logs any other code as "Unknown subscription error", leaving the subscription
-dead (``client/error.py:151-174``). So the shim also wraps the client's
+dead (``client/error.py:151-174``). So the module also wraps the client's
 ``_handle_subscription_error`` (looked up on the instance by
-``process_error``): an error on a request it re-issued, with a code the adapter
+``process_error``): an error on a request it saw re-issued, with a code the adapter
 does not answer itself (``10182`` ends in another reconnect) and that is not a
 warning, is a lost feed. It is noted and logged as :data:`RESUBSCRIBE_FAILED_EVENT`
 (``error_type="ib_error"`` and the code), then delegated unchanged. A
 subscription the session unsubscribes is removed before IB's ``162`` cancel
 answer arrives, so teardown never trips it (P24's log, 2026-10-13).
-
-**How this module should die.** ``TestTheAdapterDefect`` pins the stored
-handle's keywords, the method's signature and the swallowing resubscribe. When
-an upgrade fixes the adapter, they fail by name, and this module and its call
-site in :mod:`src.core.live_node_builder` can be deleted.
 """
 
 from typing import Any, ClassVar
@@ -78,7 +72,7 @@ __all__ = [
     "BarFeedLostError",
     "ERROR_HANDLER_ATTRIBUTE",
     "BarFeedWatch",
-    "install_bar_resubscribe_fix",
+    "install_bar_resubscribe_watch",
     "watched_reconciler",
 ]
 
@@ -98,7 +92,7 @@ EMITTED_BAR_FEED_EVENTS: tuple[str, ...] = (
     CATCH_UP_ORDER_WITHHELD_EVENT,
 )
 
-#: The adapter method this module replaces, pinned against the wheel's source.
+#: The adapter method this module wraps, pinned against the wheel's source.
 METHOD_ATTRIBUTE = "subscribe_historical_bars"
 
 #: Where a failed resubscribe is noted on the client, as ``(bar_type, error_type)``.
@@ -113,7 +107,7 @@ _STOCK_ATTRIBUTE = "_ntrader_stock_subscribe_historical_bars"
 #: The stock error handler, kept for the same reason.
 _STOCK_ERROR_ATTRIBUTE = "_ntrader_stock_handle_subscription_error"
 
-#: The request ids of the bar subscriptions the shim re-issued.
+#: The request ids of the bar subscriptions re-issued after a reconnect.
 _REISSUED_ATTRIBUTE = "_ntrader_bar_feed_reissued"
 
 #: Codes the adapter answers itself: retried, or (10182) another reconnect.
@@ -129,8 +123,8 @@ class BarFeedLostError(RuntimeError):
     operator_safe_message: ClassVar[bool] = True
 
 
-def install_bar_resubscribe_fix(client: Any) -> None:
-    """Replace ``client.subscribe_historical_bars`` with one a resubscribe can call.
+def install_bar_resubscribe_watch(client: Any) -> None:
+    """Wrap ``client.subscribe_historical_bars`` so a lost bar feed is noticed.
 
     Args:
         client: The shared ``InteractiveBrokersClient``, before any bar
@@ -151,24 +145,23 @@ def install_bar_resubscribe_fix(client: Any) -> None:
         contract: Any,
         use_rth: bool,
         handle_revised_bars: bool,
-        params: dict | None = None,
-        start: int | None = None,
+        params: dict[str, Any],
     ) -> None:
-        del start  # carried by the stored partial; the adapter's history filter reads it there
         call = {
             "bar_type": bar_type,
             "contract": contract,
             "use_rth": use_rth,
             "handle_revised_bars": handle_revised_bars,
+            "params": params,
         }
-        if params is not None:
-            await stock(**call, params=params)
-            return
         subscription = client._subscriptions.get(name=str(bar_type))
-        if subscription is not None:
-            reissued.add(subscription.req_id)
+        if subscription is None or subscription.handle.keywords.get("params") is not params:
+            await stock(**call)
+            return
+        reissued.add(subscription.req_id)
         try:
-            await stock(**call, params={"start_ns": None})
+            await stock(**call)
+            client._subscription_start_times[subscription.req_id] = params["first_start_ns"]
         except Exception as exc:
             failures.append((str(bar_type), type(exc).__name__))
             logger.error(

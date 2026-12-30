@@ -1725,6 +1725,9 @@ class TestImportPurity:
         # Story 4.3. Imported by `live_node_builder` and executed during
         # `node.build()`, beside `live_exec_avg_px`. Added in the creating commit.
         "src.core.live_exec_position_reports",
+        # Nautilus 1.221 upgrade. Imported by `live_node_builder` and executed
+        # during `node.build()`, beside the two above. Added in the creating commit.
+        "src.core.live_exec_fill_reports",
         # Story 4.5. Imported by the runner (`node:connect` and `trading`): it
         # reads the cache and the reconciliation proof in domain values — no
         # `src.db`/`src.services` import (AR38). Added in the creating commit.

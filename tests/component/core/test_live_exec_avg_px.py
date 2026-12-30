@@ -1,5 +1,9 @@
 """Component tests for the IB ``avg_px`` serialization workaround.
 
+On nautilus_trader 1.221 the serializer encodes a raw ``Price`` by itself, so the
+workaround is redundant there (``TestTheWheelBehaviour``). What follows is the
+1.220.0 account of the failure it was written for.
+
 Measured live on 2026-09-01, in the first session that ever received a real
 IBKR fill: the fill killed the ``ExecEngine`` outright.
 
@@ -98,29 +102,40 @@ def _serializer() -> MsgSpecSerializer:
     return MsgSpecSerializer(encoding=msgspec.msgpack)
 
 
-class TestTheWheelDefect:
-    """Pins the upstream behaviour this module exists to work around.
+class TestTheWheelBehaviour:
+    """Pins the upstream behaviour this module sits on top of.
 
-    These are canaries, not aspirations. If a nautilus_trader upgrade fixes the
-    adapter or teaches the serializer about ``Price``, they go red **by name**
-    and this whole module — plus its wiring in ``live_node_builder`` — becomes
-    deletable. That is the intended way for this workaround to die.
+    Up to 1.220.0 the first test asserted a ``TypeError``: the failure that took
+    the node down on 2026-09-01. 1.221 gave the serializer an encoding hook. If
+    a later release drops it, the first test goes red **by name** and the
+    module is load-bearing again.
     """
 
     @pytest.mark.component
-    def test_a_raw_price_inside_order_filled_info_cannot_be_serialized(self):
-        """The exact failure that took the node down on 2026-09-01."""
-        fill = _fill({"avg_px": Price.from_str("216.90")})
+    def test_a_raw_price_now_encodes_to_the_text_this_module_stores(self):
+        """With or without the patch, the cache holds the same bytes for ``avg_px``."""
+        price = Price.from_str("216.90")
+        prices = StringifiedAvgPrices()
+        prices["O-1"] = price
+        serializer = _serializer()
 
-        with pytest.raises(TypeError, match="Price"):
-            _serializer().serialize(fill)
+        raw = serializer.deserialize(serializer.serialize(_fill({"avg_px": price})))
+        patched = serializer.deserialize(serializer.serialize(_fill({"avg_px": prices["O-1"]})))
+
+        assert raw.info == patched.info == {"avg_px": "216.90"}
+
+    @pytest.mark.component
+    def test_the_adapter_still_stores_a_raw_price(self):
+        """The half of the defect 1.221 did not change: without the encoding
+        hook the crash would be back."""
+        source = Path(inspect.getfile(InteractiveBrokersExecutionClient)).read_text()
+
+        assert f"self.{AVG_PX_ATTRIBUTE}: dict[ClientOrderId, Price]" in source
+        assert f"self.{AVG_PX_ATTRIBUTE}[nautilus_order.client_order_id] = avg_px" in source
 
     @pytest.mark.component
     def test_the_same_fill_serializes_once_avg_px_is_a_string(self):
-        """Anti-tautology twin: the ONLY difference is the type of that one
-        value, so the test above is pinning the ``Price``, not some unrelated
-        defect in the fill fixture.
-        """
+        """The form the patched map hands over."""
         fill = _fill({"avg_px": "216.90"})
 
         assert _serializer().serialize(fill)
@@ -316,6 +331,8 @@ class TestInstall:
                 # which refuses a client missing these two adapter attributes.
                 self._handle_position_update = None
                 self._known_positions: dict = {}
+                # nautilus 1.221: and the fill-report suppression.
+                self.generate_fill_reports = None
                 # Story 5.9: and the bar-resubscribe patch, on the IB client
                 # the exec client shares with the data client.
                 self._client = SimpleNamespace(

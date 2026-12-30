@@ -1,18 +1,17 @@
-"""The IB adapter's bar resubscribe is made to work (Story 5.9, AC #1, #2, #4).
+"""A bar feed lost on reconnect is recorded, and stops the session (Story 5.9, AC #1, #2, #4).
 
-Nautilus 1.220's ``_subscribe`` stores a historical-bars subscription's handle
-as ``partial(subscribe_historical_bars, bar_type=, contract=, use_rth=,
-handle_revised_bars=, start=)`` — a ``start`` the method does not take and no
-``params``, which it requires — so ``_resubscribe_all`` raises ``TypeError``
-on every reconnect, logs it, and the session never sees another bar (live,
-P23 2026-10-12).
+Nautilus 1.221 fixed the defect this file was first written for (upstream #3002:
+1.220's stored handle could not be called, so ``_resubscribe_all`` raised, logged
+and carried on). What is left is ours: the adapter still swallows a resubscribe
+that raises, and still only logs one IB refuses, so a session can sit connected
+and hear no prices.
 
-Three groups, the ``test_live_exec_position_reports`` shape. The *canaries*
+Three groups, the ``test_live_exec_position_reports`` shape. The *adapter* tests
 drive the stock adapter on a real ``InteractiveBrokersClient`` (no socket: its
-``_eclient`` is a spy) and pin the defect; each fails by name on an upgrade
-that fixes or moves it, which is when the shim becomes deletable. The *proofs*
-drive the same real client with the shim installed. The *wiring* pins that the
-node builder's exec factory installs it on the shared client.
+``_eclient`` is a spy) and pin what the watch depends on; each fails by name on
+an upgrade that moves it. The *proofs* drive the same real client with the watch
+installed. The *wiring* pins that the node builder's exec factory installs it on
+the shared client.
 """
 
 import ast
@@ -45,7 +44,7 @@ from src.core.live_bar_resubscribe import (
     RESUBSCRIBED_EVENT,
     BarFeedLostError,
     BarFeedWatch,
-    install_bar_resubscribe_fix,
+    install_bar_resubscribe_watch,
 )
 from src.core.live_catch_up_gate import CATCH_UP_EVENT, CATCH_UP_ORDER_WITHHELD_EVENT
 
@@ -71,7 +70,6 @@ CONTRACT = IBContract(
 )
 RAW_ACCOUNT = "DU0000000"
 ADAPTER_SOURCE = Path(inspect.getfile(InteractiveBrokersClient.subscribe_historical_bars))
-DELETABLE = "src/core/live_bar_resubscribe.py and its call site may be deletable"
 
 
 class _Client:
@@ -99,7 +97,7 @@ class _Client:
         return self.loop.run_until_complete(coroutine)
 
     def subscribe(self) -> None:
-        """The adapter's initial call, as ``data.py:263-269`` makes it."""
+        """The adapter's initial call, as ``data.py`` makes it."""
         self.run(
             self.client.subscribe_historical_bars(
                 bar_type=BAR_TYPE,
@@ -139,22 +137,24 @@ def _no_account(logs) -> None:
         assert RAW_ACCOUNT not in repr(entry), entry
 
 
-class TestTheAdapterDefect:
-    """Canaries: the stock adapter, driven and read for real."""
+class TestTheAdapter:
+    """The stock adapter, driven and read for real."""
 
     @pytest.mark.acceptance_criterion("5.9d", AC_5_9D, SOURCE)
-    def test_the_stock_resubscribe_requests_nothing(self, ib):
-        """F1 without a broker: the reconnect re-issues no history request."""
+    def test_the_stock_resubscribe_reissues_the_history_request(self, ib):
+        """Upstream #3002, fixed in 1.221: no patch of ours makes this work."""
         ib.subscribe()
-        assert len(ib.requests) == 1
 
         ib.resubscribe_all()
 
-        assert len(ib.requests) == 1, f"the stock resubscribe works now: {DELETABLE}"
+        first, again = ib.requests
+        assert again["reqId"] == first["reqId"]
+        assert again["keepUpToDate"] is True
+        assert again["durationStr"] == first["durationStr"] == "18000 S"
 
     @pytest.mark.acceptance_criterion("5.9d", AC_5_9D, SOURCE)
-    def test_the_stored_handle_passes_start_and_no_params(self, ib):
-        """F2/F3: the shape both the defect and the shim depend on."""
+    def test_the_stored_handle_carries_the_params_of_the_initial_call(self, ib):
+        """The watch tells a resubscribe from a new subscription by that dict."""
         ib.subscribe()
         handle = ib.client._subscriptions.get(name=str(BAR_TYPE)).handle
 
@@ -162,19 +162,21 @@ class TestTheAdapterDefect:
             "bar_type",
             "contract",
             "handle_revised_bars",
-            "start",
+            "params",
             "use_rth",
-        ], f"the stored handle's keywords changed: {DELETABLE}"
+        ]
+        assert "first_start_ns" in handle.keywords["params"]
 
-    @pytest.mark.acceptance_criterion("5.9d", AC_5_9D, SOURCE)
-    def test_the_method_takes_params_and_no_start(self):
-        parameters = inspect.signature(
-            InteractiveBrokersClient.subscribe_historical_bars
-        ).parameters
+    def test_the_replay_filter_moves_to_the_last_disconnection(self, ib):
+        """Why the watch puts the filter back: a second disconnection during one
+        outage moves it past bars that were never delivered."""
+        ib.subscribe()
+        ib.client._last_disconnection_ns = ib.client._clock.timestamp_ns() + 1
 
-        assert "params" in parameters and "start" not in parameters, (
-            f"subscribe_historical_bars's signature changed: {DELETABLE}"
-        )
+        ib.resubscribe_all()
+
+        [start] = ib.client._subscription_start_times.values()
+        assert start == ib.client._last_disconnection_ns
 
     def test_subscribe_compares_the_method_it_was_handed_by_identity(self):
         """F4: an instance attribute wrapper is what ``_subscribe`` stores only
@@ -182,9 +184,6 @@ class TestTheAdapterDefect:
         source = ADAPTER_SOURCE.read_text()
 
         assert "if subscription_method == self.subscribe_historical_bars:" in source
-        assert "start=start," in inspect.getsource(
-            InteractiveBrokersClient.subscribe_historical_bars
-        )
 
     def test_resubscribe_all_swallows_a_failed_handle(self):
         """F6: why a failed resubscribe is invisible without this story."""
@@ -228,38 +227,67 @@ class TestTheAdapterDefect:
         assert 'f"Unknown subscription error: {error_code} for req_id {req_id}"' in handler
 
 
-class TestTheShim:
+class TestTheWatchOnTheClient:
     @pytest.mark.acceptance_criterion("5.9a", AC_5_9A, SOURCE)
-    def test_the_resubscribe_reissues_the_history_request(self, ib):
-        install_bar_resubscribe_fix(ib.client)
+    def test_a_resubscribe_is_recorded_once(self, ib):
+        install_bar_resubscribe_watch(ib.client)
         ib.subscribe()
 
         with capture_logs() as logs:
             ib.resubscribe_all()
 
-        first, again = ib.requests
-        assert again["reqId"] == first["reqId"]
-        assert again["keepUpToDate"] is True
-        assert again["durationStr"] == first["durationStr"] == "18000 S"
+        assert len(ib.requests) == 2
         [record] = _events(logs, RESUBSCRIBED_EVENT)
         assert record["bar_type"] == str(BAR_TYPE)
         assert record["log_level"] == "info"
         _no_account(logs)
 
-    def test_the_stored_handle_keeps_the_shape_the_adapter_reads(self, ib):
-        """F3: ``process_historical_data`` reads the handle's ``start`` and
-        ``process_historical_data_update`` requires a ``partial`` with
+    def test_every_later_reconnect_is_recorded_too(self, ib):
+        install_bar_resubscribe_watch(ib.client)
+        ib.subscribe()
+
+        with capture_logs() as logs:
+            ib.resubscribe_all()
+            ib.resubscribe_all()
+
+        assert len(ib.requests) == 3
+        assert len(_events(logs, RESUBSCRIBED_EVENT)) == 2
+
+    def test_a_second_initial_call_is_not_a_resubscribe(self, ib):
+        """It brings its own ``params``; only the stored handle re-sends the first's."""
+        install_bar_resubscribe_watch(ib.client)
+        ib.subscribe()
+
+        with capture_logs() as logs:
+            ib.subscribe()
+
+        assert _events(logs, RESUBSCRIBED_EVENT) == []
+
+    def test_the_stored_handle_is_the_wrapper(self, ib):
+        """``process_historical_data_update`` requires a ``partial`` with
         ``handle_revised_bars``."""
-        install_bar_resubscribe_fix(ib.client)
+        install_bar_resubscribe_watch(ib.client)
         ib.subscribe()
         handle = ib.client._subscriptions.get(name=str(BAR_TYPE)).handle
 
         assert handle.func is getattr(ib.client, METHOD_ATTRIBUTE)
-        assert handle.keywords["start"] is not None
         assert handle.keywords["handle_revised_bars"] is False
 
+    def test_a_bar_missed_before_a_second_disconnection_is_still_replayed(self, ib):
+        """The filter stays at the first subscription's start; the adapter's
+        ``_bar_type_to_last_bar`` guard alone drops what was already delivered."""
+        install_bar_resubscribe_watch(ib.client)
+        ib.subscribe()
+        [first_start] = ib.client._subscription_start_times.values()
+
+        for _ in range(2):  # the feed drops again before the first replay arrives
+            ib.client._last_disconnection_ns = ib.client._clock.timestamp_ns()
+            ib.resubscribe_all()
+
+        assert list(ib.client._subscription_start_times.values()) == [first_start]
+
     def test_the_initial_call_is_unchanged_and_silent(self, ib):
-        install_bar_resubscribe_fix(ib.client)
+        install_bar_resubscribe_watch(ib.client)
 
         with capture_logs() as logs:
             ib.subscribe()
@@ -269,7 +297,7 @@ class TestTheShim:
 
     @pytest.mark.acceptance_criterion("5.9b", AC_5_9B, SOURCE)
     def test_a_failed_resubscribe_is_named_noted_and_re_raised(self, ib):
-        install_bar_resubscribe_fix(ib.client)
+        install_bar_resubscribe_watch(ib.client)
         ib.subscribe()
 
         def _refuse(**kwargs):
@@ -293,7 +321,7 @@ class TestTheShim:
         is still written. ``_resubscribe_all`` swallows it either way, so this
         calls the stored handle directly: it is the only place a swallow by the
         shim would show."""
-        install_bar_resubscribe_fix(ib.client)
+        install_bar_resubscribe_watch(ib.client)
         ib.subscribe()
         handle = ib.client._subscriptions.get(name=str(BAR_TYPE)).handle
 
@@ -306,7 +334,7 @@ class TestTheShim:
             ib.run(handle())
 
     def test_a_clean_resubscribe_notes_no_failure(self, ib):
-        install_bar_resubscribe_fix(ib.client)
+        install_bar_resubscribe_watch(ib.client)
         ib.subscribe()
 
         ib.resubscribe_all()
@@ -314,8 +342,8 @@ class TestTheShim:
         assert getattr(ib.client, FAILURES_ATTRIBUTE) == []
 
     def test_installing_twice_wraps_once(self, ib):
-        install_bar_resubscribe_fix(ib.client)
-        install_bar_resubscribe_fix(ib.client)
+        install_bar_resubscribe_watch(ib.client)
+        install_bar_resubscribe_watch(ib.client)
         ib.subscribe()
 
         with capture_logs() as logs:
@@ -330,7 +358,7 @@ class TestTheShim:
 
     def test_a_client_without_the_method_is_loud_at_build_time(self):
         with pytest.raises(AttributeError):
-            install_bar_resubscribe_fix(SimpleNamespace())
+            install_bar_resubscribe_watch(SimpleNamespace())
 
 
 class TestAnIbRefusalOfTheResubscribe:
@@ -341,7 +369,7 @@ class TestAnIbRefusalOfTheResubscribe:
     a lost bar feed (R2)."""
 
     def _resubscribed(self, ib) -> None:
-        install_bar_resubscribe_fix(ib.client)
+        install_bar_resubscribe_watch(ib.client)
         ib.subscribe()
         ib.resubscribe_all()
 
@@ -373,7 +401,7 @@ class TestAnIbRefusalOfTheResubscribe:
         assert "IB error 162" in str(caught.value)
 
     def test_an_error_before_any_reconnect_is_the_adapters_alone(self, ib):
-        install_bar_resubscribe_fix(ib.client)
+        install_bar_resubscribe_watch(ib.client)
         ib.subscribe()
 
         with capture_logs() as logs:
@@ -403,7 +431,7 @@ class TestAnIbRefusalOfTheResubscribe:
         assert not ib.client._is_ib_connected.is_set()
 
     def test_the_handler_is_the_instance_attribute(self, ib):
-        install_bar_resubscribe_fix(ib.client)
+        install_bar_resubscribe_watch(ib.client)
 
         assert ERROR_HANDLER_ATTRIBUTE in vars(ib.client)
 
@@ -422,7 +450,7 @@ class TestTheRecordNames:
 class TestWiring:
     def test_the_exec_factory_installs_it_on_the_shared_client(self, monkeypatch):
         """D-A: data and exec share one ``InteractiveBrokersClient`` (F12), so
-        the exec factory's ``create`` installs it there, beside the two exec
+        the exec factory's ``create`` installs it there, beside the exec
         shims, inside ``node.build()`` and before any ``subscribe_bars``."""
         installed = []
         shared = SimpleNamespace(subscribe_historical_bars=lambda **kwargs: None)
@@ -431,7 +459,10 @@ class TestWiring:
         monkeypatch.setattr(
             live_node_builder, "install_position_report_suppression", lambda client: None
         )
-        monkeypatch.setattr(live_node_builder, "install_bar_resubscribe_fix", installed.append)
+        monkeypatch.setattr(
+            live_node_builder, "install_fill_report_suppression", lambda client: None
+        )
+        monkeypatch.setattr(live_node_builder, "install_bar_resubscribe_watch", installed.append)
 
         built = live_node_builder.InteractiveBrokersLiveExecClientFactory.create()
 
@@ -440,10 +471,11 @@ class TestWiring:
 
     def test_data_and_exec_resolve_to_the_one_client_the_shim_patches(self):
         """Code review P7: D-A's premise. ``get_cached_ib_client`` keys on
-        ``(host, port, client_id)`` (``factories.py:112-127``), and a dockerized
-        gateway replaces host and port. Were the two configs ever to resolve to
-        different keys, the data client would keep the stock method (the defect
-        back) and ``BarFeedWatch`` would read the exec client's empty failures."""
+        ``(host, port, client_id, fetch_all_open_orders)`` (``factories.py``), the
+        data factory always with ``False``, and a dockerized gateway replaces
+        host and port. Were the two configs ever to resolve to
+        different keys, the data client would keep the stock method (a lost feed
+        unnoticed) and ``BarFeedWatch`` would read the exec client's empty failures."""
         from nautilus_trader.adapters.interactive_brokers.common import IB
 
         from src.core.live_node_builder import build_trading_node_config
@@ -457,6 +489,7 @@ class TestWiring:
 
         assert key(data) == key(execution)
         assert data.dockerized_gateway is None and execution.dockerized_gateway is None
+        assert execution.fetch_all_open_orders is False
 
 
 _LOG_METHODS = {"debug", "info", "warning", "error", "exception"}
@@ -513,7 +546,7 @@ def _drive_every_record() -> list[dict]:
     harness = _Client()
     try:
         with capture_logs() as logs:
-            install_bar_resubscribe_fix(harness.client)
+            install_bar_resubscribe_watch(harness.client)
             harness.subscribe()
             harness.resubscribe_all()
 

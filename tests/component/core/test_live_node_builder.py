@@ -1368,7 +1368,7 @@ class TestEngineGracefulShutdownOnException:
         ["LiveDataEngineConfig", "LiveExecEngineConfig", "LiveRiskEngineConfig"],
     )
     def test_the_nautilus_default_is_still_false(self, config_name):
-        """The canary. All three default ``False`` at 1.220.0, which is why this
+        """The canary. All three default ``False`` at 1.221.0, which is why this
         repo inherited ``os._exit(1)`` for the whole of Epics 1 and 2. If an
         upgrade flips a default, this fails **by name** and the change becomes a
         decision instead of a silent behaviour change — including the reverse
@@ -1415,24 +1415,25 @@ class TestInFlightCheckIsExplicit:
     guarantee rests on are no longer defaults by omission.
 
     Same shape as :class:`TestEngineGracefulShutdownOnException`: assert the
-    four values the builder passes, AND that Nautilus's own stock default
+    values the builder passes, AND that Nautilus's own stock default
     still equals them — the wheel-default canary that turns a future upgrade
     into a decision rather than a silent drift.
     """
 
     @pytest.mark.component
-    def test_the_builder_sets_the_four_values_explicitly(self):
+    def test_the_builder_sets_the_values_explicitly(self):
         cfg = build_trading_node_config(_settings(), trader_id=TRADER_ID)
 
         assert cfg.exec_engine.reconciliation is True
         assert cfg.exec_engine.inflight_check_interval_ms == 2_000
         assert cfg.exec_engine.inflight_check_threshold_ms == 5_000
         assert cfg.exec_engine.inflight_check_retries == 5
+        assert cfg.exec_engine.reconciliation_startup_delay_secs == 10.0
         assert cfg.exec_engine.open_check_interval_secs is None
 
     @pytest.mark.component
     def test_the_nautilus_stock_defaults_still_equal_our_explicit_values(self):
-        """The canary. If an upgrade moves any of these five, this fails by
+        """The canary. If an upgrade moves any of these, this fails by
         name — the constants in ``live_node_builder.py`` stop being a
         zero-behaviour-change guard and become a live decision to make.
         """
@@ -1444,10 +1445,11 @@ class TestInFlightCheckIsExplicit:
         assert stock.inflight_check_interval_ms == 2_000
         assert stock.inflight_check_threshold_ms == 5_000
         assert stock.inflight_check_retries == 5
+        assert stock.reconciliation_startup_delay_secs == 10.0
         assert stock.open_check_interval_secs is None
 
     @pytest.mark.component
-    def test_the_builder_passes_all_four_fields_explicitly_rather_than_relying_on_a_default(self):
+    def test_the_builder_passes_every_field_explicitly_rather_than_relying_on_a_default(self):
         """Structural pin, in this file's established idiom (mirrors
         :class:`TestEngineGracefulShutdownOnException`'s AST check): a
         safety property resting on a third-party default is one upgrade
@@ -1460,6 +1462,7 @@ class TestInFlightCheckIsExplicit:
             "inflight_check_interval_ms",
             "inflight_check_threshold_ms",
             "inflight_check_retries",
+            "reconciliation_startup_delay_secs",
         }
         flagged: set[str] = set()
         for node in ast.walk(tree):
@@ -1589,7 +1592,7 @@ class TestExecClientDefaultRouting:
     def test_the_nautilus_default_is_still_no_default_routing(self):
         """The canary, in the shape this file already uses for
         ``graceful_shutdown_on_exception``. ``RoutingConfig`` defaults
-        ``default=False`` at 1.220.0 (``live/config.py:190-205``), which is why
+        ``default=False`` at 1.221.0 (``live/config.py:190-205``), which is why
         the explicit ``True`` is load-bearing rather than decorative. If an
         upgrade flips it, this fails by name and the change becomes a decision.
         """

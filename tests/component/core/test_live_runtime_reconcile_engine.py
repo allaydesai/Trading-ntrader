@@ -95,6 +95,7 @@ def _session_exec_config() -> dict:
             "inflight_check_interval_ms",
             "inflight_check_threshold_ms",
             "inflight_check_retries",
+            "reconciliation_startup_delay_secs",
             "open_check_interval_secs",
             "filter_unclaimed_external_orders",
         )
@@ -158,7 +159,9 @@ class TestContinuousReconciliationRunsForTheWholeSession:
         # wakes inside a test (its real value is pinned by the builder tests).
         config = _session_exec_config()
         config["inflight_check_interval_ms"] = 50
+        config["reconciliation_startup_delay_secs"] = 0.001
         h = harness(**config)
+        assert h.native() is True, "the sweep waits for startup reconciliation (1.221)"
         queried = []
         original = h.client.generate_order_status_report
 
@@ -185,7 +188,13 @@ class TestTheOpenOrderCheckStaysOffCanary:
     def test_a_locally_cancelled_order_the_venue_lists_open_is_republished_every_check(
         self, harness
     ):
-        h = harness({}, open_check_interval_secs=0.05, inflight_check_interval_ms=0)
+        h = harness(
+            {},
+            open_check_interval_secs=0.05,
+            inflight_check_interval_ms=0,
+            reconciliation_startup_delay_secs=0.001,
+        )
+        assert h.native() is True, "the check waits for startup reconciliation (1.221)"
         order = _working_order(h, AAPL, "O-CLOSED-2")
         order.apply(TestEventStubs.order_canceled(order))
         h.cache.update_order(order)

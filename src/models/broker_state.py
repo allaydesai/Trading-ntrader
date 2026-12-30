@@ -90,9 +90,8 @@ class CashBalance:
     """The broker's cash in one currency — IBKR's ``TotalCashValue`` tag.
 
     Not net liquidation, not buying power, not Nautilus's ``AccountBalance``
-    (whose ``total`` is net liquidation, or an invented placeholder — see the
-    reader's module docstring). May be zero or negative: a margin account can
-    owe.
+    (whose ``total`` is net liquidation — see the reader's module docstring).
+    May be zero or negative: a margin account can owe.
     """
 
     currency: str

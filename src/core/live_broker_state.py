@@ -22,9 +22,9 @@ F1-F6):
   normally the adapter's own 30 s timeout, but any cancelled awaiter does the
   same — so IBKR's answer never arrived; a future still pending at our deadline
   is a request IBKR never answered.
-- **Cash.** Nautilus's ``AccountState`` ``total`` is ``NetLiquidation`` — and,
-  when maintenance margin exceeds half of it, the adapter substitutes a literal
-  ``400000`` (``# TODO: Bug``). IBKR's cash is the ``TotalCashValue`` tag, which
+- **Cash.** Nautilus's ``AccountState`` ``total`` is ``NetLiquidation``, not cash.
+  (Up to 1.220 the adapter even substituted a literal ``400000`` when maintenance
+  margin exceeded half of it; 1.221 fixed that.) IBKR's cash is the ``TotalCashValue`` tag, which
   the exec client keeps, per currency, in its in-memory ``_account_summary``.
   The ``accountSummary:<acct>`` general-cache key holds the same data but is
   Redis-persisted, so across a restart it serves the previous process's values.
