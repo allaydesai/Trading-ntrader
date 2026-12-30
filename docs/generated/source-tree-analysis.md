@@ -160,10 +160,10 @@ tests/
 | `Makefile` | Build/test automation (test-unit, lint, format, typecheck) |
 | `alembic.ini` | Alembic migration config |
 | `docker-compose.yml` | PostgreSQL+TimescaleDB, Redis, IB Gateway |
-| `Dockerfile` | Python 3.11-slim + UV |
+| `Dockerfile` | Python 3.13-slim + UV |
 | `tailwind.config.js` | Tailwind CSS for templates |
 | `.gitmodules` | Custom strategies submodule |
-| `mypy.ini` | Type checking (Python 3.11 target) |
+| `mypy.ini` | Type checking (Python 3.13 target) |
 
 ## Supplementary Directories
 
