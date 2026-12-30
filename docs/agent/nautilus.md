@@ -1016,6 +1016,14 @@ loses the adapter's whole mass status; 1.221 turns that into a failed startup re
 never starts the trader (1.220 only warned). The patch returns `None`, the adapter skips the row,
 and our own `reconcile` phase still names it, or refuses the start when its symbol is held.
 
+**Live brackets: `parentId` is what makes the exits cancel each other.** 1.220 also set an explicit
+OCA group (type 1); IBKR then refused every change to the stop (nautilus #2978), and 1.221 sends
+none. IBKR groups the children of one parent itself, and says the link is enough
+(["The OCA group behind it"](https://www.interactivebrokers.com/campus/ibkr-quant-news/bracket-orders-through-the-tws-api-keeping-the-stop-and-the-target-in-step-with-the-position/)).
+Its default there is type 3: a partly filled exit *reduces* the other instead of cancelling it.
+`tests/component/core/test_live_bracket_submission.py` pins what we send. What IBKR does with it
+needs a paper Gateway to check.
+
 **The catch-up burst it exposes.** The resubscribe's history request replays every bar that closed
 during the outage. The adapter's only guard drops bars older than the last one it saw, and
 `_bar_type_to_last_bar` is never cleared. Each replayed bar is stamped with its **own period end**
