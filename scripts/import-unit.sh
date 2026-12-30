@@ -10,11 +10,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 
-# Exports GLIBC_TUNABLES=glibc.rtld.execstack=2 (kept next to any tunables already set);
-# Nautilus' extensions fail to load without it on glibc >= 2.41.
-# shellcheck source=scripts/glibc_env.sh
-source "$SCRIPT_DIR/glibc_env.sh"
-
 # Target-selection settings the import reads (src/config.py, src/services/data_catalog.py).
 FORWARD_NAMES=(
   DATABASE_URL CATALOG_BASE_PATH DEFAULT_CATALOG_NAME NAUTILUS_PATH ENV
@@ -197,8 +192,11 @@ cmd=(
   "--working-directory=$workdir"
   "--property=StandardOutput=append:$log"
   "--property=StandardError=append:$log"
-  "--setenv=GLIBC_TUNABLES=${GLIBC_TUNABLES:-glibc.rtld.execstack=2}"
 )
+# The unit does not inherit this shell; loader settings (malloc arenas, say) must reach it.
+if [[ -n "${GLIBC_TUNABLES:-}" ]]; then
+  cmd+=("--setenv=GLIBC_TUNABLES=$GLIBC_TUNABLES")
+fi
 for name in "${forwarded_names[@]+"${forwarded_names[@]}"}"; do
   cmd+=("--setenv=$name")
 done
