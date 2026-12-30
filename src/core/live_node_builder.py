@@ -406,8 +406,10 @@ def build_trading_node_config(
     trading_settings = settings.model_copy(update={"ibkr_read_only": False})
 
     # Both clients deliberately share one id. `get_cached_ib_client` is keyed on
-    # (host, port, client_id) (adapters/interactive_brokers/factories.py:114), so
-    # they share ONE socket rather than colliding on a second API connection.
+    # (host, port, client_id, fetch_all_open_orders) (adapters/interactive_brokers/
+    # factories.py:116), so they share ONE socket rather than colliding on a second
+    # API connection. Never set `fetch_all_open_orders` on the exec config: the data
+    # factory does not pass it, so the two would split onto one client id.
     # This is not the collision FR5 forbids — that concerns the historical data
     # client on `ibkr_client_id`, a different socket entirely.
     data_client_config = InteractiveBrokersDataClientConfig(

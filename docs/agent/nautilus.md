@@ -441,6 +441,11 @@ Do **not** reach for the obvious Nautilus APIs. Each of these was measured again
 The operator surface is `scripts/diagnostics/live_node_probe.py
 --read-broker-state` (Procedure P15).
 
+**Finding the client: `cached_ib_client(settings)`** (`src/core/live_connection_probe.py`), never a
+hand-built `IB_CLIENTS` key. 1.221 added `fetch_all_open_orders` to that key, and a stale key reads
+as "no client": the account gate refuses every session and the connection reads as down. Seed test
+doubles with `ib_client_cache_key`; `TestTheAdaptersOwnCacheKey` checks it against the adapter.
+
 ### Reading a session's engine cache (Story 4.6)
 
 To read what a session *believes* it holds, from outside any node, call
