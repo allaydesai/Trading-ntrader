@@ -107,8 +107,8 @@ constant that enumerates what code emits or dispatches. Moved verbatim from `CLA
   no order.
 - **`EMITTED_BAR_FEED_EVENTS`** (`src/core/live_bar_resubscribe.py`) joined the discipline at
   Story 5.9:
-  - `bars.resubscribed` and `bars.resubscribe_failed`, from the shim that makes the IB adapter's
-    bar resubscribe work after a reconnect;
+  - `bars.resubscribed` and `bars.resubscribe_failed`, from the wrapper that watches the IB
+    adapter's bar resubscribe after a reconnect;
   - `bars.catch_up` and `bars.catch_up_order_withheld`, from `live_catch_up_gate.py`, which
     withholds any order raised on a bar handled more than 120 s past its close.
 

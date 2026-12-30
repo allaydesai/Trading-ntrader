@@ -15,16 +15,23 @@ is measuring.
 import asyncio
 
 import pytest
+from nautilus_trader.adapters.interactive_brokers import factories as ib_factories
 from nautilus_trader.adapters.interactive_brokers.client.client import InteractiveBrokersClient
-from nautilus_trader.adapters.interactive_brokers.factories import IB_CLIENTS
+from nautilus_trader.adapters.interactive_brokers.factories import (
+    IB_CLIENTS,
+    get_cached_ib_client,
+)
 from nautilus_trader.cache.cache import Cache
 from nautilus_trader.common.component import LiveClock, MessageBus, is_logging_initialized
 from nautilus_trader.model.identifiers import TraderId
 
 from src.config import IBKRSettings
+from src.core.live_account_gate import gateway_reported_accounts
 from src.core.live_connection_monitor import ConnectionMonitor, ConnectionState, ConnectionStatus
-from src.core.live_connection_probe import read_ibkr_connection_status
+from src.core.live_connection_probe import ib_client_cache_key, read_ibkr_connection_status
+from src.core.live_node_builder import build_trading_node_config
 from tests.component.doubles import (
+    TestIBAccountsClient,
     TestIBConnection,
     TestIBConnectionWithoutFlags,
     TestIBConnectionWithPlainFlags,
@@ -97,7 +104,10 @@ def register_client(monkeypatch):
     """
 
     def _register(client, *, host: str = HOST, port: int = PORT, client_id: int = LIVE_CLIENT_ID):
-        monkeypatch.setitem(IB_CLIENTS, (host, port, client_id), client)
+        # `model_copy` skips validation: a key may name another client's id on purpose.
+        update = {"ibkr_host": host, "ibkr_port": port, "ibkr_live_client_id": client_id}
+        key = ib_client_cache_key(_settings().model_copy(update=update))
+        monkeypatch.setitem(IB_CLIENTS, key, client)
         return client
 
     return _register
@@ -288,6 +298,64 @@ class TestReaderKeyingOnTheLiveClientId:
         )
 
         assert status.connected is True
+
+
+class TestTheAdaptersOwnCacheKey:
+    """The readers find a client the *adapter* cached, not one this file placed.
+
+    Every other test seeds ``IB_CLIENTS`` through ``ib_client_cache_key``, so it
+    can only show the readers agree with that function. nautilus 1.221 added
+    ``fetch_all_open_orders`` to the key; with the old triple both readers went
+    blind and every session was refused at the account gate, while those tests
+    stayed green. Here the key is whatever ``get_cached_ib_client`` stores for
+    the config the node is really built from.
+    """
+
+    @pytest.fixture
+    def cache_like_the_node_does(self, monkeypatch):
+        def _cache(client, settings: IBKRSettings, role: str):
+            monkeypatch.setattr(ib_factories, "InteractiveBrokersClient", lambda **_: client)
+            config = build_trading_node_config(settings, trader_id="PAPER-a1b2c3d4")
+            (client_config,) = getattr(config, role).values()
+            # The data factory passes no `fetch_all_open_orders`; the exec factory does.
+            extra = (
+                {"fetch_all_open_orders": client_config.fetch_all_open_orders}
+                if role == "exec_clients"
+                else {}
+            )
+            return get_cached_ib_client(
+                loop=None,
+                msgbus=None,
+                cache=None,
+                clock=None,
+                host=client_config.ibg_host,
+                port=client_config.ibg_port,
+                client_id=client_config.ibg_client_id,
+                **extra,
+            )
+
+        before = dict(IB_CLIENTS)
+        yield _cache
+        IB_CLIENTS.clear()
+        IB_CLIENTS.update(before)
+
+    @pytest.mark.component
+    @pytest.mark.parametrize("role", ["data_clients", "exec_clients"])
+    def test_the_connection_reader_finds_it(self, cache_like_the_node_does, role):
+        client = TestIBConnection(socket_connected=True, client_ready=True)
+        client.start = lambda: None
+        cache_like_the_node_does(client, _settings(), role)
+
+        assert read_ibkr_connection_status(_settings()).connected is True
+
+    @pytest.mark.component
+    @pytest.mark.parametrize("role", ["data_clients", "exec_clients"])
+    def test_the_account_gate_reader_finds_it(self, cache_like_the_node_does, role):
+        client = TestIBAccountsClient(("DU0000000",))
+        client.start = lambda: None
+        cache_like_the_node_does(client, _settings(), role)
+
+        assert gateway_reported_accounts(_settings()) == frozenset({"DU0000000"})
 
 
 class TestAdapterFlagCanary:

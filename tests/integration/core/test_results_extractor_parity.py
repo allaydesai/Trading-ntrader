@@ -52,7 +52,9 @@ END = datetime(2024, 11, 14, tzinfo=UTC)
 
 #: `ResultsExtractor(engine, VENUE, starting_balance=100_000.0)` over the run
 #: below, `extract_results(START, END).to_dict()` minus `result_id`, captured
-#: from the code as it stood at 40e8f1c.
+#: from the code as it stood at 40e8f1c. Re-pinned for nautilus_trader 1.221, whose
+#: Rust statistics sum in another order: a few figures moved in their last digit
+#: (relative 1e-15), and nothing else.
 BACKTEST_RESULT_BEFORE = {
     "total_return": 0.5940473000000001,
     "total_trades": 16,
@@ -70,14 +72,14 @@ BACKTEST_RESULT_BEFORE = {
     # statistic, which the research gates could not trust. Every other key is as
     # captured at 40e8f1c.
     "profit_factor": 14.539045869552334,
-    "risk_return_ratio": 0.8415917592738971,
-    "avg_return": 0.0371544366778256,
-    "avg_win_return": 0.05803503041092515,
+    "risk_return_ratio": 0.8415917592738973,
+    "avg_return": 0.03715443667782561,
+    "avg_win_return": 0.05803503041092514,
     "avg_loss_return": -0.008782869534993396,
     "total_pnl": 59404.73,
     "total_pnl_percentage": 59.40473000000001,
-    "expectancy": 3494.395882352942,
-    "avg_win": 5799.308181818183,
+    "expectancy": 3494.3958823529415,
+    "avg_win": 5799.308181818182,
     "avg_loss": -731.2766666666668,
     "max_winner": 10312.5,
     "max_loser": -1608.18,

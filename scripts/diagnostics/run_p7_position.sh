@@ -23,14 +23,24 @@ MAX_WAIT="${2:-2400}"
 LOG="logs/p7-position-$(date +%Y%m%d-%H%M%S).log"
 
 cd "$(dirname "$0")/../.." || exit 1
-# Linux/glibc >= 2.41 needs this for the nautilus_trader import (see scripts/glibc_env.sh)
-source scripts/glibc_env.sh
 mkdir -p logs
 
-# Last reported account snapshot, which the IB adapter prints on every update.
+# Positions and cash as IBKR reports them, read by `live reconcile` on its own
+# read-only client id, so the running session keeps its connection. Until nautilus
+# 1.221 this grepped the session log for the account summary, which the adapter
+# now writes at DEBUG. Exit 0 (all matches) and 5 (a difference) both carry the
+# broker's numbers; anything else means there is no evidence, and says so.
 snapshot() {
-    grep -oE "'NetLiquidation': [0-9.]+|'GrossPositionValue': [0-9.]+" "${LOG}" | tail -2 | tr '\n' ' '
-    echo
+    local out rc
+    out="$(uv run python -m src.cli.main live reconcile "${SESSION}" 2>&1)"
+    rc=$?
+    printf '%s\n' "${out}" >> "${LOG%.log}-snapshots.log"
+    if [ "${rc}" -eq 0 ] || [ "${rc}" -eq 5 ]; then
+        printf '%s\n' "${out}" | grep -E '^(position|cash|RESULT:)'
+    else
+        echo "SNAPSHOT NOT COLLECTED (live reconcile exited ${rc}): criterion 2 is unproven by this run"
+        printf '%s\n' "${out}" | tail -3
+    fi
 }
 positions() { grep -oE 'Position(Opened|Closed)\([^)]*\)|Residual Position\([^)]*\)' "${LOG}" | tail -5; }
 

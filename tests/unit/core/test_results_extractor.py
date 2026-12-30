@@ -405,8 +405,9 @@ class TestClosedLegs:
         assert not hasattr(_ClosedLegs(()), member)
 
 
-class _SpyAnalyzer:
+class _SpyAnalyzer(PortfolioAnalyzer):
     def __init__(self) -> None:
+        super().__init__()
         self.calls: list[tuple] = []
 
     def calculate_statistics(self, account, positions) -> None:

@@ -12,7 +12,7 @@ drains :meth:`StrategyGuard.drain_pending` on its tick, through that object's
 own executor), or what the operator is shown (``src/cli/commands/live.py``).
 
 **Why a wrapper, and not a ``try`` in the runner.** Measured against the
-installed ``nautilus-trader 1.220.0``: an exception raised in ``Strategy.on_bar``
+installed ``nautilus-trader 1.220.0`` (same on 1.221.0): an exception raised in ``Strategy.on_bar``
 is *re-raised* by ``Actor.handle_bar`` (``common/actor.pyx:3743-3748``), unwinds
 through ``MessageBus.publish_c`` — which has no ``try`` around
 ``sub.handler(msg)`` (``common/component.pyx:2754-2757``) — into

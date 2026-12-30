@@ -42,7 +42,7 @@ LIVE_MODULE_GLOBS = ("src/core/live_*.py", "src/cli/commands/live*.py")
 #: backend ship *inside* this distribution, which is why no adapter dependency
 #: had to be added. If the installed version moves, that reasoning needs
 #: rechecking rather than silently inheriting.
-EXPECTED_NAUTILUS_VERSION = "1.220.0"
+EXPECTED_NAUTILUS_VERSION = "1.221.0"
 
 
 @pytest.fixture(autouse=True)

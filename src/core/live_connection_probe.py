@@ -2,7 +2,8 @@
 
 Owns: ``read_ibkr_connection_status`` — one polled reading of whether the live
 session's IBKR client is actually connected — and the two fail-closed helpers it
-reads the adapter's private flags through.
+reads the adapter's private flags through. Also ``ib_client_cache_key`` and
+``cached_ib_client``, the one place this repo names the adapter's cache key.
 
 Does not own: what a connection status *means*. ``src/core/live_connection_monitor.py``
 owns the state machine and the trading-permission flag it derives. Node assembly
@@ -10,13 +11,14 @@ is ``src/core/live_node_builder.py``.
 
 Extracted from ``live_node_builder`` by Story 2.4, unchanged: adding the Redis
 cache took that module past this repo's 500-line file limit, and this was the
-part that was least about assembling a node. The lookup key is still the exact
-``(host, port, client_id)`` triple ``build_trading_node_config`` configures, so
-the two must be kept in step by hand — that coupling was the original reason
-they shared a module, and it is now a comment rather than an adjacency.
+part that was least about assembling a node. The lookup key must match what
+``build_trading_node_config`` configures *and* what the adapter stores;
+``TestTheAdaptersOwnCacheKey`` holds all three together.
 ``tests/component/core/test_live_connection_probe.py`` is this module's suite
 and was already named for it.
 """
+
+from typing import Any
 
 import structlog
 from nautilus_trader.adapters.interactive_brokers.factories import IB_CLIENTS
@@ -25,6 +27,29 @@ from src.config import IBKRSettings
 from src.core.live_connection_monitor import ConnectionStatus
 
 logger = structlog.get_logger(__name__)
+
+
+def ib_client_cache_key(settings: IBKRSettings) -> tuple[str, int, int, bool]:
+    """The adapter's cache key for the live session's client.
+
+    ``get_cached_ib_client`` keys on ``(host, port, client_id,
+    fetch_all_open_orders)`` since nautilus 1.221 (a triple before that). The last
+    is ``False``: the data factory never passes it, and the exec client must share
+    that client's socket, so ``build_trading_node_config`` leaves it at its default.
+    """
+    return (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id, False)
+
+
+def cached_ib_client(settings: IBKRSettings) -> Any | None:
+    """The live session's client from the adapter's process-global cache, or ``None``.
+
+    The same dict ``get_cached_ib_client`` populates, so this finds the very client
+    both of our configs are bound to. It also holds the historical data client on
+    ``ibkr_client_id``, which is why the key is exact rather than a search (FR5).
+    A ``get``, never ``get_cached_ib_client``: that creates *and starts* a client
+    when the key is absent.
+    """
+    return IB_CLIENTS.get(ib_client_cache_key(settings))
 
 
 def _flag_is_set(client: object, name: str) -> bool:
@@ -87,24 +112,15 @@ def read_ibkr_connection_status(settings: IBKRSettings) -> ConnectionStatus:
     influence the connection it is measuring.
 
     Args:
-        settings: Loaded IBKR settings. Injected, never fetched. The lookup key
-            is the same ``(host, port, client_id)`` triple
-            ``build_trading_node_config`` hands to both client configs, which is
-            why this function lives in this module — the key cannot drift from
-            the configured one.
+        settings: Loaded IBKR settings. Injected, never fetched. They name the
+            client through ``ib_client_cache_key``.
 
     Returns:
         A ``ConnectionStatus``. Fail-closed on every uncertainty: an absent
         client, a missing flag, or an unrecognisable cache entry all report
         ``connected=False`` with a ``detail`` naming what was wrong.
     """
-    client_key = (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id)
-    # IB_CLIENTS (adapters/interactive_brokers/factories.py:42) is the adapter's
-    # own process-global cache — the same dict `get_cached_ib_client` populates,
-    # so this finds the very client both of our configs are bound to. It also
-    # holds the historical data client on `ibkr_client_id`, which is why the key
-    # is exact rather than a search (FR5).
-    client = IB_CLIENTS.get(client_key)
+    client = cached_ib_client(settings)
     if client is None:
         return ConnectionStatus(
             connected=False,

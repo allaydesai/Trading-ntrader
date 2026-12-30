@@ -118,6 +118,10 @@ STOP_PATH_MODULES = (
 #: ``src/core/live_exec_position_reports.py`` (Story 4.3) is **NOT** on it
 #: either, for ``live_exec_avg_px.py``'s reason below: build-time only (plus an
 #: adapter task that sends nothing), and it calls no order or position method.
+#: ``src/core/live_exec_fill_reports.py`` (nautilus 1.221 upgrade) is **NOT** on
+#: it for the same reason: build-time, plus a startup call that returns nothing.
+#: ``src/core/live_exec_unresolved_holdings.py`` (same upgrade) is **NOT** on it
+#: either: build-time, plus a contract lookup that sends no order.
 #: ``src/core/live_session_resume.py`` (Story 4.5) is **NOT** on it: it runs
 #: only at startup (``node:connect`` and ``trading``), nothing in the teardown
 #: ``finally`` calls into it, and it only *reads* the cache — its refusal leaves

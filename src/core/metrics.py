@@ -1,19 +1,106 @@
 """Performance calculation service using Nautilus Trader analytics framework."""
 
+import copy
 from collections.abc import Iterable
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-from nautilus_trader.analysis.analyzer import PortfolioAnalyzer
-from nautilus_trader.analysis.statistic import PortfolioStatistic
-from nautilus_trader.analysis.statistics.profit_factor import ProfitFactor
-from nautilus_trader.analysis.statistics.returns_avg_loss import ReturnsAverageLoss
-from nautilus_trader.analysis.statistics.returns_avg_win import ReturnsAverageWin
-from nautilus_trader.analysis.statistics.returns_volatility import ReturnsVolatility
-from nautilus_trader.analysis.statistics.sharpe_ratio import SharpeRatio
-from nautilus_trader.analysis.statistics.sortino_ratio import SortinoRatio
+from nautilus_trader.analysis import (
+    PortfolioAnalyzer,
+    PortfolioStatistic,
+    ProfitFactor,
+    ReturnsAverageLoss,
+    ReturnsAverageWin,
+)
 from nautilus_trader.portfolio.portfolio import Portfolio
+
+
+class _CalendarDayStatistic(PortfolioStatistic):
+    """A risk statistic over calendar days, where a day nothing closed on returned 0.
+
+    This is the definition Nautilus itself used up to 1.220, and so the one every
+    stored run was measured with. Its 1.221 Rust port drops the empty days before
+    annualizing by 252, which multiplied the Sharpe ratio of a daily strategy with
+    60 trades in 15 years by ten. Each subclass takes the stock statistic's name,
+    so registering it replaces the stock one.
+    """
+
+    label: str
+
+    @property
+    def name(self) -> str:
+        return f"{self.label} (252 days)"
+
+    def calculate_from_returns(self, returns: pd.Series) -> float:
+        """The statistic, or NaN (as Nautilus reports it) when there are no returns."""
+        if returns is None or returns.dropna().empty:
+            return float("nan")
+        return float(self._from_daily(returns.dropna().resample("1D").sum()))
+
+    def _from_daily(self, daily: pd.Series) -> float:
+        raise NotImplementedError
+
+
+class CalendarDaySharpe(_CalendarDayStatistic):
+    """Annualized mean over standard deviation of the calendar-day returns."""
+
+    label = "Sharpe Ratio"
+
+    def _from_daily(self, daily: pd.Series) -> float:
+        return daily.mean() / daily.std(ddof=1) * np.sqrt(252)
+
+
+class CalendarDaySortino(_CalendarDayStatistic):
+    """Annualized mean over downside deviation of the calendar-day returns."""
+
+    label = "Sortino Ratio"
+
+    def _from_daily(self, daily: pd.Series) -> float:
+        downside = np.sqrt((daily[daily < 0] ** 2).sum() / len(daily))
+        return daily.mean() / downside * np.sqrt(252) if downside else float("nan")
+
+
+class CalendarDayVolatility(_CalendarDayStatistic):
+    """Annualized standard deviation of the calendar-day returns."""
+
+    label = "Returns Volatility"
+
+    def _from_daily(self, daily: pd.Series) -> float:
+        return daily.std() * np.sqrt(252)
+
+
+CALENDAR_DAY_STATISTICS = (CalendarDaySharpe, CalendarDaySortino, CalendarDayVolatility)
+
+
+def register_calendar_day_statistics(analyzer: Any) -> None:
+    """Replace the stock risk statistics an engine registered on ``analyzer``."""
+    for statistic in CALENDAR_DAY_STATISTICS:
+        analyzer.register_statistic(statistic())
+
+
+def performance_stats_returns(analyzer: Any) -> dict[str, Any]:
+    """The analyzer's return statistics, with the risk ones over calendar days.
+
+    Read them here, not from ``analyzer.get_performance_stats_returns()``: a live
+    node's analyzer, or a fresh one, still has the stock statistics.
+    """
+    register_calendar_day_statistics(analyzer)
+    return analyzer.get_performance_stats_returns()
+
+
+def fresh_analyzer(source: PortfolioAnalyzer) -> PortfolioAnalyzer:
+    """An empty analyzer with ``source``'s registered statistics; never writes to ``source``.
+
+    Not ``copy.deepcopy``: since nautilus_trader 1.221 the stock statistics are Rust
+    objects, which cannot be pickled or copied. They hold no state, so sharing them is
+    safe; a Python statistic may hold some, so it is copied.
+    """
+    analyzer = type(source)()
+    for statistic in source._statistics.values():
+        is_python = isinstance(statistic, PortfolioStatistic)
+        analyzer.register_statistic(copy.deepcopy(statistic) if is_python else statistic)
+    return analyzer
 
 
 def net_profit_factor(
@@ -222,10 +309,7 @@ class PerformanceCalculator:
 
         # Built-in Nautilus statistics (work with returns)
         built_in_stats = [
-            SharpeRatio(),
-            SortinoRatio(),
             ProfitFactor(),
-            ReturnsVolatility(),
             ReturnsAverageWin(),
             ReturnsAverageLoss(),
         ]
@@ -235,6 +319,7 @@ class PerformanceCalculator:
 
         # Custom statistics (work with both returns and realized PnLs)
         custom_stats = [MaxDrawdown(), CalmarRatio(), WinRate(), Expectancy()]
+        custom_stats += [statistic() for statistic in CALENDAR_DAY_STATISTICS]
 
         for stat in custom_stats:
             self.analyzer.register_statistic(stat)
@@ -284,14 +369,13 @@ class PerformanceCalculator:
             calmar_calc = CalmarRatio()
             calmar_ratio = calmar_calc.calculate_from_returns(returns)
 
-            # Use Nautilus built-in statistics
-            sharpe_calc = SharpeRatio()
+            sharpe_calc = CalendarDaySharpe()
             sharpe_ratio = sharpe_calc.calculate_from_returns(returns)
 
-            sortino_calc = SortinoRatio()
+            sortino_calc = CalendarDaySortino()
             sortino_ratio = sortino_calc.calculate_from_returns(returns)
 
-            volatility_calc = ReturnsVolatility()
+            volatility_calc = CalendarDayVolatility()
             volatility = volatility_calc.calculate_from_returns(returns)
 
             metrics.update(

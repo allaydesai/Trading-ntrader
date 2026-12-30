@@ -27,6 +27,7 @@ from structlog.testing import capture_logs
 
 import src.core.live_session_runner as runner_module
 import src.core.live_session_warmup as warmup_module
+from src.core.live_connection_probe import ib_client_cache_key
 from src.core.live_session_resume import (
     LEGACY_POSITION_IMPORT,
     RESUME_REFUSED_EVENT,
@@ -94,7 +95,7 @@ def _short_deadline(monkeypatch):
 @pytest.fixture
 def registered_accounts(monkeypatch):
     def _register(settings, accounts=(PAPER_ACCOUNT,)):
-        key = (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id)
+        key = ib_client_cache_key(settings)
         monkeypatch.setitem(IB_CLIENTS, key, TestIBAccountsClient(accounts))
 
     return _register

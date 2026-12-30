@@ -50,6 +50,7 @@ procedure passed; it is evidence that the tooling exists to run it.
 | | P22 | Holdings the adapter cannot express (a fractional share, an unresolvable contract) are named, not refused; `live reconcile` stays exact | ⏳ 2026-10-12: not arrangeable (no fractional or unresolvable holding; operator only) |
 | | P23 | A persistent runtime reconciliation failure withholds trading after three cycles and is re-granted by a clean cycle; drift stops; the withheld period reaches the sealed record | ✅ 2026-10-12: P23a + P23c passed. Found live: after any reconnect the IB adapter never resubscribes bars (see Result log; fixed by Story 5.9, proved live by P24) |
 | | P24 | Bars resume after a reconnect; the outage's replayed bars reach the indicators but no order | ✅ 2026-10-13: bars resubscribed and resumed, one `bars.catch_up count=2`, no order on an outage bar, orders flow again after the restore. Criterion 4 accepted by PO ruling: the gate's own record never fired because the monitor already withheld |
+| | P25 | A bracket's exits cancel or reduce each other at IBKR, and the stop can still be changed, on nautilus 1.221. **Gate on merging the upgrade into `main`** | ⏳ 2026-12-30 (operator only) |
 | **Seal & compare** | `live seal` | A real traded session sealed and read in `/backtests` and `backtest compare` | ✅ 2026-10-12: `p12-0921` (1 closed trade; `--force` past `no_engine_state`, holdings unknown) and `p23-1012` (`--force`, one open −22 trade recorded) sealed at `--starting-capital 50000`. Both are listed in `/backtests` and their detail pages return 200 (p12 final balance $49,998.33 = 50,000 − 1.67, P12's P&L). `backtest compare` renders both beside a QQQ backtest; no NVDA backtest exists to pair them with |
 
 **Where the gate stands (2026-09-28, updated at the Epic 4 retrospective).** Connectivity, gate
@@ -3061,3 +3062,52 @@ row ⚠️.
 | ---- | -------- | ------ | ----- |
 | 2026-10-12 | Story 5.9 dev session | ⏳ **Defined, not run** | Every AC is proven without a broker: the shim and its canaries on a real `InteractiveBrokersClient` with a spy socket (`test_live_bar_resubscribe.py`); the gate in unit tests and on a real `sma_crossover` (`test_live_catch_up_gate.py`, `test_live_order_path.py`); the stop through `runner.run()` (`test_session_runner_runtime_reconcile.py`). |
 | 2026-10-13 | Allay (Claude Code session) | ✅ **pass: all six criteria and AC #5.** Criterion 4 passed by PO ruling (Allay, 2026-10-13): its gate-record half was not exercised live (see below) | Ran inside RTH (Tuesday, 09:59–10:10 ET) on `015-paper-trading` (8c8d5ad) against the bare paper Gateway on `127.0.0.1:4002`, PID 70265, the JVM that listens on 4002. **Preflight:** `live check` passed and received 2 AAPL bars with no 162. **Session:** fresh throwaway `p24-1013` (`a3451bd4-c147-4407-b4ad-cfae81cb7557`), `sma_crossover` on NVDA with `fast_period=2 slow_period=3 portfolio_value=50000 position_size_pct=10`, as P23. Runner PID 83874 (`.venv/bin/python`, no `uv` wrapper). Startup `reconcile.ok` flat. **D6 (read first):** zero hits at start. By the end there were four lines, two events, both explained. `10182 Failed to request live updates (disconnected)` came at 14:06:32Z, on the resume, as in P23. `162 API historical data query cancelled: 10006` came at 14:10:07Z at teardown: the stop cancelled the bar subscription, which was alive again. That is the cancel form of 162, not the competing-login form. P23 logged `366` here instead, because its query had been lost. **Timeline:** bars arrived every minute through `ts_event` 14:01 (IB stamps a minute bar with its **open**, and the gate adds the bar's own timedelta to get its close). Runtime cycle 1 was clean. `kill -STOP` came at 14:01:58Z. `reconcile.cycle_failed consecutive=1` came at 14:02:46Z as a warning, then exactly one ERROR, `action=trading_withheld consecutive=3`, at 14:05:26Z. `kill -CONT` came at 14:06:32Z. At 14:06:37Z the IB client reset its own socket (`Resetting InteractiveBrokersClient`), and `Resubscribing to 3 subscriptions` reused the stored subscription whose handle is the shim's partial. **Criterion 1:** `bars.resubscribed bar_type=NVDA.NASDAQ-1-MINUTE-LAST-EXTERNAL` at 14:06:37.820Z, with zero `Failed to resubscribe`, zero `bars.resubscribe_failed` and no `TypeError`. Finding ⓵ of P23 is fixed live. **Replay:** at 14:06:38Z the bars `ts_event` 14:02, 14:03, 14:04 and 14:05 arrived in one burst, so the feed has no gap from 14:01 to 14:09. The strategy's SMAs saw every one: it signalled BUY, SELL, BUY, SELL. **Criterion 3:** exactly one `bars.catch_up count=2 first_ts_event=14:02:00 last_ts_event=14:03:00`, logged when the 14:04 bar ended the burst. The 14:02 and 14:03 bars closed 218 s and 158 s before handling, past R1's 120 s; the 14:04 and 14:05 bars, 98 s and 38 s, were not. `first_ts_event` is after the last bar before the freeze (14:01). **Criterion 4:** all four signals were `order.suppressed`, and none reached IBKR. **No `bars.catch_up_order_withheld` was written**, because the connection monitor was already withholding: the burst landed 38 s **before** `connection.restored`, while the state was `recovering`/`halted` with `submission_withheld=True`. The gate writes its own record only when it, not the monitor, is the reason (`live_catch_up_gate.py`, `submission_withheld`). So this run never exercised the gate's withhold. P23a's freeze always puts the burst before the grant, because the IB client resubscribes on its own socket reset, which comes before the next runtime cycle. The gate's own path stays proven by its unit and component tests only. The one `order.submitted` in the run has `bar_close_to_submit_ms=5334`, well under 120 000. **Restore:** `reconcile.ok scope=reconnect` came at 14:07:16.799Z (`open_orders=0 positions=0`), then `connection.restored downtime_seconds=110.02`. **Criterion 2:** `live_bars.received` resumed. The 14:06 bar was handled at 14:07:05Z, still withheld, with no signal. Then the 14:07 bar at 14:08:05Z, the 14:08 bar at 14:09:05Z and the 14:09 bar at 14:10:05Z. Two of these, 14:08 and 14:09, have `ts_event` after `connection.restored`. **Orders flow again** (P23's unobservable criterion 3): the 14:08 bar's BUY 22 was `order.submitted` at 14:09:05.336Z, then `order.accepted` and `order.filled` at 226.15 (`commission='1.00 USD'`). It was a live bar, 5.3 s past its close. **Criterion 5:** one SIGINT at 14:10:07Z gave `session.stopped signal=SIGINT trader_started=True`, exit `0`, and `Residual Position(LONG 22 NVDA.NASDAQ)` as designed. The procedure itself moved no position: the +22 is the strategy's own signal on a live bar after the restore. `live reconcile p24-1013` afterwards read clean: NVDA session +22 = broker +22, cash 27,510.5 matches. **Criterion 6:** zero of this codebase's structured records carry the full account id (NFR26). **Operator deviation, disclosed:** the Command's `sleep 150` after `connection.restored` ends at about 14:09:47Z, which would have left only one bar (14:08) whose `ts_event` falls after the restore, because a bar's `ts_event` is its open. I paused the **driver script** (never the session or the Gateway) from 14:07:54Z to 14:10:07Z, so that the 14:09 bar landed before the SIGINT. Suggested fix to the Command: `sleep 210`. **Story 5.9 Dev Notes' named item, "strategy state after a suppressed order":** after four suppressed alternating signals, the strategy's next signal (14:09:05Z) submitted and filled normally. No confusion showed. **PO ruling on criterion 4 (Allay, 2026-10-13): accepted as passed.** The AC is that no order acts on an outage bar, and none did. The `bars.catch_up_order_withheld` record is written only when the gate is the reason, and P23a's method cannot arrange that case. It stays proven by `test_live_catch_up_gate.py` and `test_live_order_path.py`. Criterion 4 should read: "any order a catch-up bar triggered is `order.suppressed`, preceded by `bars.catch_up_order_withheld` when the connection monitor was not already withholding". **Housekeeping, on Allay's instruction:** `flatten_position.py` dry-ran (`held=+22 submitted=0`), then `--confirm` filled SELL 22 at 226.34 (`venue_order_id=122`, `commission=1.10 USD`), leaving the account flat (`remaining=+0`). Logs: `logs/p24-1013.log`, `logs/p24-1013-progress.log`, `logs/flatten-nvda-dry-1013.log`, `logs/flatten-nvda-1013.log`. |
+
+## Procedure P25: a bracket's exits still protect the position on nautilus 1.221
+
+**Introduced by**: the nautilus-trader 1.221.0 upgrade (PR #125 review)
+**Gate**: must pass before `feat/nautilus-upgrade` is merged into `main`.
+**Verifies**: what `tests/component/core/test_live_bracket_submission.py` cannot, because it
+happens at IBKR. 1.220 put the two exits in an explicit OCA group; 1.221 sends only `parentId`, and
+IBKR forms the group itself (see "Live brackets" in `docs/agent/nautilus.md`).
+
+### What it does, and what it does not do
+
+It places real **paper** orders. **Written for the operator**: run it inside RTH, on a throwaway
+session, in an instrument the account does not already hold.
+
+### Preconditions
+
+As P23. In addition:
+- A strategy that submits a bracket with `tp_post_only=False` (the adapter refuses the factory's
+  post-only default) and moves its stop once.
+- TWS, or another view of the account's orders that shows each order's OCA group, parent and
+  remaining quantity.
+
+### Steps
+
+1. Start the session and wait for the bracket's entry to fill. Note the position and both exits.
+2. **Changed stop.** Wait for the strategy to move its stop.
+3. **Partial exit.** Watch for a target fill of part of the quantity. If the market does not give
+   one, record this step as *not exercised*; do not count it as passed.
+4. **Full exit.** Let one exit fill completely.
+5. Run `uv run python -m src.cli.main live reconcile <session>`, then stop the session.
+
+### Pass criteria
+
+1. After step 1, both exits show the entry as parent and share one OCA group.
+2. Step 2 is accepted: IBKR shows the new stop price, and the log has no "OCA group revision is not
+   allowed".
+3. After step 3, the stop's remaining quantity equals the open position. It is never larger.
+4. After step 4, IBKR cancels the other exit by itself, and the log has its `order.canceled`.
+5. Step 5 reports no position in the instrument on either side, and IBKR lists no working order
+   for it.
+
+Any stop left working for more than the open position is a **fail**: cancel it by hand, and do not
+merge the upgrade.
+
+### Result log
+
+| Date | Operator | Result | Notes |
+| ---- | -------- | ------ | ----- |
+| 2026-12-30 | nautilus 1.221 upgrade | ⏳ **Defined, not run** | No paper Gateway was available. What we send is pinned by the component test above. |

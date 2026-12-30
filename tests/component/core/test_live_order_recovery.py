@@ -231,6 +231,14 @@ async def _process(exec_engine: LiveExecutionEngine, event: Any) -> None:
         await asyncio.sleep(0)
 
 
+async def _sweep_until_retries_exhaust(exec_engine: LiveExecutionEngine, clock: TestClock) -> None:
+    """One sweep per threshold: the remaining queries, then the local resolution."""
+    for _ in range(INFLIGHT_RETRIES):
+        clock.set_time(clock.timestamp_ns() + (INFLIGHT_THRESHOLD_MS + 1_000) * 1_000_000)
+        await exec_engine._check_inflight_orders()
+        await asyncio.sleep(0)
+
+
 def _duplicate_of(restored, strategy_id) -> MarketOrder:
     """A **new** ``INITIALIZED`` order carrying the restored order's
     ``client_order_id`` — the shape that actually reaches
@@ -283,9 +291,12 @@ class TestTheTimeoutPathQueriesAndNeverResubmits:
         assert order.status_string() == "SUBMITTED"
         assert client.calls.count("submit_order") == 1
 
-        for _ in range(INFLIGHT_RETRIES):
-            await harness["exec_engine"]._check_inflight_orders()
+        # nautilus 1.221: the venue is asked once per threshold, not once per sweep.
+        await harness["exec_engine"]._check_inflight_orders()
+        assert client.calls.count("query_order") == 1
+        await _sweep_until_retries_exhaust(harness["exec_engine"], clock)
 
+        assert client.calls.count("query_order") == INFLIGHT_RETRIES
         assert order.status_string() == "REJECTED"
         assert type(order.last_event).__name__ == "OrderRejected"
         assert order.last_event.reason == "UNKNOWN"
@@ -314,8 +325,8 @@ class TestTheTimeoutPathQueriesAndNeverResubmits:
         clock.set_time(order.last_event.ts_event + (INFLIGHT_THRESHOLD_MS + 1_000) * 1_000_000)
 
         with capture_logs() as logs:
-            for _ in range(INFLIGHT_RETRIES + 1):
-                await harness["exec_engine"]._check_inflight_orders()
+            await harness["exec_engine"]._check_inflight_orders()
+            await _sweep_until_retries_exhaust(harness["exec_engine"], clock)
 
         rejected = [entry for entry in logs if entry["event"] == "order.rejected"]
         assert len(rejected) == 1
@@ -370,7 +381,7 @@ class TestTheReconnectPathQueriesAndNeverResubmits:
         assert "generate_order_status_report" in client.calls
         assert order.status_string() == "ACCEPTED"
         assert order in harness["cache"].orders_open()
-        assert order.client_order_id not in harness["exec_engine"]._inflight_check_retries
+        assert order.client_order_id not in harness["exec_engine"]._recon_check_retries
         assert client.calls.count("submit_order") == 1
 
     async def test_a_fresh_signal_may_submit_a_distinct_new_order(self):

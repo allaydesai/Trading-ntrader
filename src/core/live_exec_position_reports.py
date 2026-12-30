@@ -34,6 +34,11 @@ the class is untouched. It never sends, never raises, and logs one
 :data:`DEFERRED_EVENT` per update — never the account the update carries
 (NFR26).
 
+**Since nautilus_trader 1.221** the adapter subscribes those updates only when
+``track_option_exercise_from_position_update`` is set, which it is not by default
+and this project never does. The patch is then a second line of defence: it is what
+keeps the path closed if that switch is ever turned on.
+
 **How this module should die.** ``TestTheAdapterDefect`` pins both defects
 against the adapter's real code; when an upgrade fixes them, those tests fail by
 name, and whether to hand runtime positions back to the adapter becomes a

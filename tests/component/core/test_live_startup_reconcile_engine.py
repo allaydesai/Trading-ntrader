@@ -9,8 +9,9 @@ The client reproduces the two IB adapter behaviours the story is built around
 
 - ``generate_order_status_reports`` **fabricates a FILLED report per broker
   position**, keyed ``client_order_id = instrument id`` (F4);
-- ``generate_position_status_reports`` **ignores its instrument filter and skips
-  zero quantities**, so a flat instrument never gets a report (F3).
+- ``generate_position_status_reports`` **ignores its instrument filter**, so an
+  instrument IB sends no row for never gets a report (F3). A row IB sends with
+  quantity zero is a ``FLAT`` report since nautilus_trader 1.221 (1.220 skipped it).
 
 Two groups of tests. The *proofs* drive ``reconcile_at_startup`` and assert the
 cache ends broker-ward (AC #3) or the start is refused (D-D). The *canaries*
@@ -175,15 +176,20 @@ class _IBShapedClient(LiveExecutionClient):
             PositionStatusReport(
                 account_id=ACCOUNT,
                 instrument_id=instrument_id,
-                position_side=PositionSide.LONG if qty > 0 else PositionSide.SHORT,
+                position_side=(
+                    PositionSide.LONG
+                    if qty > 0
+                    else PositionSide.SHORT
+                    if qty < 0
+                    else PositionSide.FLAT
+                ),
                 quantity=Quantity.from_str(str(abs(qty))),
                 report_id=UUID4(),
                 ts_last=now,
                 ts_init=now,
-                avg_px_open=Price.from_str(f"{avg:.2f}"),
+                avg_px_open=Price.from_str(f"{avg:.2f}") if qty != 0 else None,
             )
             for instrument_id, (qty, avg) in self.broker.items()
-            if qty != 0
         ]
 
 
@@ -324,6 +330,7 @@ def _session_engine_config() -> dict:
         "inflight_check_interval_ms",
         "inflight_check_threshold_ms",
         "inflight_check_retries",
+        "reconciliation_startup_delay_secs",
         "open_check_interval_secs",
         "filter_unclaimed_external_orders",
     )
@@ -440,6 +447,23 @@ class TestTheBrokersViewWins:
         assert caught.value.reason is ReconciliationFailure.STRATEGY_POSITION_CONTRADICTED
         assert h.open_positions() == {str(STRATEGY): Decimal("22")}, "the phase wrote the cache"
 
+    def test_a_flat_row_from_the_broker_does_not_launder_the_contradiction(self, harness):
+        """nautilus_trader 1.221: IB's quantity-zero row reaches the framework as a
+        ``FLAT`` report, so its own pass now nets the phantom with an
+        ``INTERNAL-DIFF -22``. The net then equals the broker's zero while the
+        strategy still believes its ``+22`` — the start must still be refused."""
+        h = harness({NVDA.id: (0, 0.0)})
+        h.seed(NVDA, 22)
+        assert h.native() is True
+        after_native = {str(STRATEGY): Decimal("22"), "INTERNAL-DIFF": Decimal("-22")}
+        assert h.open_positions() == after_native, "premise: the framework netted it"
+
+        with pytest.raises(ReconciliationFailedError) as caught:
+            h.reconcile(_state())
+
+        assert caught.value.reason is ReconciliationFailure.STRATEGY_POSITION_CONTRADICTED
+        assert h.open_positions() == after_native, "the phase wrote the cache"
+
     def test_a_normal_mid_position_restart_passes(self, harness):
         """Scenario A: strategy +10 cached, broker +10. Under the session's own
         config (Story 4.5, D-A) the framework imports nothing beside it — the
@@ -478,7 +502,7 @@ class TestHoldingsTheAdapterCannotExpressAgainstTheRealEngine:
     over-import — and an unresolvable contract of another symbol is left out."""
 
     def test_f3_the_frameworks_own_pass_over_imports_a_whole_share(self, harness):
-        """Canary (measured 2026-10-07, 1.220.0): given the IB adapter's
+        """Canary (measured 2026-10-07 on 1.220.0; holds on 1.221.0): given the IB adapter's
         precision-1 ``22.5`` report against a precision-0 equity, Nautilus's
         pass inside ``node:connect`` adds ``INTERNAL-DIFF +1`` — the cache then
         holds *more* than the broker. Fails by name if an upgrade changes it."""
@@ -714,8 +738,9 @@ class TestFrameworkCanaries:
         assert h.open_positions() == {str(STRATEGY): Decimal("22"), "INTERNAL-DIFF": Decimal("-22")}
 
     def test_f3_the_frameworks_pass_leaves_a_phantom_on_a_flat_broker(self, harness):
-        """The p7-fill-0901 mechanism: success reported, phantom untouched, and
-        no position report ever requested for the phantom's instrument."""
+        """The p7-fill-0901 mechanism, for an instrument IB sends no row for:
+        success reported, phantom untouched, and no position report ever
+        requested for the phantom's instrument."""
         h = harness()
         h.seed(NVDA, 22)
 
@@ -918,4 +943,6 @@ class TestTheShrunkReEntryAbortCanary:
         assert "FIRST_RESTART_OK" in result.stdout, result.stderr[-2000:]
         assert "SECOND_RESTART_RETURNED" not in result.stdout
         assert result.returncode != 0
-        assert "raw outside valid range" in result.stderr
+        # 1.220 worded it "raw outside valid range"; 1.221 names the constructor.
+        assert "Quantity::from_raw" in result.stderr
+        assert "QUANTITY_RAW_MAX" in result.stderr

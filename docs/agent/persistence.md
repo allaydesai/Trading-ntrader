@@ -184,8 +184,8 @@ portfolio's analyzer with a **ledger** (starting capital + Σ realized P&L) in p
 account. The settled host is a snapshot: nothing done to the source afterwards changes it, and
 `settle` never writes to the source. Four rules follow:
 
-- **Never an IB balance.** IB's `AccountBalance.total` is `NetLiquidation`, or a literal
-  `400000` under margin stress. A live host's final balance and `PnL (total)` come from the
+- **Never an IB balance.** IB's `AccountBalance.total` is `NetLiquidation`, not
+  cash. A live host's final balance and `PnL (total)` come from the
   ledger only. Neither its `cache` nor its `portfolio` has an account accessor, and a raw
   `TradingNode` passed as `engine=` is a `TypeError`. On a finished backtest the ledger equals
   the account's balance to the cent, which is why the two paths agree.

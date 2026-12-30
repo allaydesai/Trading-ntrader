@@ -59,10 +59,12 @@ from nautilus_trader.model.data import BarType
 from src.config import IBKRSettings
 from src.core.exit_outcome import LiveCheckOutcome
 from src.core.live_bar_observer import LiveBarObserverConfig
-from src.core.live_bar_resubscribe import install_bar_resubscribe_fix
+from src.core.live_bar_resubscribe import install_bar_resubscribe_watch
 from src.core.live_cache import check_redis_reachable
 from src.core.live_exec_avg_px import install_avg_px_serialization_fix
+from src.core.live_exec_fill_reports import install_fill_report_suppression
 from src.core.live_exec_position_reports import install_position_report_suppression
+from src.core.live_exec_unresolved_holdings import install_unresolved_holding_tolerance
 from src.core.live_gate import GateFlags, GateRefusal, evaluate_gate, mask_account
 from src.core.live_market_data import (
     LiveMarketDataError,
@@ -140,7 +142,7 @@ ENGINE_GRACEFUL_SHUTDOWN_ON_EXCEPTION = True
 # fresh strategy decision. These four fields were previously left to
 # `LiveExecEngineConfig`'s own defaults by omission (nothing in this
 # repository named, tested, or would go red if a future edit disabled them);
-# the values below are today's Nautilus 1.220.0 defaults
+# the values below are today's Nautilus 1.221.0 defaults
 # (`live/config.py:166-187`), passed explicitly for the same
 # "today's-defaults-deliberately" reason the `NODE_TIMEOUT_*` block is:
 # `tests/component/core/test_live_node_builder.py` pins both halves — that we
@@ -172,6 +174,9 @@ EXEC_ENGINE_RECONCILIATION = True
 EXEC_ENGINE_INFLIGHT_CHECK_INTERVAL_MS = 2_000
 EXEC_ENGINE_INFLIGHT_CHECK_THRESHOLD_MS = 5_000
 EXEC_ENGINE_INFLIGHT_CHECK_RETRIES = 5
+# New in 1.221: the sweep's first pass waits this long after startup reconciliation
+# (1.220 started it with the engine). The wheel's default, passed for the reason above.
+EXEC_ENGINE_RECONCILIATION_STARTUP_DELAY_SECS = 10.0
 EXEC_ENGINE_OPEN_CHECK_INTERVAL_SECS: float | None = None
 
 # Story 4.5 (D-A): a deliberate departure from Nautilus's default (`False`).
@@ -288,6 +293,20 @@ def _validate_timeouts(settings: IBKRSettings) -> None:
             )
 
 
+def _exec_engine_config() -> LiveExecEngineConfig:
+    """The live execution engine's settings; each constant above says why it is passed."""
+    return LiveExecEngineConfig(
+        graceful_shutdown_on_exception=ENGINE_GRACEFUL_SHUTDOWN_ON_EXCEPTION,
+        reconciliation=EXEC_ENGINE_RECONCILIATION,
+        inflight_check_interval_ms=EXEC_ENGINE_INFLIGHT_CHECK_INTERVAL_MS,
+        inflight_check_threshold_ms=EXEC_ENGINE_INFLIGHT_CHECK_THRESHOLD_MS,
+        inflight_check_retries=EXEC_ENGINE_INFLIGHT_CHECK_RETRIES,
+        reconciliation_startup_delay_secs=EXEC_ENGINE_RECONCILIATION_STARTUP_DELAY_SECS,
+        open_check_interval_secs=EXEC_ENGINE_OPEN_CHECK_INTERVAL_SECS,
+        filter_unclaimed_external_orders=EXEC_ENGINE_FILTER_UNCLAIMED_EXTERNAL_ORDERS,
+    )
+
+
 def build_trading_node_config(
     settings: IBKRSettings,
     *,
@@ -388,8 +407,10 @@ def build_trading_node_config(
     trading_settings = settings.model_copy(update={"ibkr_read_only": False})
 
     # Both clients deliberately share one id. `get_cached_ib_client` is keyed on
-    # (host, port, client_id) (adapters/interactive_brokers/factories.py:114), so
-    # they share ONE socket rather than colliding on a second API connection.
+    # (host, port, client_id, fetch_all_open_orders) (adapters/interactive_brokers/
+    # factories.py:116), so they share ONE socket rather than colliding on a second
+    # API connection. Never set `fetch_all_open_orders` on the exec config: the data
+    # factory does not pass it, so the two would split onto one client id.
     # This is not the collision FR5 forbids — that concerns the historical data
     # client on `ibkr_client_id`, a different socket entirely.
     data_client_config = InteractiveBrokersDataClientConfig(
@@ -486,15 +507,7 @@ def build_trading_node_config(
         data_engine=LiveDataEngineConfig(
             graceful_shutdown_on_exception=ENGINE_GRACEFUL_SHUTDOWN_ON_EXCEPTION
         ),
-        exec_engine=LiveExecEngineConfig(
-            graceful_shutdown_on_exception=ENGINE_GRACEFUL_SHUTDOWN_ON_EXCEPTION,
-            reconciliation=EXEC_ENGINE_RECONCILIATION,
-            inflight_check_interval_ms=EXEC_ENGINE_INFLIGHT_CHECK_INTERVAL_MS,
-            inflight_check_threshold_ms=EXEC_ENGINE_INFLIGHT_CHECK_THRESHOLD_MS,
-            inflight_check_retries=EXEC_ENGINE_INFLIGHT_CHECK_RETRIES,
-            open_check_interval_secs=EXEC_ENGINE_OPEN_CHECK_INTERVAL_SECS,
-            filter_unclaimed_external_orders=EXEC_ENGINE_FILTER_UNCLAIMED_EXTERNAL_ORDERS,
-        ),
+        exec_engine=_exec_engine_config(),
         risk_engine=LiveRiskEngineConfig(
             graceful_shutdown_on_exception=ENGINE_GRACEFUL_SHUTDOWN_ON_EXCEPTION
         ),
@@ -706,8 +719,14 @@ class InteractiveBrokersLiveExecClientFactory(_StockIBExecClientFactory):
         # Story 4.3, D-B (PO ruling 1A): the adapter's own position-update
         # reports are off; runtime positions are `live_runtime_reconcile`'s.
         install_position_report_suppression(client)
-        # Story 5.9, D-A: on the IB client data and exec share, so the bar
-        # resubscribe works after a reconnect. Runs inside `node.build()`,
+        # Nautilus 1.221: its new startup fill reports replay the day's trades
+        # as live fills, so they stay off, as they were in 1.220.
+        install_fill_report_suppression(client)
+        # Nautilus 1.221: one holding IBKR cannot describe fails its whole
+        # startup pass, so such a row is skipped there and judged by ours.
+        install_unresolved_holding_tolerance(client)
+        # Story 5.9, D-A: on the IB client data and exec share, so a bar feed
+        # lost on reconnect stops the session. Runs inside `node.build()`,
         # before any strategy's `subscribe_bars`.
-        install_bar_resubscribe_fix(client._client)
+        install_bar_resubscribe_watch(client._client)
         return client

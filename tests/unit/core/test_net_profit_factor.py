@@ -14,8 +14,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
-from nautilus_trader.analysis.analyzer import PortfolioAnalyzer
-from nautilus_trader.analysis.statistics.profit_factor import ProfitFactor
+from nautilus_trader.analysis import PortfolioAnalyzer, ProfitFactor
 from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.objects import Money
 

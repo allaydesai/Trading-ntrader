@@ -392,8 +392,9 @@ class TestAdapterCanaries:
 
     async def test_the_summary_keeps_cash_per_currency_and_nautilus_balance_is_not_cash(self):
         """F5: the reader reads ``TotalCashValue`` from ``_account_summary``
-        because Nautilus's own balance is net liquidation — here replaced by
-        the adapter's literal 400000 — never cash. Fails by name if fixed.
+        because Nautilus's own balance is net liquidation, never cash. (Up to
+        1.220 the adapter replaced it with a literal 400000 under this much
+        margin.)
         """
         stack = _stack()
         generated: list[dict] = []
@@ -405,9 +406,9 @@ class TestAdapterCanaries:
         assert stack.exec_client._account_summary[""] == {"AccountType": "INDIVIDUAL"}
         [account_state] = generated
         [balance] = account_state["balances"]
-        assert balance.total.as_decimal() == Decimal("400000.00"), (
-            "F5 CANARY: the adapter no longer invents a 400000 total. Its balance is still "
-            "net liquidation, not cash — keep reading TotalCashValue"
+        assert balance.total.as_decimal() == Decimal("100400.00"), (
+            "F5 CANARY: the adapter's balance is no longer net liquidation. If it is now "
+            "TotalCashValue the reader may use it; otherwise keep reading the summary"
         )
 
     async def test_an_unknown_contract_raises_from_get_instrument(self):

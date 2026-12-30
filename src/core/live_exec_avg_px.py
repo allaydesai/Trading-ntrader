@@ -1,5 +1,13 @@
 """Keep an IBKR fill encodable, so the fill event actually gets published.
 
+**On nautilus_trader 1.221 this is a second line of defence.** The adapter still
+puts a raw ``Price`` in the fill's ``info`` (``test_the_adapter_still_stores_a_raw_price``),
+but ``MsgSpecSerializer`` gained an encoding hook that renders it to the same text
+this module stores (``test_a_raw_price_now_encodes_to_the_text_this_module_stores``).
+Removing the module would therefore change nothing on 1.221; it is kept while the
+staged upgrade is under way, and those two tests say what a removal rests on. The
+rest of this docstring is the 1.220.0 account of why it was written.
+
 **This module is a workaround for an upstream defect, not a feature.** It exists
 because of one measured fact, found live on 2026-09-01 in the first session that
 ever received a real IBKR fill: the fill killed the ``ExecEngine`` and the node
@@ -41,11 +49,10 @@ metadata value, to the same text ``to_dict_c`` already uses for ``last_px``
 both halves of that claim against the adapter's own source, so a future version
 that does arithmetic on a stored value goes red rather than breaking silently.
 
-**How this module should die.** ``TestTheWheelDefect`` pins the upstream
-behaviour as canaries. When a nautilus_trader upgrade fixes the adapter or
-teaches the serializer about ``Price``, those tests fail by name, and this
+**How this module should die.** ``TestTheWheelBehaviour`` pins the upstream
+behaviour as canaries. 1.221 taught the serializer about ``Price``, so this
 module plus its single call site in :mod:`src.core.live_node_builder` can be
-deleted. Reported upstream rather than carried silently.
+deleted once the project no longer needs to run on 1.220.
 """
 
 from typing import Any

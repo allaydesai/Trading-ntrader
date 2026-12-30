@@ -416,9 +416,11 @@ def test_no_new_dependency_was_added_for_the_live_path():
     1. Story 4.6 (Epic 4) changed `pyproject.toml`/`uv.lock` once, deliberately
     and with the PO's approval: it declared `msgspec`, which `nautilus-trader`
     already required and installed, so nothing new was installed. That is why
-    `msgspec` appears in `PERMITTED_THIRD_PARTY` and in the loop below.
+    `msgspec` appears in `PERMITTED_THIRD_PARTY` and in the loop below. The
+    criterion quotes the version Epic 1 shipped with; the staged Nautilus upgrade
+    moved the pin asserted here to 1.221.0.
     """
-    assert nautilus_trader.__version__ == "1.220.0"
+    assert nautilus_trader.__version__ == "1.221.0"
 
     # The adapter is part of that distribution, not a separate install.
     distribution_root = Path(nautilus_trader.__file__).resolve().parent

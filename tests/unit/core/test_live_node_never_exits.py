@@ -114,6 +114,13 @@ NODE_FACING_MODULES = (
     # `live_exec_avg_px.py`) and then inside the adapter's position-update task
     # for the whole session. Added in the creating commit.
     "src/core/live_exec_position_reports.py",
+    # Nautilus 1.221 upgrade. Runs inside `node.build()` (the exec-client
+    # factory, beside the two above), then as the adapter's fill-report method
+    # during startup reconciliation. Added in the creating commit.
+    "src/core/live_exec_fill_reports.py",
+    # Nautilus 1.221 upgrade. Runs inside `node.build()` (the same factory), then
+    # inside every contract lookup the exec client makes. Added in the creating commit.
+    "src/core/live_exec_unresolved_holdings.py",
     # Story 4.5. Called by the runner inside `node:connect` (before
     # `run_async()`) and inside `trading`'s per-strategy containment: its
     # refusals are a typed `ResumeRefusedError` the runner's `finally` (or the

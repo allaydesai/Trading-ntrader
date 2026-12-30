@@ -27,6 +27,7 @@ from src.core.exit_outcome import EXIT_DISCREPANCY
 from src.core.live_broker_state import BrokerStateFailure, BrokerStateUnavailableError
 from src.core.live_cache import RedisUnreachableError
 from src.core.live_check import EXIT_CODES, BrokerUnreachableError, classify_failure
+from src.core.live_connection_probe import ib_client_cache_key
 from src.core.live_gate import (
     GateDecision,
     GateMode,
@@ -286,7 +287,7 @@ class TestTheNodeIsReadOnlyAndNeverTheSessions:
 
     def test_the_node_and_the_account_gate_see_client_id_plus_one(self, monkeypatch):
         settings = _settings(live_client_id=10)
-        key = (settings.ibkr_host, settings.ibkr_port, 11)
+        key = ib_client_cache_key(_settings(live_client_id=11))
         monkeypatch.setitem(IB_CLIENTS, key, TestIBAccountsClient((PAPER_ACCOUNT,)))
         harness = Harness()
 

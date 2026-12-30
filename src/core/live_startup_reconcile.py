@@ -29,12 +29,15 @@ module runs after ``gate:account``, before any strategy exists, and every
 failure it raises is logged ``phase=reconcile status=failed``.
 
 **Why the framework's "reconciled" is not trusted** (measured against 1.220.0,
-Story 4.2 Task 1). The pass is net-only and blind to an instrument the broker is
-flat in: its sweep of cached positions filters by the IB client's venue
-(``INTERACTIVE_BROKERS``) while positions carry the exchange (``NASDAQ``), and
-the IB adapter's position report ignores its instrument filter and skips zero
-quantities — so the ``p7-fill-0901`` phantom (``LONG 22 NVDA`` cached, the
-broker flat) is never touched and the pass still reports success. Hence
+Story 4.2 Task 1; re-measured against 1.221.0). The pass is net-only and blind to
+an instrument the broker sends no row for: its sweep of cached positions filters
+by the IB client's venue (``INTERACTIVE_BROKERS``) while positions carry the
+exchange (``NASDAQ``), and the IB adapter's position report ignores its
+instrument filter — so the ``p7-fill-0901`` phantom (``LONG 22 NVDA`` cached, the
+broker flat) is never touched and the pass still reports success. When IB does
+send a row with quantity zero, 1.221 reports it ``FLAT`` (1.220 skipped it) and
+the pass adds ``INTERNAL-DIFF -22`` beside the strategy's ``+22``: the net is
+right, the strategy still is not, and the start is refused either way. Hence
 :func:`reconcile_at_startup` compares against ``read_broker_state``.
 
 **Why a strategy's contradicted position is refused, not corrected** (decision

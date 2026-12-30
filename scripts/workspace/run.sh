@@ -27,9 +27,6 @@ fi
 
 [[ -f static/css/app.css ]] || ./scripts/build-css.sh
 
-# Linux + glibc >= 2.41: let nautilus_trader's extensions load (no-op on macOS).
-source "$WORKTREE/scripts/glibc_env.sh"
-
 echo $$ >"$PID_FILE"
 log "web UI: http://127.0.0.1:$port"
 exec uv run uvicorn src.api.web:app --reload --host 127.0.0.1 --port "$port"

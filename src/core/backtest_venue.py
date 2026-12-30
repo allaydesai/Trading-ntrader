@@ -28,7 +28,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
-from nautilus_trader.backtest.engine import BacktestEngine
+from nautilus_trader.backtest.engine import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.backtest.models import FeeModel, FillModel
 from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.enums import AccountType, OmsType
@@ -42,7 +42,20 @@ from src.core.futures_costs import futures_snapshot, venue_cost_models
 from src.core.fx_costs import fx_snapshot
 from src.core.fx_rates import BarsAndInstrument, add_fx_data, is_fx, needs_conversion
 from src.core.margin_gate import MarginGate, install_margin_gate
+from src.core.metrics import register_calendar_day_statistics
 from src.core.position_sizing import is_crypto
+
+
+def new_backtest_engine(config: BacktestEngineConfig) -> BacktestEngine:
+    """A fresh engine whose own end-of-run summary uses this project's risk statistics.
+
+    The engine logs its summary before any extractor reads the analyzer, so
+    without this the run log shows nautilus 1.221's Sharpe ratio beside a result
+    that stores ours.
+    """
+    engine = BacktestEngine(config=config)
+    register_calendar_day_statistics(engine.portfolio.analyzer)
+    return engine
 
 
 def _single_currency_venue(instruments: list[Instrument]) -> bool:

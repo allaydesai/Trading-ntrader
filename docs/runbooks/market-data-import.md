@@ -17,7 +17,7 @@ tail -f ~/.local/state/ntrader/import-logs/<unit>.log     # path and unit name a
 Everything after `--` is the importer's own arguments (its `--dry-run` goes there; the
 wrapper's `--dry-run` goes before `--`). Defaults, each a flag or an `IMPORT_UNIT_*` variable
 (`scripts/import-unit.sh --help`): `MemoryMax=2G`, `MemorySwapMax=0`, working directory = repo
-root, `GLIBC_TUNABLES=glibc.rtld.execstack=2`, `uv` from `PATH`, log in
+root, `GLIBC_TUNABLES` passed on if you set it, `uv` from `PATH`, log in
 `${XDG_STATE_HOME:-~/.local/state}/ntrader/import-logs/`. A log under `/tmp`, `/var/tmp`,
 `/dev/shm` or `/run` is refused: they are tmpfs, so they count against RAM.
 

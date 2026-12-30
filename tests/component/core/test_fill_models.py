@@ -28,7 +28,7 @@ from nautilus_trader.model.enums import (
     TimeInForce,
 )
 from nautilus_trader.model.identifiers import InstrumentId
-from nautilus_trader.model.objects import Price
+from nautilus_trader.model.objects import Price, Quantity
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 
 from src.core.fill_models import (
@@ -379,6 +379,39 @@ class TestOnlyNextOpenFillsAreSnapped:
         book = model.get_orderbook_for_fill_simulation(_equity("0.05"), stop, None, None)
         assert book is not None
         assert book.best_bid_price() == Price.from_str("101.03")
+
+
+def _withheld(**model_kwargs):
+    """A next-open order already closed when it arrives, and the book it is offered."""
+    model = GapAwareFillModel(**model_kwargs)
+    model.register_clock(_Clock(200))
+    model.register_bars([_bar(100, 10.0), _bar(200, 11.0)])
+    order = SimpleNamespace(**vars(_market([NEXT_OPEN_TAG])), is_closed=True, side=OrderSide.BUY)
+    return model, model.get_orderbook_for_fill_simulation(_equity("0.01"), order, None, None)
+
+
+@pytest.mark.component
+def test_a_withheld_market_order_gets_one_fill_of_nothing():
+    """Since nautilus_trader 1.221 a market order whose simulated book yields no fill at all is
+    filled from the venue's own book: the stale price the model refuses. A single fill of zero
+    is what the engine still rejects as "no market"."""
+    _model, book = _withheld()
+
+    fills = book.simulate_fills(None, price_prec=2, size_prec=0, is_aggressive=True)
+
+    assert fills == [(Price.from_str("0.00"), Quantity.from_int(0))]
+
+
+@pytest.mark.component
+def test_a_withheld_order_draws_no_slippage():
+    """The engine asks for slippage before it sees the zero quantity. A draw there would move
+    every later one of a seeded run."""
+    model, _book = _withheld(prob_slippage=1.0, random_seed=1)
+    assert model.is_slipped() is False
+
+    untagged = SimpleNamespace(**vars(_market(None)), is_closed=False, side=OrderSide.BUY)
+    model.get_orderbook_for_fill_simulation(_equity("0.01"), untagged, None, None)
+    assert model.is_slipped() is True
 
 
 @pytest.mark.component
