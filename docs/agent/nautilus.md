@@ -84,7 +84,9 @@ Extract results **before engine goes out of scope**:
 ```python
 # Portfolio metrics
 analyzer = engine.portfolio.analyzer
-stats_returns = analyzer.get_performance_stats_returns()  # Sharpe, Sortino, etc.
+# NOT analyzer.get_performance_stats_returns(): since 1.221 its Sharpe, Sortino and volatility
+# leave out days with no close, so a strategy that trades rarely reads far too good.
+stats_returns = performance_stats_returns(analyzer)  # src.core.metrics: Sharpe, Sortino, etc.
 stats_pnls = analyzer.get_performance_stats_pnls(currency=USD)  # PnL metrics
 
 # Key metric keys
@@ -106,7 +108,7 @@ positions_report = engine.trader.generate_positions_report()
 
 **Custom metrics** calculated by `ResultsExtractor` (Nautilus doesn't provide): max drawdown, CAGR, Calmar ratio, max drawdown duration. Starting balance must be passed separately.
 
-**The analyzer is primed by `BacktestEngine.end()` only.** `PortfolioAnalyzer.calculate_statistics(account, positions)` is called in exactly one place in the 1.220 wheel — `BacktestEngine._log_post_run`, with `cache.positions() + cache.position_snapshots()`. Nothing on the live path calls it, so a `TradingNode`'s analyzer is empty: unprimed, the returns statistics read `None` and the PnL statistics a silent `0.0`. `calculate_statistics` reads only `account.starting_balances()` and `account.balances_total()`. For a live host, use `LiveHost.settle` (`src/core/results_extractor.py`, Story 5.1). It primes a copy of the analyzer from the session's own legs and a realized-P&L ledger — never from IB's `AccountState`, whose total is `NetLiquidation`.
+**The analyzer is primed by `BacktestEngine.end()` only.** `PortfolioAnalyzer.calculate_statistics(account, positions)` is called in exactly one place in the 1.221 wheel — `BacktestEngine._log_post_run`, with `cache.positions() + cache.position_snapshots()`. Nothing on the live path calls it, so a `TradingNode`'s analyzer is empty: unprimed, the returns statistics read `None` and the PnL statistics a silent `0.0`. `calculate_statistics` reads only `account.starting_balances()` and `account.balances_total()`. For a live host, use `LiveHost.settle` (`src/core/results_extractor.py`, Story 5.1). It primes a copy of the analyzer from the session's own legs and a realized-P&L ledger — never from IB's `AccountState`, whose total is `NetLiquidation`.
 
 **A NETTING cache is not a complete record of closed legs.** Every production backtest venue is HEDGING (one position per round trip), so the backtest path never meets any of this:
 
@@ -263,10 +265,10 @@ Edge cases (tests in `tests/integration/core/test_next_open_entries.py`):
   order's fill callback) is too late: the order fills at the open, as a market-on-open order
   would. The submit and the cancel are both in flight and a market order matches on
   arrival, so `GapAwareFillModel` cancels the order at its matching engine when the submit
-  arrives and gives it an empty book. Side effects: the strategy then also receives an
-  `OrderCancelRejected` ("not found") for the queued cancel, and Nautilus logs one ERROR,
-  `Cannot fill order: no fills from book when fills were expected (check data)`, for the
-  queued submit. That line is expected here and does not mean the data is bad. A cancel sent
+  arrives and offers it one fill of zero quantity. (Not an empty book: since 1.221 the engine
+  answers a market order whose simulated book yields no fills from the venue's own book, which
+  is the stale price being refused.) Side effect: the strategy then also receives an
+  `OrderCancelRejected` ("not found") for the queued cancel. A cancel sent
   from a time alert between N and N+1 (whose drain reaches the venue before N+1 exists) is
   honoured the same way.
 - **Auction time in force:** `next_open_market_order` refuses `AT_THE_OPEN` / `AT_THE_CLOSE`
@@ -332,7 +334,7 @@ Both built-ins warm the same, mode-agnostic way (AR40 — never `if self.is_live
 `request_bars(bar_type, start=now - warmup_lookback(bar_type, period), callback=...)`;
 the callback records the crossover baseline and calls `subscribe_bars` **last**.
 `tests/unit/strategies/test_strategy_warmup_shape.py` enforces that shape. Measured
-facts (`nautilus-trader 1.220.0`) that bite:
+facts (`nautilus-trader 1.220.0`, still holding on 1.221.0) that bite:
 
 1. **A registered indicator is fed by `Actor.handle_bar`, before `on_bar`.** Feeding
    it again inside `on_bar` counts every bar twice; calling `on_bar` directly in a
@@ -391,7 +393,7 @@ Four things that bite:
 4. **`flush()` is `FLUSHDB`** — it clears the whole database, not the trader's
    namespace. Never call it in a test against a developer's Redis.
 
-`DatabaseConfig` at 1.220.0 has no database-index field, so `REDIS_DB` cannot be
+`DatabaseConfig` at 1.221.0 has no database-index field, so `REDIS_DB` cannot be
 honoured; `RedisSettings` refuses any non-zero value rather than ignoring it.
 
 ## Reading Broker State (Story 4.1)
@@ -418,8 +420,8 @@ Do **not** reach for the obvious Nautilus APIs. Each of these was measured again
   awaiter also leaves the dead request registered, so every later
   `get_positions` fails immediately (`deferred-work.md`, story-4.1 review).
 - **`cache.account(...).balance_total()` is not cash.** The IB adapter sets
-  `total = NetLiquidation`. When maintenance margin exceeds half of net
-  liquidation it substitutes a literal `400000` (`# TODO: Bug`). Cash is the
+  `total = NetLiquidation`. (Up to 1.220 it substituted a literal `400000` when
+  maintenance margin exceeded half of that; 1.221 fixed it.) Cash is the
   `TotalCashValue` tag in the exec client's in-memory `_account_summary`. The
   `accountSummary:<acct>` general-cache key holds the same data, but it is
   Redis-persisted, so after a restart it serves the previous process's values.
@@ -488,15 +490,17 @@ early, leaving the trader unstarted, if it reports failure. The `reconcile` phas
 (`src/core/live_startup_reconcile.py`) therefore **verifies and completes** that pass,
 after `gate:account` and before any strategy exists. It never re-runs it.
 
-Four measured facts (1.220.0, Story 4.2 Task 1) that shape it:
+Four measured facts (1.220.0, Story 4.2 Task 1; still holding on 1.221.0) that shape it:
 
 1. **The framework's "Execution state reconciled" proves nothing about a flat
    instrument.** Its sweep of cached positions filters by the IB client's venue
    (`INTERACTIVE_BROKERS`), while positions carry the exchange (`NASDAQ`), and
-   the IB adapter's position report ignores its instrument filter and skips zero
-   quantities. A position cached on an instrument the broker is flat in is never
-   touched, and the pass still reports success. That is the `p7-fill-0901`
-   phantom. So the phase compares the cache against `read_broker_state`, never
+   the IB adapter's position report ignores its instrument filter. A position
+   cached on an instrument the broker sends no row for is never touched, and the
+   pass still reports success. That is the `p7-fill-0901` phantom. A row IB does
+   send with quantity zero is a `FLAT` report since 1.221 (1.220 skipped it): the
+   pass then nets the phantom with `INTERNAL-DIFF`, and the strategy still believes
+   it. So the phase compares the cache against `read_broker_state`, never
    against the framework's log line.
 2. **Every framework correction is attributed to a synthetic owner.** An order
    the broker reports that the cache lacks becomes `EXTERNAL`, and a net
@@ -583,7 +587,7 @@ below.
 
 ## Runtime Reconciliation (Story 4.3)
 
-Nautilus 1.220.0 has **no continuous position reconciliation**. Its one
+Nautilus 1.221.0 has **no continuous position reconciliation**. Its one
 continuous task (`_continuous_reconciliation_loop`, created in
 `LiveExecutionEngine._on_start`) runs the **in-flight sweep** — on for the whole
 session since Story 3.4 — and, only if `open_check_interval_secs` is set, an
@@ -592,7 +596,10 @@ startup. So runtime alignment is split three ways:
 
 1. **Orders — native.** The in-flight sweep queries the venue for a
    `SUBMITTED`/`PENDING_*` order gone quiet and resolves it locally; it never
-   resubmits. The **open-order check stays off** (PO ruling, 2026-09-27): with
+   resubmits. Since 1.221 the sweep starts 10 s after startup reconciliation
+   finishes, and it asks about one order at most once per 5 s threshold, so an
+   order the venue never answers for is resolved locally after about 35 s (15 s on
+   1.220). The **open-order check stays off** (PO ruling, 2026-09-27): with
    it on, a cached order the sweep already cancelled locally, which IB still
    lists open, is never corrected — the engine republishes an `OrderAccepted`
    for it on every check, forever (`execution/engine.pyx:1165-1178` publishes
@@ -607,7 +614,10 @@ startup. So runtime alignment is split three ways:
    strategy's own `execDetails` is "external"; the `execDetails` then makes the
    tracked quantity 44 and the next `22` is reported again. That is the P11/P12
    phantom `INTERNAL-DIFF` round trip on **every** entry. It also returns early
-   on quantity 0, so it never reports a position going flat.
+   on quantity 0, so it never reports a position going flat. Since 1.221 the
+   adapter subscribes these updates only with
+   `track_option_exercise_from_position_update`, which we leave off; the patch
+   stays as a second line of defence.
 3. **Positions — a verified cycle of ours, resolving through the framework**
    (`src/core/live_runtime_reconcile.py`, driven by the heartbeat tick). Every
    2 ticks (60 s) while `CONNECTED`: snapshot the cache, read the broker (Story
@@ -813,7 +823,7 @@ its first live decision follows both. The operator procedure is P19
 
 IBKR's account is the truth for positions and cash (FR35). A split or a
 dividend over a multi-week session changes that truth **underneath** the
-session: IBKR reports no execution for it, and Nautilus 1.220.0 has no
+session: IBKR reports no execution for it, and Nautilus 1.221.0 has no
 corporate-action or position-adjustment event. Reconciliation absorbs the change
 and names it, and never silently corrects it.
 
@@ -961,31 +971,39 @@ difference near a corporate action against that property first.
 
 ## Reconnect: the bar feed (Story 5.9)
 
-**Upstream defect (nautilus-trader 1.220.0, IB adapter).** On every reconnect,
-`InteractiveBrokersClient._resubscribe_all` calls each subscription's stored handle.
-`_subscribe` stores the historical-bars handle as `partial(subscribe_historical_bars, bar_type=,
-contract=, use_rth=, handle_revised_bars=, start=)`, but the method takes no `start` and
-requires `params` (`client/market_data.py:147-152, 416-465`). So the call raises `TypeError`,
-`_resubscribe_all` logs and swallows it, and **the session never receives another bar**. It stays
-connected, reconciled and permitted to trade, and `live status` reads only `idle` (live, P23
-2026-10-12).
+**What the adapter does.** On every reconnect, `InteractiveBrokersClient._resubscribe_all` calls
+each subscription's stored handle, which re-issues the bar history request. Up to 1.220 that handle
+could not be called (upstream #3002) and the session never received another bar while it stayed
+connected, reconciled and permitted to trade (live, P23 2026-10-12). 1.221 fixed it, so the
+signature workaround is gone.
 
-**The shim:** `src/core/live_bar_resubscribe.py`.
-- It replaces `subscribe_historical_bars` with an instance attribute on the shared IB client.
-  `_subscribe` compares by call-time lookup, so the stored partial wraps it.
+**What it still does not do** is tell anyone when the feed stays dead: a resubscribe that raises is
+logged and swallowed, and a refusal from IB is logged as "Unknown subscription error".
+
+**The watch:** `src/core/live_bar_resubscribe.py`.
+- It wraps `subscribe_historical_bars` with an instance attribute on the shared IB client and
+  delegates every call unchanged. A call carrying the stored handle's own `params` dict is a
+  resubscribe, logged as `bars.resubscribed`.
 - It is installed from the exec factory's `create`, because data and exec share one client
-  (`factories.py:112-127`).
+  (`factories.py`).
 - **It must be installed before the first `subscribe_bars`**: one installed later leaves the stored
   partial pointing at the stock method (measured).
-- A resubscribe it cannot restore stops the session with exit `1` (`BarFeedLostError`, via
+- A resubscribe that fails stops the session with exit `1` (`BarFeedLostError`, via
   `watched_reconciler` around the runtime reconciler).
-  IB usually refuses a request through its error callback rather than by a raise, so the shim
+  IB usually refuses a request through its error callback rather than by a raise, so the module
   also wraps `_handle_subscription_error`. An error on a re-issued request counts the same way
   when the adapter does not answer it itself (it retries 10189/366/102 and reconnects on 10182)
   and it is not a warning (code review P9, 2026-10-13). `bars.resubscribed` therefore means the
   request was re-issued, not that bars arrived.
-- Canaries: `TestTheAdapterDefect` in `tests/component/core/test_live_bar_resubscribe.py`. When
-  they fail on an upgrade, the shim is deletable.
+- It puts the subscription's first start time back after a resubscribe. 1.221 moves the replay
+  filter to the *last* disconnection, which would silently skip bars missed in an earlier outage
+  whose replay never arrived.
+
+**Fill reports at startup stay off** (`src/core/live_exec_fill_reports.py`, same factory). 1.221's
+`generate_fill_reports` calls `reqExecutions`, and the adapter also feeds every returned execution
+to its live fill handler. The engine recognises a repeated fill only within the position's current
+cycle, so after buy, sell, buy on one day a restart would replay the sell and turn a held position
+flat. The patch returns `[]`, as 1.220 did.
 
 **The catch-up burst it exposes.** The resubscribe's history request replays every bar that closed
 during the outage. The adapter's only guard drops bars older than the last one it saw, and
