@@ -1,5 +1,6 @@
 """Performance calculation service using Nautilus Trader analytics framework."""
 
+import copy
 from collections.abc import Iterable
 from typing import Any, Dict, List, Optional
 
@@ -72,14 +73,19 @@ class CalendarDayVolatility(_CalendarDayStatistic):
 CALENDAR_DAY_STATISTICS = (CalendarDaySharpe, CalendarDaySortino, CalendarDayVolatility)
 
 
+def register_calendar_day_statistics(analyzer: Any) -> None:
+    """Replace the stock risk statistics an engine registered on ``analyzer``."""
+    for statistic in CALENDAR_DAY_STATISTICS:
+        analyzer.register_statistic(statistic())
+
+
 def performance_stats_returns(analyzer: Any) -> dict[str, Any]:
     """The analyzer's return statistics, with the risk ones over calendar days.
 
-    Read them here, not from ``analyzer.get_performance_stats_returns()``: the
-    engine registers the stock statistics on the analyzer it builds.
+    Read them here, not from ``analyzer.get_performance_stats_returns()``: a live
+    node's analyzer, or a fresh one, still has the stock statistics.
     """
-    for statistic in CALENDAR_DAY_STATISTICS:
-        analyzer.register_statistic(statistic())
+    register_calendar_day_statistics(analyzer)
     return analyzer.get_performance_stats_returns()
 
 
@@ -87,11 +93,13 @@ def fresh_analyzer(source: PortfolioAnalyzer) -> PortfolioAnalyzer:
     """An empty analyzer with ``source``'s registered statistics; never writes to ``source``.
 
     Not ``copy.deepcopy``: since nautilus_trader 1.221 the stock statistics are Rust
-    objects, which cannot be pickled or copied. They hold no state, so sharing them is safe.
+    objects, which cannot be pickled or copied. They hold no state, so sharing them is
+    safe; a Python statistic may hold some, so it is copied.
     """
     analyzer = type(source)()
     for statistic in source._statistics.values():
-        analyzer.register_statistic(statistic)
+        is_python = isinstance(statistic, PortfolioStatistic)
+        analyzer.register_statistic(copy.deepcopy(statistic) if is_python else statistic)
     return analyzer
 
 

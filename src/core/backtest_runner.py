@@ -16,7 +16,7 @@ from nautilus_trader.model.identifiers import TraderId, Venue
 from nautilus_trader.model.objects import Money
 
 from src.config import get_settings
-from src.core.backtest_venue import cost_snapshot, setup_backtest_venues
+from src.core.backtest_venue import cost_snapshot, new_backtest_engine, setup_backtest_venues
 from src.core.fee_models import IBKRCommissionModel
 from src.core.fill_model import make_fill_model
 from src.core.metrics import net_profit_factor, performance_stats_returns
@@ -385,7 +385,7 @@ class MinimalBacktestRunner:
         )
 
         # Initialize engine
-        self.engine = BacktestEngine(config=config)
+        self.engine = new_backtest_engine(config)
 
         # Create fill model for realistic execution simulation
         fill_model = make_fill_model(DEFAULT_FILL_SEED)
@@ -539,7 +539,7 @@ class MinimalBacktestRunner:
         )
 
         # Initialize engine
-        self.engine = BacktestEngine(config=config)
+        self.engine = new_backtest_engine(config)
 
         # Create fill model for realistic execution simulation
         fill_model = make_fill_model(DEFAULT_FILL_SEED)
@@ -863,7 +863,7 @@ class MinimalBacktestRunner:
         )
 
         # Initialize engine
-        self.engine = BacktestEngine(config=config)
+        self.engine = new_backtest_engine(config)
 
         # Create fill model for realistic execution simulation
         fill_model = make_fill_model(DEFAULT_FILL_SEED)
@@ -1255,7 +1255,7 @@ class MinimalBacktestRunner:
         )
 
         # Initialize engine
-        self.engine = BacktestEngine(config=config)
+        self.engine = new_backtest_engine(config)
 
         # Create fill model for realistic execution simulation
         fill_model = make_fill_model(DEFAULT_FILL_SEED)
@@ -1456,7 +1456,7 @@ class MinimalBacktestRunner:
         )
 
         # Initialize engine
-        self.engine = BacktestEngine(config=config)
+        self.engine = new_backtest_engine(config)
 
         # Create fill model for realistic execution simulation
         fill_model = make_fill_model(DEFAULT_FILL_SEED)
@@ -1606,7 +1606,7 @@ class MinimalBacktestRunner:
         )
 
         # Reason: Initialize engine
-        self.engine = BacktestEngine(config=config)
+        self.engine = new_backtest_engine(config)
 
         # Reason: Create fill model for realistic execution simulation
         fill_model = make_fill_model(DEFAULT_FILL_SEED)

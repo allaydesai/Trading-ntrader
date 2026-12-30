@@ -9,6 +9,7 @@ import pytest
 from nautilus_trader.analysis import (
     Expectancy,
     PortfolioAnalyzer,
+    PortfolioStatistic,
     ProfitFactor,
     ReturnsAverageLoss,
     ReturnsAverageWin,
@@ -17,13 +18,16 @@ from nautilus_trader.analysis import (
     SortinoRatio,
     WinRate,
 )
+from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 
+from src.core.backtest_venue import new_backtest_engine
 from src.core.metrics import (
     CalendarDaySharpe,
     CalendarDaySortino,
     CalendarDayVolatility,
     PerformanceCalculator,
+    fresh_analyzer,
     performance_stats_returns,
 )
 
@@ -310,6 +314,41 @@ class TestCalendarDayStatistics:
         assert stats["Sortino Ratio (252 days)"] == pytest.approx(0.524795041959786)
         assert stats["Returns Volatility (252 days)"] == pytest.approx(0.045564969620250216)
         assert stats["Profit Factor"] == pytest.approx(4 / 3)
+
+    def test_the_engines_own_run_summary_uses_them(self):
+        engine = new_backtest_engine(
+            BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True), run_analysis=False)
+        )
+        try:
+            for timestamp, value in SPARSE.items():
+                engine.portfolio.analyzer.add_return(timestamp, value)
+
+            stats = engine.portfolio.analyzer.get_performance_stats_returns()
+        finally:
+            engine.dispose()
+
+        assert stats["Sharpe Ratio (252 days)"] == pytest.approx(0.3022166352363534)
+
+    def test_a_fresh_analyzer_shares_no_state_with_its_source(self):
+        class _Counting(PortfolioStatistic):
+            def __init__(self) -> None:
+                self.seen: list[float] = []
+
+            def calculate_from_returns(self, returns):
+                self.seen.append(1.0)
+                return float(len(self.seen))
+
+        source, ours = PortfolioAnalyzer(), _Counting()
+        source.register_statistic(ours)
+        source.register_statistic(SharpeRatio())
+        settled = fresh_analyzer(source)
+        for timestamp, value in SPARSE.items():
+            settled.add_return(timestamp, value)
+
+        settled.get_performance_stats_returns()
+
+        assert ours.seen == []
+        assert "Sharpe Ratio (252 days)" in settled._statistics
 
     def test_the_calculator_uses_them(self):
         metrics = PerformanceCalculator().calculate_metrics_from_data({"return_series": SPARSE})
