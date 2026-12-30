@@ -503,7 +503,7 @@ Code review, 2026-09-22. Three parallel layers ran: Blind Hunter (diff only), Ed
   returns for an empty field) becomes a real position [src/core/live_broker_state.py:369-403, 423-429]
 - [x] [Review][Patch] A position row with `conId` 0 (the decoder's default) would be merged with
   others by last-wins, under-reporting holdings [src/core/live_broker_state.py:316-321]
-- [x] [Review][Patch] `BrokerState` accepts `"***DU4076626"` as masked. `MASK_PREFIX` duplicates
+- [x] [Review][Patch] `BrokerState` accepts `"***DU0000000"` as masked. `MASK_PREFIX` duplicates
   `mask_account`'s literal with no equality pin [src/models/broker_state.py:26, 113-114]
 - [x] [Review][Patch] `CashBalance` accepts IBKR's `BASE` aggregate and codes of any length.
   One odd summary key fails the whole read as drift [src/models/broker_state.py:88-90;

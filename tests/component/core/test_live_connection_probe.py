@@ -63,7 +63,7 @@ def _settings(
     live_client_id: int = LIVE_CLIENT_ID,
     client_id: int = 1,
     mode: str = "paper",
-    account: str = "DU4076626",
+    account: str = "DU0000000",
     real_money_account: str = "",
 ) -> IBKRSettings:
     """Build settings with every field the reader touches, passed explicitly.

@@ -60,7 +60,7 @@ STRATEGY = "SMACrossover-000"
 
 def _broker(*positions: BrokerPosition) -> BrokerState:
     return BrokerState(
-        account="***626",
+        account="***000",
         positions=tuple(positions),
         cash=(CashBalance(currency="USD", total_cash=Decimal("100000")),),
         retrieved_at=AT,
@@ -517,7 +517,7 @@ class TestCashChanges:
     def test_a_dividend_is_one_change_with_before_after_and_difference(self):
         before = LocalSnapshot(positions=(), cash=(_usd("100000.00"),), cash_recorded_at=AT)
         broker = BrokerState(
-            account="***626", positions=(), cash=(_usd("100123.45"),), retrieved_at=AT
+            account="***000", positions=(), cash=(_usd("100123.45"),), retrieved_at=AT
         )
 
         (change,) = cash_changes(before, broker)
@@ -549,7 +549,7 @@ class TestCashChanges:
     def test_changes_are_sorted_by_currency(self):
         before = LocalSnapshot(positions=(), cash=(_usd("5", "EUR"), _usd("1")))
         broker = BrokerState(
-            account="***626", positions=(), cash=(_usd("2"), _usd("6", "EUR")), retrieved_at=AT
+            account="***000", positions=(), cash=(_usd("2"), _usd("6", "EUR")), retrieved_at=AT
         )
 
         assert [c.currency for c in cash_changes(before, broker)] == ["EUR", "USD"]

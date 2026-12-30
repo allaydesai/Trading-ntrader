@@ -113,7 +113,7 @@ class BrokerState:
     process had received — see the reader's module docstring on freshness.
 
     Attributes:
-        account: The account, **masked** (``***626``): ``***`` plus at most
+        account: The account, **masked** (``***000``): ``***`` plus at most
             three trailing characters. Anything longer is refused, so no
             rendering of this value can leak a raw identifier (NFR26).
         positions: Every open position; ``()`` is a flat account.

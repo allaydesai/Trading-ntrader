@@ -35,9 +35,9 @@ survey stay as background only.
 | Kraken Pro spot fees (CA page, read 2026-11-24) | 17 tiers by 30-day spot volume, futures volume or assets on platform (USD); tier 1 0.40% maker / 0.80% taker down to tier 17 0.00% / 0.05%; no minimum fee shown; 0.02% off on 634 "selected spot pairs" (list not readable); margin adds opening and 4-hour rollover fees | the fee model (section 4) |
 | Instruments in Nautilus | `CurrencyPair` (spot, base/quote, fractional `size_precision`, `maker_fee`/`taker_fee`), `CryptoPerpetual` (linear or inverse, settlement currency, funding via custom data), `CryptoFuture` (dated) | spot = `CurrencyPair` (section 1) |
 
-### Crypto data on the VPS (read-only)
+### Crypto data on the research server (read-only)
 
-Raw: `/srv/market-data/raw/crypto/` (in `MANIFEST.sha256`, about 1.0 GB). There is **no
+Raw: `/path/to/market-data/raw/crypto/` (in `MANIFEST.sha256`, about 1.0 GB). There is **no
 crypto catalog**: `catalogs/` holds `firstrate-etf`, `firstrate-futures`, `firstrate-fx` and
 `firstrate-stocks`. Nothing Kraken-fetched is persisted under `data/catalogs`.
 
@@ -89,7 +89,7 @@ realised in the quote currency, and there is no expiry, funding or liquidation. 
 `CurrencyPair` models exactly that (FX already uses it), with a fractional
 `size_precision`/`size_increment`. `CryptoPerpetual` adds funding, margin and (for inverse
 contracts) settlement in the coin; `CryptoFuture` adds expiry. Neither fits spot data, and the
-data on the VPS is spot. Perps are decision C1.
+data on the research server is spot. Perps are decision C1.
 
 ### `src/services/crypto/coin_specs.yaml`
 
@@ -276,7 +276,7 @@ registered for `AssetClass.CRYPTO`, and `CryptoImportService`
 
 ### Import result (M2, 2026-11-24)
 
-All 15 series imported into `/srv/market-data/catalogs/firstrate-crypto` (17,419,616 bars,
+All 15 series imported into `/path/to/market-data/catalogs/firstrate-crypto` (17,419,616 bars,
 924 MB, 3 min 12 s, peak RSS 787 MB including BTC 1-minute). Each bar count equals its source
 line count; first and last bars equal the source; each coin's 2026-05-01 daily bar opens at
 00:00 UTC and equals its 24 UTC hourly bars aggregated; the 2024-03-10 BTC hourly series has 24
@@ -669,7 +669,7 @@ defaults.
 | C14 | Price precision | fixed 4 decimals per coin (the 1h/1d data maximum); 1-minute 5-decimal rows rounded half-even and counted | **accepted by Allay, 2026-11-24** |
 | C15 | Volume | store as-is (coin units, 8 dp); warn on the 2026-03-21 whole-coin rounding; no volume inflation; spike pins fill behaviour | pending |
 | C16 | Kraken path | spot REST `OHLC` for the latest 720 candles, refuse older ranges (exit 2) and point at the `kraken-crypto` catalog imported from Kraken's OHLCVT history; never perp prices in a spot instrument | **implemented in M7, 2026-11-24** (Allay asked for the history import in M7) |
-| C17 | Coin universe | BTC, ETH, SOL (the data on the VPS) | **accepted by Allay, 2026-11-24** |
+| C17 | Coin universe | BTC, ETH, SOL (the data on the research server) | **accepted by Allay, 2026-11-24** |
 | C18 | OpenSpec layout | one umbrella change, tasks by milestone, one PR per milestone, archive after M7 | pending |
 | C19 | Headline metric | account return on USD equity; underlying return and costs split alongside | pending |
 | C20 | Annualisation | 365 periods/year for crypto runs, recorded in the snapshot; 252 elsewhere unchanged | **accepted by Allay, 2026-11-24** |

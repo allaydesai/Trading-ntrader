@@ -8,7 +8,7 @@ Through the orchestrator's production venue wiring (IB spot costs, 3% margin gat
   (10% of USD 1M = 100,000 units, not the ~690 of ``notional / price``), stops at 3 dp.
 
 The bars come from the FirstRate FX parser (daily rows stamped at the 17:00 New York open),
-excerpts of ``/srv/market-data/raw/fx`` under ``tests/fixtures/firstrate_fx/strategies/``.
+excerpts of ``/path/to/market-data/raw/fx`` under ``tests/fixtures/firstrate_fx/strategies/``.
 The strategies live in the private submodule, so the tests skip without it (CI). Run with
 ``--forked`` (C extensions).
 """

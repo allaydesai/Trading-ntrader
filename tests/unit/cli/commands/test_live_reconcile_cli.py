@@ -52,7 +52,7 @@ def _report(*, clean: bool = True) -> ReconciliationReport:
     return ReconciliationReport(
         session_name="swing-1",
         trader_id="PAPER-0e8f1c2a",
-        account="***626",
+        account="***000",
         positions=(PositionLine("NVDA.NASDAQ", Decimal("10"), broker, Decimal("123.4")),),
         cash=(CashLine("USD", Decimal("1000.00"), Decimal("1000.00")),),
         broker_retrieved_at=AT,

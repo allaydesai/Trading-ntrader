@@ -32,7 +32,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 #: The measured shape of an IBKR error that embeds an account identifier,
 #: quoted verbatim from ``live_check.py:145-160``'s own inline documentation of
 #: the same case. AC #8's planted string.
-IBKR_ACCOUNT_ERROR = "Error 321: account DU4076626 is not managed"
+IBKR_ACCOUNT_ERROR = "Error 321: account DU0000000 is not managed"
 
 FIXED_NOW = datetime(2026, 8, 23, 14, 3, 11, 482913, tzinfo=timezone.utc)
 
@@ -588,8 +588,8 @@ class TestRedactAccounts:
     def test_the_account_token_is_masked_and_the_rest_of_the_message_survives(self):
         out = redact_accounts(IBKR_ACCOUNT_ERROR)
 
-        assert "DU4076626" not in out
-        assert "***626" in out
+        assert "DU0000000" not in out
+        assert "***000" in out
         # Mutation #6: `redact_accounts = mask_account` returns '***ged', which
         # passes the first assertion and fails these two. Without them the test
         # cannot fail against an implementation that destroys the payload.
@@ -606,11 +606,11 @@ class TestRedactAccounts:
 
         out = redact_accounts(traceback_text)
 
-        assert "DU4076626" not in out
+        assert "DU0000000" not in out
         assert "sma_crossover.py" in out
         assert "DivisionByZero" in out
 
-    @pytest.mark.parametrize("account", ["DU4076626", "U1234567", "DF12345678", "DU1234567890"])
+    @pytest.mark.parametrize("account", ["DU0000000", "U1234567", "DF12345678", "DU1234567890"])
     def test_every_ibkr_account_shape_is_matched(self, account):
         assert account not in redact_accounts(f"account {account} is not managed")
 
@@ -629,10 +629,10 @@ class TestRedactAccounts:
         assert redact_accounts("") == ""
 
     def test_every_occurrence_is_redacted_not_only_the_first(self):
-        out = redact_accounts(f"{IBKR_ACCOUNT_ERROR}; also DU4076626 again")
+        out = redact_accounts(f"{IBKR_ACCOUNT_ERROR}; also DU0000000 again")
 
-        assert "DU4076626" not in out
-        assert out.count("***626") == 2
+        assert "DU0000000" not in out
+        assert out.count("***000") == 2
 
     def test_the_configured_account_is_redacted_even_when_the_shape_misses(self):
         """AC #8's pinned clause, "plus the configured TWS_ACCOUNT when set"
@@ -642,11 +642,11 @@ class TestRedactAccounts:
         pass can.
         """
         out = redact_accounts(
-            "account du4076626 is not managed; also DU4076626", account="DU4076626"
+            "account du0000000 is not managed; also DU0000000", account="DU0000000"
         )
 
-        assert "du4076626" not in out
-        assert "DU4076626" not in out
+        assert "du0000000" not in out
+        assert "DU0000000" not in out
         assert "is not managed" in out
 
     def test_no_configured_account_changes_nothing(self):
@@ -656,14 +656,14 @@ class TestRedactAccounts:
         assert redact_accounts("plain text", account="") == "plain text"
 
     def test_a_guard_built_with_an_account_redacts_it_from_the_detail(self):
-        strategy = StubStrategy(raises=RuntimeError("account du4076626 is not managed"))
-        guard = StrategyGuard(log=RecordingLog(), time_source=_clock, account="DU4076626")
+        strategy = StubStrategy(raises=RuntimeError("account du0000000 is not managed"))
+        guard = StrategyGuard(log=RecordingLog(), time_source=_clock, account="DU0000000")
         guard.wrap(strategy, spec_strategy_id="sma_crossover")
 
         strategy.handle_bar(object())
 
         (failure,) = guard.failures
-        assert "du4076626" not in failure.detail
+        assert "du0000000" not in failure.detail
         assert "is not managed" in failure.detail
 
     def test_the_detail_written_to_the_column_is_redacted(self):
@@ -674,7 +674,7 @@ class TestRedactAccounts:
         strategy.handle_bar(object())
 
         (failure,) = guard.failures
-        assert "DU4076626" not in failure.detail
+        assert "DU0000000" not in failure.detail
         assert "is not managed" in failure.detail
 
     def test_the_logged_traceback_is_redacted(self):
@@ -685,6 +685,6 @@ class TestRedactAccounts:
         strategy.handle_bar(object())
 
         (fields,) = log.fields_for("strategy.failed")
-        assert "DU4076626" not in fields["traceback"]
-        assert "***626" in fields["traceback"]
+        assert "DU0000000" not in fields["traceback"]
+        assert "***000" in fields["traceback"]
         assert "is not managed" in fields["traceback"]

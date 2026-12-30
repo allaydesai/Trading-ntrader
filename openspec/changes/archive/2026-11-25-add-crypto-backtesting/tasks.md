@@ -48,7 +48,7 @@ engine test settles the account model (decision C8) and proves fractional fills 
 ## M2. FirstRate crypto importer and the `firstrate-crypto` catalog
 
 Acceptance: `import --format firstrate --asset-class crypto --catalog firstrate-crypto
-/srv/market-data/raw/crypto` imports 3 coins x 5 timeframes. Catalog row counts equal source line
+/path/to/market-data/raw/crypto` imports 3 coins x 5 timeframes. Catalog row counts equal source line
 counts. Prices read back at 4 decimals, volumes at 8. Daily bars sit at 00:00 UTC. A re-run
 skips. Peak RSS on BTC 1-minute stays under 1.5 GB.
 
@@ -72,7 +72,7 @@ skips. Peak RSS on BTC 1-minute stays under 1.5 GB.
 - [x] 2.6 Implement `src/cli/commands/import_crypto.py` and the dispatch.
 - [x] 2.7 Integration, forked: trimmed real BTC 1-hour (a DST week, a weekend, a gap) and SOL daily
       import; full read-back equals source; the engine accepts the bars.
-- [x] 2.8 Manual: import all three coins into `/srv/market-data/catalogs/firstrate-crypto` (new
+- [x] 2.8 Manual: import all three coins into `/path/to/market-data/catalogs/firstrate-crypto` (new
       directory; existing catalogs untouched); counts vs `wc -l`; RSS on BTC 1-minute; update the
       project README and `data-pipeline.md`. The raw `README.md` ("crypto: yes") is left for
       Allay (the raw tree is read-only to agents).
@@ -253,7 +253,7 @@ Kraken's public endpoints (no API key) and corrected with sources in `coin_specs
 - [x] 7.10 Unit (failing first): `KrakenSettings` default fees are the schedule's default
       tier (0.0030 / 0.0060, read from `coin_specs.yaml`); connecting needs no API key.
 - [x] 7.11 Manual smoke (2026-11-24): download and import BTC/ETH/SOL into
-      `/srv/market-data/catalogs/kraken-crypto` (bar counts equal source lines, ranges
+      `/path/to/market-data/catalogs/kraken-crypto` (bar counts equal source lines, ranges
       recorded); BTC backtests on `kraken-crypto` vs `firstrate-crypto`; live
       `--data-source kraken` refusal and recent-window runs. Results in
       `docs/agent/crypto-backtesting.md` ("Kraken data (M7)").

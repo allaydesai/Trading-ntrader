@@ -38,7 +38,7 @@ Kraken fetch path (M7) name the same instrument (decision C2).
 ## Data: the `firstrate-crypto` catalog (M2)
 
 `import --format firstrate --asset-class crypto --catalog firstrate-crypto
-/srv/market-data/raw/crypto` imported 3 coins x 5 timeframes on 2026-11-24 (details in
+/path/to/market-data/raw/crypto` imported 3 coins x 5 timeframes on 2026-11-24 (details in
 `docs/agent/data-pipeline.md`). Bars are `{COIN}/USD.KRAKEN-{tf}-LAST-EXTERNAL` (directory
 `BTCUSD.KRAKEN-...`), UTC bar opens, prices at 4 decimals, volume at 8.
 
@@ -290,12 +290,12 @@ trade to 2026-09-30) is fetched selectively and imported:
 
 ```bash
 uv run python -m src.services.crypto.kraken_ohlcvt_download \
-  --dest /srv/market-data/raw/kraken/ohlcvt XBTUSD ETHUSD SOLUSD   # 18 s, 858 MB of CSV
+  --dest /path/to/market-data/raw/kraken/ohlcvt XBTUSD ETHUSD SOLUSD   # 18 s, 858 MB of CSV
 uv run python -m src.cli.main import --format kraken --asset-class crypto \
-  --catalog kraken-crypto /srv/market-data/raw/kraken/ohlcvt         # 2 min 46 s, peak RSS 826 MB
+  --catalog kraken-crypto /path/to/market-data/raw/kraken/ohlcvt         # 2 min 46 s, peak RSS 826 MB
 ```
 
-Imported 2026-11-24 into `/srv/market-data/catalogs/kraken-crypto` (753 MB, 14,875,543 bars);
+Imported 2026-11-24 into `/path/to/market-data/catalogs/kraken-crypto` (753 MB, 14,875,543 bars);
 every series' bar count, first bar and last bar equal its source file:
 
 | Coin | First bar (UTC) | Last bar (UTC) | 1min / 5min / 1h / 1d |

@@ -254,7 +254,7 @@ def _resolve_account(settings: IBKRSettings) -> str:
     The gate compares ``account.upper().startswith(...)``
     (``src/core/live_gate.py:214``), so a lowercase ``du...`` is legitimately
     permitted. Passing that un-normalised to the exec client would produce
-    ``AccountId("InteractiveBrokers-du4076626")`` and mismatch Story 1.4's
+    ``AccountId("InteractiveBrokers-du0000000")`` and mismatch Story 1.4's
     Layer 2 verification against what the gateway reports. Normalise the way
     the gate's own check does.
     """

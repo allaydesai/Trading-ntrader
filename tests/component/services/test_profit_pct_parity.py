@@ -60,7 +60,7 @@ def _fill(order_id: ClientOrderId, side: OrderSide, px: str, ts: int) -> OrderFi
         instrument_id=AAPL.id,
         client_order_id=order_id,
         venue_order_id=VenueOrderId(f"V-{order_id}"),
-        account_id=AccountId("INTERACTIVE_BROKERS-DU4076626"),
+        account_id=AccountId("INTERACTIVE_BROKERS-DU0000000"),
         trade_id=TradeId(f"T-{next(_IDS)}"),
         position_id=PositionId(f"{AAPL.id}-{STRATEGY_ID}"),
         order_side=side,

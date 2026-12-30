@@ -39,7 +39,7 @@ from tests.integration.core.epic1_criteria import criterion
 
 pytestmark = pytest.mark.integration
 
-PAPER_ACCOUNT = "DU4076626"
+PAPER_ACCOUNT = "DU0000000"
 REAL_ACCOUNT = "U1234567"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -171,7 +171,7 @@ def test_paper_mode_a_paper_port_and_a_paper_account_permit():
     tws_account is empty or begins with DU/DF ... the decision permits."
     """
     for port in (7497, 4002):
-        for account in ("", PAPER_ACCOUNT, "DF1234567", "du4076626"):
+        for account in ("", PAPER_ACCOUNT, "DF1234567", "du0000000"):
             decision = evaluate_gate(_settings(ibkr_port=port, tws_account=account), GateFlags())
 
             assert decision.permitted, f"port={port} account={account!r} was refused"

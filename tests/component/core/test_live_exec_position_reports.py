@@ -43,7 +43,7 @@ pytestmark = pytest.mark.component
 
 NVDA = TestInstrumentProvider.equity(symbol="NVDA", venue="NASDAQ")
 CON_ID = 4815747
-RAW_ACCOUNT = "DU4076626"
+RAW_ACCOUNT = "DU0000000"
 
 
 class _Silent:

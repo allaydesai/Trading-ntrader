@@ -59,7 +59,7 @@ pytestmark = pytest.mark.component
 
 SESSION_ID = UUID("0e8f1c2a-1111-2222-3333-444455556666")
 TRADER_ID = derive_trader_id(SESSION_ID)
-ACCOUNT = "DU4076626"
+ACCOUNT = "DU0000000"
 OTHER_ACCOUNT = "DU9999999"
 AAPL = TestInstrumentProvider.equity(symbol="AAPL", venue="NASDAQ")
 NVDA = TestInstrumentProvider.equity(symbol="NVDA", venue="NASDAQ")
@@ -518,7 +518,7 @@ class TestTheSessionsCashSaysWhenItWasRecorded:
             accounts={IB_ACCOUNT_KEY: _account(_state(RECORDED_NANOS))},
         )
 
-        view, _ = _read(adapter, account="  du4076626 ")
+        view, _ = _read(adapter, account="  du0000000 ")
 
         assert view.cash_recorded_at == RECORDED
 
@@ -707,7 +707,7 @@ class TestTheAccountIsTheOneTheSessionKnew:
     """Review fix (HIGH): the session's exec client knew its account trimmed and
     upper-cased; the summary key and every position carry that form."""
 
-    @pytest.mark.parametrize("raw", ["du4076626", "  DU4076626 ", "Du4076626\n"])
+    @pytest.mark.parametrize("raw", ["du0000000", "  DU0000000 ", "Du0000000\n"])
     def test_a_lowercase_or_padded_account_still_finds_the_sessions_cash(self, raw):
         adapter = FakeAdapter(general=_summary(USD={"TotalCashValue": 5.0}))
 
@@ -715,7 +715,7 @@ class TestTheAccountIsTheOneTheSessionKnew:
 
         assert view.cash == (CashBalance("USD", Decimal("5.0")),)
 
-    @pytest.mark.parametrize("raw", ["DU4076626", "du4076626", "  DU4076626 ", "Du4076626\n"])
+    @pytest.mark.parametrize("raw", ["DU0000000", "du0000000", "  DU0000000 ", "Du0000000\n"])
     def test_the_normalisation_is_the_node_builders_own(self, raw):
         """A duplicated rule needs its own equality pin (CLAUDE.md)."""
         from src.config import IBKRSettings

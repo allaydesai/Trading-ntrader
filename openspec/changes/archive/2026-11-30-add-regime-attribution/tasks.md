@@ -117,7 +117,7 @@ updated or deleted. The wave-leg chart looks right to Allay.
       any strategy.
       _Q8 decided in the #92 decisions comment (https://github.com/allaydesai/Trading-ntrader/pull/92#issuecomment-7266626938)._
       _Done 2026-11-26 except Allay's confirmation:_ leg charts as PNGs outside the repo
-      (`~/.ntrader/regime/charts/spy_legs_{minor,intermediate,major}.png` on the VPS),
+      (`~/.ntrader/regime/charts/spy_legs_{minor,intermediate,major}.png` on the research server),
       summarised in the PR. Legs (up / down, median sessions): minor 119 / 120, 21.0;
       intermediate 38 / 38, 65.5; major 8 / 9, 289.0. Waiting on Q8.
 - [x] 1.15 Docs: `docs/agent/regime-attribution.md` (calendar, versions, rules), indexed in
@@ -154,7 +154,7 @@ with `benchmark_symbol` and `catalog` set.
       thresholds read sensibly on futures.
       _Q8 decided in the #92 decisions comment (https://github.com/allaydesai/Trading-ntrader/pull/92#issuecomment-7266626938)._
       _Done 2026-11-27 except Allay's confirmation:_ charts at
-      `~/.ntrader/regime/charts/{es,nq}_legs_{minor,intermediate,major}.png` on the VPS.
+      `~/.ntrader/regime/charts/{es,nq}_legs_{minor,intermediate,major}.png` on the research server.
       Legs (up / down, median sessions): ES minor 68 / 69, 25.0; intermediate 25 / 26, 63.0;
       major 6 / 7, 208.0. NQ minor 62 / 62, 24.0; intermediate 25 / 25, 70.0; major 6 / 7,
       277.0. Ranging (ER < 0.2) ES 46.3%, NQ 46.5%; frozen volatility median ES 0.1352, NQ
@@ -272,7 +272,7 @@ are profiled and the stop-rule reading is recorded.
       `2f08d4b4`, Bollinger `sma200` `5a114af5`, both runs together (correlation) `58001bc2`
       and `780710ba`. Twelve earlier rows from the same day stay in the append-only table,
       superseded by the review fixes (paired differences, chunked draws); their outcomes are
-      the same. No vault is configured on the VPS, so the files were exported to
+      the same. No vault is configured on the research server, so the files were exported to
       `~/.ntrader/regime/vault/Lab/results/` there (`<slug>.regime.{json,md}`); Allay's vault
       copy is one `export_results(regime_report=...)` call on the Mac.
       Added beside the spec's per-bucket intervals, on Allay's phase 2 brief: a paired 90%
@@ -405,7 +405,7 @@ phase 4's `drift_not_edge` uses the run's average weight × each bucket's market
   - **Ignore run `5cbfad52-2985-442e-b6a3-d85836d93a63`**, the broken pre-fix IWM run at
         strategies `028db77` (bracket exits rejected: 2 dp prices on a 3 dp instrument, so
         its one entry never closed). It stays in the append-only DB.
-- [x] 2c.5 Vault export (no vault is configured on the VPS, as in 2.12): fifteen reports
+- [x] 2c.5 Vault export (no vault is configured on the research server, as in 2.12): fifteen reports
       written with `export_regime_report` to `~/.ntrader/regime/vault/Lab/results/`
       (`<slug>.regime.{json,md}`): `sma-long-spy-2001-2025-{gt,gt-position,gt-v2,sma200,
       sma200-position}`, `bollinger-iwm-2001-2025-{gt,gt-position,gt-v2,sma200,
@@ -768,7 +768,7 @@ Decided before phase 4 code (2026-11-29, under Allay's authority; PR #91 and #92
       profitable buckets only), 13 at `008b818` (the comparison refused non-SPY detector
       reports, fixed in `40c587d`), all with the same trade counts. Vault: fourteen notes
       `<baseline>-{det,gt}-v3.regime.{json,md}` in `~/.ntrader/regime/vault/Lab/results/`
-      (no vault on the VPS, as in 2.12).
+      (no vault on the research server, as in 2.12).
 
 
 ## 5. Phase 5: multiple runs (gated on 2.13 = go)
@@ -865,7 +865,7 @@ combination profile.
 
       Vault: `sma-short-boll-spy-2015-2025-{det,gt}-v4.regime.{json,md}` and
       `sma-long-boll-spy-2001-2025-{det,gt}-v4.regime.{json,md}` in
-      `~/.ntrader/regime/vault/Lab/results/` (no vault on the VPS, as in 2.12).
+      `~/.ntrader/regime/vault/Lab/results/` (no vault on the research server, as in 2.12).
 
 ## 6. Phase 6: filter test (gated on 2.13 = go, and only for a flagged strategy and bucket)
 
@@ -963,7 +963,7 @@ D31-D36, Q20-Q22):
       to gate, and no edge claimed**; the baseline path is exercised by the unit and
       component tiers only (no real bucket reached it). Vault:
       `boll-{spy,qqq}-2001-2025-sma200-counter-filter.regime.{json,md}` in
-      `~/.ntrader/regime/vault/Lab/results/` (no vault on the VPS, as in 2.12).
+      `~/.ntrader/regime/vault/Lab/results/` (no vault on the research server, as in 2.12).
 
 ## 7. Archive
 

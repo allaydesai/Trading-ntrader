@@ -92,7 +92,7 @@ def _settings(
     mode: str = "paper",
     port: int = 4002,
     host: str = "127.0.0.1",
-    account: str = "DU4076626",
+    account: str = "DU0000000",
     real_money_account: str = "",
     live_client_id: int = 10,
     client_id: int = 1,
@@ -170,18 +170,18 @@ class TestConfigShape:
         assert data.connection_timeout == 123
         assert data.request_timeout == 45
         assert exec_.connection_timeout == 123
-        assert exec_.account_id == "DU4076626"
+        assert exec_.account_id == "DU0000000"
 
     @pytest.mark.component
     def test_account_is_stripped_before_it_reaches_the_exec_client(self):
         # Arrange
-        settings = _settings(account="  DU4076626  ")
+        settings = _settings(account="  DU0000000  ")
 
         # Act
         cfg = build_trading_node_config(settings, trader_id=TRADER_ID)
 
         # Assert
-        assert cfg.exec_clients[IB].account_id == "DU4076626"
+        assert cfg.exec_clients[IB].account_id == "DU0000000"
 
 
 class TestTraderIdValidation:
@@ -232,7 +232,7 @@ class TestAccountNormalisation:
     """The gate upper-cases for its prefix check; the account_id must match."""
 
     @pytest.mark.component
-    @pytest.mark.parametrize("account", ["du4076626", "Du4076626", "dU4076626"])
+    @pytest.mark.parametrize("account", ["du0000000", "Du0000000", "dU0000000"])
     def test_lowercase_account_is_normalised_before_reaching_the_exec_client(self, account):
         # Arrange — live_gate.py:214 compares account.upper().startswith(...),
         # so these all pass the gate. IBKR reports account ids uppercase, so
@@ -243,7 +243,7 @@ class TestAccountNormalisation:
         cfg = build_trading_node_config(settings, trader_id=TRADER_ID)
 
         # Assert
-        assert cfg.exec_clients[IB].account_id == "DU4076626"
+        assert cfg.exec_clients[IB].account_id == "DU0000000"
 
 
 class TestTimeoutValidation:
@@ -366,7 +366,7 @@ class TestReadOnlyDerivedView:
         # read-only handling was deleted outright.
         exec_config = cfg.exec_clients[IB]
         assert isinstance(exec_config, InteractiveBrokersExecClientConfig)
-        assert exec_config.account_id == "DU4076626"
+        assert exec_config.account_id == "DU0000000"
         assert exec_config.ibg_client_id == 10
 
     @pytest.mark.component
@@ -1598,7 +1598,7 @@ class TestExecClientDefaultRouting:
         assert RoutingConfig().default is False
         assert (
             InteractiveBrokersExecClientConfig(
-                ibg_host="127.0.0.1", ibg_port=4002, account_id="DU4076626"
+                ibg_host="127.0.0.1", ibg_port=4002, account_id="DU0000000"
             ).routing.default
             is False
         )

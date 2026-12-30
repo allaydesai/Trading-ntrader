@@ -1027,7 +1027,7 @@ Claude Opus 5.5 (`claude-opus-5-5`), in the Epic 4 harness worktree
     namespaced lines: data verbs are limited to read verbs, housekeeping is allowed, and `FLUSH*`
     from any client fails. It also snapshots hash and zset contents, and it waits for the namespace
     to settle (polling, bounded) instead of `sleep(0.3)`. The fixture now stamps IB-shaped account
-    ids (`INTERACTIVE_BROKERS-DU4076626`), because the new account filter would otherwise have
+    ids (`INTERACTIVE_BROKERS-DU0000000`), because the new account filter would otherwise have
     skipped every position. Three consecutive runs: 15/15.
   - **API shapes that differ from the story text, disclosed (the auditor's finding):**
     - `compare(broker, local, *, session_name, elapsed_ms)` takes `trader_id` from

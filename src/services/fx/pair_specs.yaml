@@ -14,7 +14,7 @@
 # min_order_usd:   the IDEALPRO minimum; smaller orders are odd lots (worse fills live).
 # typical_spread_pips: modelled all-in spread, charged as half per side (D7, M4).
 # margin_pct / maint_margin_pct: % of notional (D8).
-# data:            "firstrate" when bars exist on the VPS, "none" for a fixture-only spec.
+# data:            "firstrate" when vendor bars are available, "none" for a fixture-only spec.
 #
 # PROVENANCE. Every value in SOURCED_FIELDS has a `sources` entry: status VERIFIED (checked)
 # or UNVERIFIED (a best-known public figure). The commission schedule (0.20 bp, USD 2.00 minimum,
@@ -75,7 +75,7 @@ pairs:
       price_precision:
         status: VERIFIED
         source: >-
-          FirstRate FX files under /srv/market-data/raw/fx, widest significant precision across
+          FirstRate FX files, widest significant precision across
           all five timeframes (design.md section 0).
         as_of: "2026-11-22"
       min_tick: &ib_public
@@ -128,7 +128,7 @@ pairs:
     session: *fx_week
     ib: {sec_type: CASH, symbol: USD, currency: JPY, exchange: IDEALPRO, local_symbol: USD.JPY}
     sources: *majors_sources
-  # Data-less cross (decision D15): no bars on the VPS; it exists so the cross-conversion
+  # Data-less cross (decision D15): no vendor bars; it exists so the cross-conversion
   # path (GBP P&L -> USD via GBPUSD) has a real spec in fixture tests.
   EURGBP:
     base: EUR
@@ -150,7 +150,7 @@ pairs:
       <<: *majors_sources
       price_precision:
         status: UNVERIFIED
-        source: No EURGBP data on the VPS; 5 decimals assumed from the majors' convention.
+        source: No EURGBP vendor data; 5 decimals assumed from the majors' convention.
         as_of: "2026-11-22"
       typical_spread_pips:
         status: UNVERIFIED

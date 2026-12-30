@@ -58,7 +58,7 @@ pytestmark = pytest.mark.component
 AAPL_EQUITY = TestInstrumentProvider.equity(symbol="AAPL", venue="NASDAQ")
 TRADER_ID = TraderId("TESTER-000")
 STRATEGY_ID = StrategyId("SMACrossover-000")
-ACCOUNT_ID = AccountId("INTERACTIVE_BROKERS-DU4076626")
+ACCOUNT_ID = AccountId("INTERACTIVE_BROKERS-DU0000000")
 QUANTUM = Decimal("0.00000001")
 _COUNTER = itertools.count()
 

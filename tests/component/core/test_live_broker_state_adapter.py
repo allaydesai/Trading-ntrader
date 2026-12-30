@@ -57,7 +57,7 @@ from src.models.broker_state import BrokerPosition, CashBalance
 
 pytestmark = pytest.mark.component
 
-ACCOUNT = "DU4076626"
+ACCOUNT = "DU0000000"
 NVDA_CON_ID = 4815747
 
 
@@ -224,7 +224,7 @@ class TestAgainstTheRealAdapter:
 
         state = await read_broker_state(stack.node, log=log, timeout_seconds=15)
 
-        assert state.account == "***626"
+        assert state.account == "***000"
         assert state.positions == (
             BrokerPosition("IB-CONID-111", Decimal("-3"), Decimal("9.5"), 111, "ODD", False),
             BrokerPosition("NVDA.NASDAQ", Decimal("22"), Decimal("180.5"), NVDA_CON_ID, "NVDA"),

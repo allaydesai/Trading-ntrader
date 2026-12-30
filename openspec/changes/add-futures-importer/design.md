@@ -2,7 +2,7 @@
 
 ## Source format
 
-`/srv/market-data/raw/futures/{ROOT}_full_{1min|5min|30min|1hour|1day}_continuous_ratio_adjusted.txt`,
+`/path/to/market-data/raw/futures/{ROOT}_full_{1min|5min|30min|1hour|1day}_continuous_ratio_adjusted.txt`,
 headerless, US/Eastern wall clock. Intraday rows: `ts,O,H,L,C,V`. Daily rows add open
 interest: `date,O,H,L,C,V,OI`. Files are flat in one directory (equities use alphabetical
 subdirectories); discovery accepts both depths. Up to 6.4M rows per file (ES 1-minute).

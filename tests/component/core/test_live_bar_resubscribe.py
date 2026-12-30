@@ -69,7 +69,7 @@ BAR_TYPE = BarType.from_str("NVDA.NASDAQ-1-MINUTE-LAST-EXTERNAL")
 CONTRACT = IBContract(
     secType="STK", symbol="NVDA", exchange="SMART", primaryExchange="NASDAQ", currency="USD"
 )
-RAW_ACCOUNT = "DU4076626"
+RAW_ACCOUNT = "DU0000000"
 ADAPTER_SOURCE = Path(inspect.getfile(InteractiveBrokersClient.subscribe_historical_bars))
 DELETABLE = "src/core/live_bar_resubscribe.py and its call site may be deletable"
 

@@ -178,9 +178,9 @@ performance_metrics = PerformanceMetrics(
 ```
 
 **Source Files**:
-- `/Users/allay/dev/Trading-ntrader/src/models/backtest_result.py` - EnhancedBacktestResult
-- `/Users/allay/dev/Trading-ntrader/src/core/metrics.py` - PerformanceCalculator
-- `/Users/allay/dev/Trading-ntrader/src/core/backtest_runner.py` - Execution engine
+- `/path/to/Trading-ntrader/src/models/backtest_result.py` - EnhancedBacktestResult
+- `/path/to/Trading-ntrader/src/core/metrics.py` - PerformanceCalculator
+- `/path/to/Trading-ntrader/src/core/backtest_runner.py` - Execution engine
 
 ---
 
@@ -489,9 +489,9 @@ except Exception as e:
 ```
 
 **Patterns from Existing Code**:
-- `/Users/allay/dev/Trading-ntrader/src/cli/commands/data.py`
-- `/Users/allay/dev/Trading-ntrader/src/cli/commands/report.py`
-- `/Users/allay/dev/Trading-ntrader/src/utils/error_formatter.py`
+- `/path/to/Trading-ntrader/src/cli/commands/data.py`
+- `/path/to/Trading-ntrader/src/cli/commands/report.py`
+- `/path/to/Trading-ntrader/src/utils/error_formatter.py`
 
 ---
 
@@ -783,12 +783,12 @@ Based on research findings, implementation should proceed in this order:
 ## References
 
 ### Codebase Files Analyzed
-- `/Users/allay/dev/Trading-ntrader/src/db/session.py`
-- `/Users/allay/dev/Trading-ntrader/src/models/backtest_result.py`
-- `/Users/allay/dev/Trading-ntrader/src/core/metrics.py`
-- `/Users/allay/dev/Trading-ntrader/src/cli/commands/data.py`
-- `/Users/allay/dev/Trading-ntrader/alembic/env.py`
-- `/Users/allay/dev/Trading-ntrader/pyproject.toml`
+- `/path/to/Trading-ntrader/src/db/session.py`
+- `/path/to/Trading-ntrader/src/models/backtest_result.py`
+- `/path/to/Trading-ntrader/src/core/metrics.py`
+- `/path/to/Trading-ntrader/src/cli/commands/data.py`
+- `/path/to/Trading-ntrader/alembic/env.py`
+- `/path/to/Trading-ntrader/pyproject.toml`
 
 ### External Documentation
 - SQLAlchemy 2.0 Async Documentation

@@ -68,7 +68,7 @@ Add your database connection string to `.env` file (create if it doesn't exist):
 
 ```bash
 # Create .env file in project root
-cd /Users/allay/dev/Trading-ntrader
+cd /path/to/Trading-ntrader
 
 # Add database configuration
 cat >> .env << 'EOF'
@@ -773,7 +773,7 @@ psycopg2.errors.OutOfMemory: out of memory
 ### Getting Help
 
 - **GitHub Issues**: Report bugs or request features
-- **Project README**: `/Users/allay/dev/Trading-ntrader/README.md`
+- **Project README**: `/path/to/Trading-ntrader/README.md`
 - **Database Schema**: `/specs/004-postgresql-metadata-storage/contracts/schema.sql`
 
 ## Summary

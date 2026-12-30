@@ -120,7 +120,7 @@ MAX_DETAIL_CHARS = 200
 
 #: Account-shaped tokens: one or two leading uppercase letters and six to ten
 #: digits, word-bounded. Covers every IBKR account form this repo has seen —
-#: ``DU4076626`` (paper), ``U1234567`` (live) — and is narrow enough that
+#: ``DU0000000`` (paper), ``U1234567`` (live) — and is narrow enough that
 #: ordinary traceback text (``line 150, in _calculate_position_size``,
 #: ``AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL``) does not match it.
 _ACCOUNT_TOKEN = re.compile(r"\b[A-Z]{1,2}\d{6,10}\b")
@@ -143,9 +143,9 @@ def redact_accounts(text: str, *, account: str | None = None) -> str:
     ⚠️ **This is not ``mask_account(text)``, and the difference is the whole
     point.** ``live_gate.mask_account`` is a **whole-value** masker — ``"***"``
     plus the last three characters of its *entire* input. EXECUTED:
-    ``mask_account("Error 321: account DU4076626 is not managed")`` returns
+    ``mask_account("Error 321: account DU0000000 is not managed")`` returns
     ``'***ged'``, and a full traceback masks to ``'***ged'`` too. Applying it to
-    free text destroys the payload while the naive assertion (*"``DU4076626``
+    free text destroys the payload while the naive assertion (*"``DU0000000``
     does not appear"*) still passes — a test that cannot fail. It is the right
     **per-token** primitive, and this function calls it per match.
 
@@ -160,7 +160,7 @@ def redact_accounts(text: str, *, account: str | None = None) -> str:
     The ``account`` clause (review fix, 2026-08-23, restoring AC #8's pinned
     contract: *"plus the configured TWS_ACCOUNT when set"*): the one identifier
     the operator actually configured is redacted **case-insensitively**, so a
-    strategy that lowercases its message before raising (``du4076626``) no
+    strategy that lowercases its message before raising (``du0000000``) no
     longer leaks the very value the shape-based token misses. No settings read
     happens here — the caller passes the already-loaded string, which keeps
     this module framework-free and this function free of I/O on the event-loop

@@ -53,8 +53,8 @@ so that a real-money account listening on a paper port is still caught.
         verbatim. Every new test must call `_assert_consistent` — the
         `permitted is (refusal is None) is (mode is not None)` invariant is the gate's contract and
         Layer 2 must not be the path that breaks it.
-  - [x] **AC #1 — paper path.** `frozenset({"DU4076626"})` permits with `mode is GateMode.PAPER`.
-        `frozenset({"DU4076626", "U1234567"})` **refuses** with
+  - [x] **AC #1 — paper path.** `frozenset({"DU0000000"})` permits with `mode is GateMode.PAPER`.
+        `frozenset({"DU0000000", "U1234567"})` **refuses** with
         `GateRefusalReason.REPORTED_ACCOUNT_NOT_PAPER` — one real-money account anywhere in the
         reported set is a refusal, even though the configured account is clean. That case is the
         entire point of Layer 2; write it first.
@@ -251,7 +251,7 @@ independently reproduced. The patches below are hardening the layers found *insi
 
 **Applied — evidence and diagnostics**
 
-- [x] [Review][Patch] The log and the probe rendered the *unstripped* account set [src/core/live_gate.py] — the decision strips and drops blanks, but the rendering did not, so IBKR's trailing-comma `managedAccounts` payload printed `accounts=, ***626` and a padded entry masked to the wrong three characters. New public `normalize_reported_accounts()` is now the single definition of the evidence, used by decision and rendering alike.
+- [x] [Review][Patch] The log and the probe rendered the *unstripped* account set [src/core/live_gate.py] — the decision strips and drops blanks, but the rendering did not, so IBKR's trailing-comma `managedAccounts` payload printed `accounts=, ***000` and a padded entry masked to the wrong three characters. New public `normalize_reported_accounts()` is now the single definition of the evidence, used by decision and rendering alike.
 - [x] [Review][Patch] The probe printed a *second, later* read of the account set [scripts/diagnostics/live_node_probe.py] — the adapter clears `_account_ids` on disconnect, so a blip put `accounts=` next to a verdict reached on different evidence. `verify_connected_account` now takes an optional `reported_accounts`, and the probe reads once and hands the gate the same set it prints.
 - [x] [Review][Patch] Masked duplicates rendered as `***567, ***567` [src/core/live_gate.py, src/core/live_account_gate.py] — distinct accounts can share their last three characters. De-duplicated after masking.
 - [x] [Review][Patch] Third-party exception text was interpolated into a log record [src/core/live_account_gate.py] — adapter and broker error strings routinely embed the account. `_stop_node` now logs the exception *type* only; pinned by a test asserting the message text is absent (NFR26).
@@ -405,9 +405,9 @@ when the key is absent. Read the dict with `.get()` and fail closed on `None`.
   `strategy_states()` keys can be plain strings on the double — you do not need real `StrategyId`s.
 - **`mask_account()` is public precisely so Layer 2 reuses it.** Story 1.1's review found masking
   gaps twice; Task 1 has a dedicated test for it.
-- **`.env` is already gate-clean**: host `127.0.0.1`, port `4002`, account `DU4076626`, mode
+- **`.env` is already gate-clean**: host `127.0.0.1`, port `4002`, account `DU0000000`, mode
   `paper`, live client `10`. So Task 6's live run has a real target and its expected masked value is
-  `***626`. `.env*` is hook-protected — if you think you need to edit it, escalate instead.
+  `***000`. `.env*` is hook-protected — if you think you need to edit it, escalate instead.
 - **The component tier shares a worker process.** `test_live_node_builder.py`'s autouse fixture
   asserts the C-logging *delta*, not the absolute state, for exactly that reason (observed
   2026-08-05: an absolute check errored all 38 tests in a full run while passing standalone). Copy

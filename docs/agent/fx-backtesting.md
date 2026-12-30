@@ -14,12 +14,12 @@ below). End-to-end QA: `docs/agent/fx-qa-2026-11-23.md`.
 Open follow-ups (listed in the archived `tasks.md`): Allay to confirm the UNVERIFIED spread,
 margin, min tick, size increment and IDEALPRO minimum (task 4.7, QA Q6; the commission is
 verified); riptide `limit_offset_pct` (0.5 in `configs/riptide_fx.yaml`) is untuned (QA Q4);
-`/srv/market-data/raw/README.md` still says FX has no parser (Allay's edit; the raw tree is
+`/path/to/market-data/raw/README.md` still says FX has no parser (the owner's edit; the raw tree is
 read-only to agents).
 
 ## Data: the `firstrate-fx` catalog (M2)
 
-`import --format firstrate --asset-class fx --catalog firstrate-fx /srv/market-data/raw/fx`
+`import --format firstrate --asset-class fx --catalog firstrate-fx /path/to/market-data/raw/fx`
 (see `docs/agent/data-pipeline.md`). Imported 2026-11-22, row counts equal to the source line
 counts:
 

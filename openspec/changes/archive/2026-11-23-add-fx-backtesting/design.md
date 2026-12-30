@@ -18,7 +18,7 @@ futures specs were.
 | IB contract model | `ibkr_venue_provider.sec_type: Literal["STK","CFD","CMDTY","IND"]`; `ibkr_data_provider` hardcodes `secType="STK"`, `1-DAY-LAST` | no `CASH` anywhere; IB FX download is a follow-up |
 | Nautilus IB adapter 1.220 | `VENUES_CASH = ["IDEALPRO"]`; `RE_CASH` parses `EUR/USD`; `parse_forex_contract` returns a `CurrencyPair` (margin and fees 0, precision from `minTick`) | id scheme `EUR/USD.IDEALPRO` is live-native |
 | IBKR (MCP search) | `EUR`, sec type `CASH`, exchange `IDEALPRO`, conId 12087792 | confirms the venue naming |
-| Catalog layout | `/srv/market-data/catalogs/<name>/data/bar/<ID>-<spec>-LAST-EXTERNAL/`; instruments are rebuilt from `catalog_instruments` rows, not stored | FX adds `firstrate-fx`, `-MID-EXTERNAL` |
+| Catalog layout | `/path/to/market-data/catalogs/<name>/data/bar/<ID>-<spec>-LAST-EXTERNAL/`; instruments are rebuilt from `catalog_instruments` rows, not stored | FX adds `firstrate-fx`, `-MID-EXTERNAL` |
 | Bar price type | CLI hardcodes `f"{timeframe}-LAST"` (`_backtest_helpers.py:295`), import maps (`import_data.py:45`), `dry_run.py`, `reproduce.py` | FX needs `MID` (D2) |
 | Venue | `add_backtest_venue`: `MARGIN`, `HEDGING`, `starting_balances=[Money(x, USD)]`, **no `base_currency`**, so the account is multi-currency | JPY P&L would sit in a JPY balance |
 | Cost models | `IBKRCommissionModel` per share (+ `slippage_per_share`); `FuturesCommissionModel` per contract; `venue_cost_models` picks by type | needs `FxCommissionModel` |
@@ -30,9 +30,9 @@ futures specs were.
 | Strategies | `riptide` (notional sizing, cents rounding, `$` ADV filter, long-only), `bollinger_reversal` (risk sizing, `Price.from_str(.2f)` brackets, ISO-week from UTC `ts_event`) | see section 10 |
 | Live | `live_node_builder` uses default IB symbology and `use_regular_trading_hours`; `live_trade_recorder` emits `trade.commission_mixed_currency`; `LiveAccountView.from_session` refuses non-USD P&L | notes only (section 12) |
 
-### FX data on the VPS (read-only)
+### FX data on the research server (read-only)
 
-Raw: `/srv/market-data/raw/fx/` (in `MANIFEST.sha256`). There is **no FX catalog**:
+Raw: `/path/to/market-data/raw/fx/` (in `MANIFEST.sha256`). There is **no FX catalog**:
 `catalogs/` holds only `firstrate-futures`, `firstrate-etf` and `firstrate-stocks`.
 
 | Pair | Timeframes | Range (ET) | Rows (1min / 5min / 30min / 1h / 1d) |

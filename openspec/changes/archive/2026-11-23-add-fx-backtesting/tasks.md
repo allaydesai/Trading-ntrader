@@ -41,7 +41,7 @@ USD-base account plus the rate mechanism convert USDJPY P&L exactly. No migratio
 ## M2. FirstRate FX importer and the `firstrate-fx` catalog
 
 Acceptance: `import --format firstrate --asset-class fx --catalog firstrate-fx
-/srv/market-data/raw/fx` imports all 3 pairs x 5 timeframes. Catalog row counts equal source
+/path/to/market-data/raw/fx` imports all 3 pairs x 5 timeframes. Catalog row counts equal source
 line counts. Every price reads back at 5/3 decimals. Daily bars sit at 17:00 ET of the
 previous day. A re-run skips. Peak RSS on a 1-minute file stays under 1.5 GB.
 
@@ -66,9 +66,9 @@ previous day. A re-run skips. Peak RSS on a 1-minute file stays under 1.5 GB.
 - [x] 2.6 Implement `src/cli/commands/import_fx.py` and the dispatch.
 - [x] 2.7 Integration, forked: trimmed real EURUSD 1-hour (a DST week plus a weekend) and USDJPY
       daily (2014 noise rows) import, full read-back equals source, the engine accepts the bars.
-- [x] 2.8 Manual: import all three pairs into `/srv/market-data/catalogs/firstrate-fx` (new
+- [x] 2.8 Manual: import all three pairs into `/path/to/market-data/catalogs/firstrate-fx` (new
       directory; existing catalogs untouched); counts vs `wc -l`; RSS measured on EURUSD 1min;
-      update `/srv/market-data/raw/README.md` ("fx: yes"), project README, `data-pipeline.md`.
+      update `/path/to/market-data/raw/README.md` ("fx: yes"), project README, `data-pipeline.md`.
       **Result (2026-11-22):** 15/15 series imported, every count equal to `wc -l` (table in
       `docs/agent/fx-backtesting.md`), 767 MB on disk, re-run skips all 15, peak RSS 750 MB
       on the 1-minute pass (505 MB for 1day+1hour). Existing catalogs untouched. The raw
@@ -285,7 +285,7 @@ and in `docs/agent/fx-backtesting.md`.
   the UNVERIFIED flags in `docs/agent/fx-backtesting.md`.
 - **Q.7 (Q4): riptide `limit_offset_pct` untuned.** `configs/riptide_fx.yaml` ships `0.5`
   (UNTUNED); Allay to confirm or tune.
-- **2.8 remainder: raw data README.** `/srv/market-data/raw/README.md` still says FX has "no
+- **2.8 remainder: raw data README.** `/path/to/market-data/raw/README.md` still says FX has "no
   parser yet"; it should read "fx: yes". The raw tree is read-only to agents, so Allay edits it.
 - **bollinger_reversal on precision-4 equities** (M6 note, pre-existing, not FX): its 2-dp
   brackets are rejected on precision-4 catalog equities (0 trades).

@@ -4,7 +4,7 @@
 
 NTrader can backtest equities, ETFs and (after PRs #48-#58) continuous futures, but not spot
 FX. FirstRate FX bars for EURUSD, GBPUSD and USDJPY (2010-01-03 to 2026-04-30, all five
-timeframes) sit under `/srv/market-data/raw/fx/`, and the README marks them "no parser yet".
+timeframes) sit under `/path/to/market-data/raw/fx/`, and the README marks them "no parser yet".
 Forcing them through today's equity path would produce wrong results without any error:
 
 - **No instrument model.** `build_instrument` routes everything except `FUTURES` to
@@ -96,7 +96,7 @@ separate effort.
 - **Overnight financing / rollover / IB cash-balance interest**: not modelled (decision D9).
   Every FX report states it.
 - Real bid/ask data. The source is a single series; spread is modelled.
-- Pairs without data on the VPS. Crosses (EURGBP) are supported by the design and tested
+- Pairs without data on the research server. Crosses (EURGBP) are supported by the design and tested
   with fixtures, but there is no cross data until a source is added.
 - IB historical FX download (`ibkr_data_provider` is `STK`-only). Noted as a follow-up source.
 - Non-USD account currencies. The account currency is a parameter but only USD is tested.

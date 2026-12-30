@@ -195,7 +195,7 @@ def _settings() -> IBKRSettings:
         ibkr_client_id=1,
         ibkr_live_client_id=10,
         ibkr_trading_mode="paper",
-        tws_account="DU4076626",
+        tws_account="DU0000000",
     )
 
 
@@ -406,14 +406,14 @@ class TestAr42SurvivalAndItsOneException:
     async def test_the_failure_record_carries_only_the_error_type(self):
         """NFR26 — never ``str(exc)`` for anything a third party wrote."""
         clock, record, log = FakeClock(), SpyRecord(), CapturingLog()
-        record.raises = RuntimeError("account DU4076626 is not managed")
+        record.raises = RuntimeError("account DU0000000 is not managed")
         state = _steady_state(clock, record, log)
 
         await _run_ticks(state, 1)
 
         failure = log.events("session.heartbeat_write_failed")[0]
         assert failure["error_type"] == "RuntimeError"
-        assert "DU4076626" not in repr(failure)
+        assert "DU0000000" not in repr(failure)
 
     async def test_a_reclaim_refusal_ends_the_loop_and_propagates(self):
         clock, record, log = FakeClock(), SpyRecord(), CapturingLog()

@@ -52,7 +52,7 @@ So that I can trust the data before it enters the Parquet catalog.
 
 **Critical: files are headerless .txt files, comma-delimited.**
 
-**Source:** `/Users/allay/Data/ETF/ETF_PARSER_SPEC.md` — authoritative data spec with real-world data issues.
+**Source:** `/path/to/data/ETF/ETF_PARSER_SPEC.md` — authoritative data spec with real-world data issues.
 
 **Directory Structure (real layout):**
 ```
@@ -288,7 +288,7 @@ This story creates the parser framework that **all future parsers** (Stories for
 
 ### References
 
-- [Source: /Users/allay/Data/ETF/ETF_PARSER_SPEC.md] **Authoritative ETF data spec** — directory layout, schemas, shard discovery, known data issues (blank lines, CRLF, empty files, negative prices)
+- [Source: /path/to/data/ETF/ETF_PARSER_SPEC.md] **Authoritative ETF data spec** — directory layout, schemas, shard discovery, known data issues (blank lines, CRLF, empty files, negative prices)
 - [Source: architecture.md#ADR-4] Strategy pattern with parser registry
 - [Source: architecture.md#Implementation Patterns] Parser registry pattern, file organization
 - [Source: epics.md#Story 1.2] Acceptance criteria and user story
