@@ -19,7 +19,7 @@ from src.config import get_settings
 from src.core.backtest_venue import cost_snapshot, setup_backtest_venues
 from src.core.fee_models import IBKRCommissionModel
 from src.core.fill_model import make_fill_model
-from src.core.metrics import net_profit_factor
+from src.core.metrics import net_profit_factor, performance_stats_returns
 from src.core.strategies.sma_crossover import SMAConfig, SMACrossover
 from src.core.strategy_factory import StrategyFactory
 from src.core.strategy_registry import StrategyRegistry
@@ -666,7 +666,7 @@ class MinimalBacktestRunner:
 
         # Get comprehensive statistics from Nautilus Trader
         try:
-            stats_returns = analyzer.get_performance_stats_returns()
+            stats_returns = performance_stats_returns(analyzer)
             stats_pnls = analyzer.get_performance_stats_pnls(currency=USD)
         except Exception as e:
             logger.warning(f"Could not extract advanced metrics: {e}")

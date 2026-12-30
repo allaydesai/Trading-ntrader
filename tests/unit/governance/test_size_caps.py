@@ -147,7 +147,7 @@ SIZE_BASELINE: dict[str, int] = {
     "src/core/live_connection_monitor.py::ConnectionMonitor": 134,
     # Story 4.3, 128 -> 129: `open_check_interval_secs` passed explicitly as off (PO ruling 1A).
     # Story 4.5, 129 -> 130: `filter_unclaimed_external_orders` passed explicitly as on (D-A).
-    "src/core/live_node_builder.py::build_trading_node_config": 130,
+    "src/core/live_node_builder.py::build_trading_node_config": 122,
     "src/core/live_order_path.py::OrderEventObserver": 165,
     # Story 4.4, 400 -> 414: warm-up wiring (arm in `_phase_warmup`, instrument
     # + settle per strategy, the stop/reclaim predicate the wait reads); the
@@ -172,7 +172,7 @@ SIZE_BASELINE: dict[str, int] = {
     "src/core/live_session_steady_state.py::SessionSteadyState": 120,
     "src/core/live_strategy_guard.py::StrategyGuard": 121,
     "src/core/live_trade_recorder.py::TradeRecorder": 164,
-    "src/core/metrics.py::PerformanceCalculator": 128,
+    "src/core/metrics.py::PerformanceCalculator": 126,
     "src/core/metrics.py::PerformanceCalculator.calculate_metrics_from_data": 55,
     # MCP phase 1 review, 154 -> 145 and 85 -> 81 (shrank): risk metrics and the equity
     # curve moved to module functions when they became mark-to-market.

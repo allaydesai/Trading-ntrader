@@ -6,21 +6,37 @@ from typing import List
 import numpy as np
 import pandas as pd
 import pytest
-from nautilus_trader.analysis.statistics.expectancy import Expectancy
-from nautilus_trader.analysis.statistics.profit_factor import ProfitFactor
-from nautilus_trader.analysis.statistics.returns_avg_loss import ReturnsAverageLoss
-from nautilus_trader.analysis.statistics.returns_avg_win import ReturnsAverageWin
-from nautilus_trader.analysis.statistics.returns_volatility import ReturnsVolatility
-from nautilus_trader.analysis.statistics.sharpe_ratio import SharpeRatio
-from nautilus_trader.analysis.statistics.sortino_ratio import SortinoRatio
-from nautilus_trader.analysis.statistics.win_rate import WinRate
+from nautilus_trader.analysis import (
+    Expectancy,
+    PortfolioAnalyzer,
+    ProfitFactor,
+    ReturnsAverageLoss,
+    ReturnsAverageWin,
+    ReturnsVolatility,
+    SharpeRatio,
+    SortinoRatio,
+    WinRate,
+)
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
+
+from src.core.metrics import (
+    CalendarDaySharpe,
+    CalendarDaySortino,
+    CalendarDayVolatility,
+    PerformanceCalculator,
+    performance_stats_returns,
+)
 
 
 def create_returns_series(data: List[float], start_date: str = "2024-01-01") -> pd.Series:
     """Helper function to create datetime-indexed returns series for Nautilus."""
     dates = pd.date_range(start_date, periods=len(data), freq="D")
     return pd.Series(data, index=dates)
+
+
+def _by_unix_ns(returns: pd.Series) -> dict[int, float]:
+    """What a Nautilus (Rust) statistic takes, as ``PortfolioAnalyzer`` converts it."""
+    return {timestamp.value: float(value) for timestamp, value in returns.items()}
 
 
 @pytest.mark.component
@@ -35,7 +51,7 @@ class TestNautilusStatistics:
         returns = create_returns_series([0.01, -0.005, 0.02, -0.01, 0.015, 0.008, -0.003])
 
         # Calculate using Nautilus
-        result = sharpe.calculate_from_returns(returns)
+        result = sharpe.calculate_from_returns(_by_unix_ns(returns))
 
         # Manual calculation for verification
         mean_return = returns.mean()
@@ -52,17 +68,17 @@ class TestNautilusStatistics:
         # All returns are the same (zero volatility)
         returns = create_returns_series([0.01, 0.01, 0.01, 0.01, 0.01])
 
-        result = sharpe.calculate_from_returns(returns)
+        result = sharpe.calculate_from_returns(_by_unix_ns(returns))
 
-        # Should handle zero volatility gracefully
-        assert result == 0.0 or np.isinf(result)
+        # Undefined, not a number to report: 1.221's Rust statistic answers NaN
+        assert result == 0.0 or np.isinf(result) or np.isnan(result)
 
     def test_sortino_ratio_calculation(self):
         """Test Sortino ratio focusing on downside deviation."""
         sortino = SortinoRatio()
         returns = create_returns_series([0.02, 0.01, -0.03, 0.015, -0.01, 0.008, -0.005])
 
-        result = sortino.calculate_from_returns(returns)
+        result = sortino.calculate_from_returns(_by_unix_ns(returns))
 
         # Manual calculation for verification (approximate, Nautilus may use different method)
         negative_returns = returns[returns < 0]
@@ -82,7 +98,7 @@ class TestNautilusStatistics:
         # Mix of positive and negative returns
         returns = create_returns_series([0.05, -0.02, 0.03, -0.01, 0.04, -0.015])
 
-        result = profit_factor.calculate_from_returns(returns)
+        result = profit_factor.calculate_from_returns(_by_unix_ns(returns))
 
         # Manual calculation
         gross_profit = returns[returns > 0].sum()
@@ -97,7 +113,7 @@ class TestNautilusStatistics:
 
         returns = create_returns_series([0.02, -0.01, 0.03, -0.005, 0.01, -0.02, 0.015])
 
-        result = win_rate.calculate_from_returns(returns)
+        result = win_rate.calculate_from_returns(_by_unix_ns(returns))
 
         # Manual calculation
         winning_trades = len(returns[returns > 0])
@@ -114,7 +130,7 @@ class TestNautilusStatistics:
 
         returns = create_returns_series([0.02, -0.01, 0.03, -0.005, 0.01])
 
-        result = expectancy.calculate_from_returns(returns)
+        result = expectancy.calculate_from_returns(_by_unix_ns(returns))
 
         # Expectancy should be the mean return
         returns.mean()
@@ -129,7 +145,7 @@ class TestNautilusStatistics:
 
         returns = create_returns_series([0.02, -0.01, 0.03, -0.005, 0.01, 0.015])
 
-        result = volatility.calculate_from_returns(returns)
+        result = volatility.calculate_from_returns(_by_unix_ns(returns))
 
         # Nautilus calculates annualized volatility, different from pandas std()
         # Just verify we get a reasonable volatility value
@@ -143,7 +159,7 @@ class TestNautilusStatistics:
 
         returns = create_returns_series([0.02, -0.01, 0.03, -0.005, 0.015])
 
-        result = avg_win.calculate_from_returns(returns)
+        result = avg_win.calculate_from_returns(_by_unix_ns(returns))
 
         # Manual calculation
         winning_returns = returns[returns > 0]
@@ -157,7 +173,7 @@ class TestNautilusStatistics:
 
         returns = create_returns_series([0.02, -0.01, 0.03, -0.005, -0.02])
 
-        result = avg_loss.calculate_from_returns(returns)
+        result = avg_loss.calculate_from_returns(_by_unix_ns(returns))
 
         # Manual calculation
         losing_returns = returns[returns < 0]
@@ -170,7 +186,7 @@ class TestNautilusStatistics:
         sharpe = SharpeRatio()
         empty_returns = pd.Series([], dtype=float)  # Empty series doesn't need datetime index
 
-        result = sharpe.calculate_from_returns(empty_returns)
+        result = sharpe.calculate_from_returns(_by_unix_ns(empty_returns))
 
         # Should handle empty data gracefully
         assert result == 0.0 or np.isnan(result)
@@ -225,6 +241,84 @@ class TestCustomStatistics:
         assert result >= 0  # Calmar ratio should be positive for good strategies
 
 
+#: Four closes over seven months, the shape a daily strategy's returns have.
+SPARSE = pd.Series(
+    [0.01, -0.02, 0.03, -0.01],
+    index=pd.to_datetime(["2024-01-01", "2024-01-10", "2024-03-01", "2024-07-01"]),
+)
+
+
+@pytest.mark.component
+class TestCalendarDayStatistics:
+    """Nautilus 1.221 ported the risk statistics to Rust and stopped counting the
+    days nothing closed on, which multiplied a sparse strategy's Sharpe ratio. Every
+    stored run used the 1.220 definition, so the project keeps it."""
+
+    @pytest.mark.parametrize(
+        ("statistic", "in_1_220"),
+        [
+            (CalendarDaySharpe, 0.3022166352363534),
+            (CalendarDaySortino, 0.524795041959786),
+            (CalendarDayVolatility, 0.045564969620250216),
+        ],
+    )
+    def test_the_value_is_what_nautilus_1_220_computed(self, statistic, in_1_220):
+        assert statistic().calculate_from_returns(SPARSE) == pytest.approx(in_1_220, rel=1e-12)
+
+    @pytest.mark.parametrize(
+        ("ours", "stock"),
+        [
+            (CalendarDaySharpe, SharpeRatio),
+            (CalendarDaySortino, SortinoRatio),
+            (CalendarDayVolatility, ReturnsVolatility),
+        ],
+    )
+    def test_it_takes_the_stock_statistics_name_and_differs_only_on_empty_days(self, ours, stock):
+        """Fails when an upgrade counts empty days again: ours can then go."""
+        every_day = create_returns_series([0.01, -0.02, 0.03, -0.01])
+
+        assert ours().name == stock().name
+        assert ours().calculate_from_returns(every_day) == pytest.approx(
+            stock().calculate_from_returns(_by_unix_ns(every_day))
+        )
+        assert ours().calculate_from_returns(SPARSE) != pytest.approx(
+            stock().calculate_from_returns(_by_unix_ns(SPARSE)), rel=0.5
+        )
+
+    @pytest.mark.parametrize(
+        "statistic", [CalendarDaySharpe, CalendarDaySortino, CalendarDayVolatility]
+    )
+    @pytest.mark.parametrize("returns", [pd.Series(dtype=float), create_returns_series([np.nan])])
+    def test_no_returns_is_nan(self, statistic, returns):
+        assert np.isnan(statistic().calculate_from_returns(returns))
+
+    def test_no_losing_day_has_no_sortino(self):
+        returns = create_returns_series([0.01, 0.02])
+
+        assert np.isnan(CalendarDaySortino().calculate_from_returns(returns))
+
+    def test_the_stats_read_replaces_the_stock_statistics_an_engine_registered(self):
+        analyzer = PortfolioAnalyzer()
+        for stock in (SharpeRatio(), SortinoRatio(), ReturnsVolatility(), ProfitFactor()):
+            analyzer.register_statistic(stock)
+        for timestamp, value in SPARSE.items():
+            analyzer.add_return(timestamp, value)
+
+        stats = performance_stats_returns(analyzer)
+
+        assert stats["Sharpe Ratio (252 days)"] == pytest.approx(0.3022166352363534)
+        assert stats["Sortino Ratio (252 days)"] == pytest.approx(0.524795041959786)
+        assert stats["Returns Volatility (252 days)"] == pytest.approx(0.045564969620250216)
+        assert stats["Profit Factor"] == pytest.approx(4 / 3)
+
+    def test_the_calculator_uses_them(self):
+        metrics = PerformanceCalculator().calculate_metrics_from_data({"return_series": SPARSE})
+
+        assert metrics["sharpe_ratio"] == pytest.approx(0.3022166352363534)
+        assert metrics["sortino_ratio"] == pytest.approx(0.524795041959786)
+        assert metrics["volatility"] == pytest.approx(0.045564969620250216)
+
+
 @pytest.mark.component
 class TestPerformanceCalculatorIntegration:
     """Test integration with PerformanceCalculator."""
@@ -232,7 +326,6 @@ class TestPerformanceCalculatorIntegration:
     def test_performance_calculator_instantiation_fails(self):
         """Test that PerformanceCalculator doesn't exist yet."""
         # Now PerformanceCalculator should exist and work properly
-        from src.core.metrics import PerformanceCalculator
 
         calc = PerformanceCalculator()
         assert calc is not None
@@ -250,7 +343,6 @@ class TestPerformanceCalculatorIntegration:
         }
 
         # Now test our PerformanceCalculator implementation
-        from src.core.metrics import PerformanceCalculator
 
         calc = PerformanceCalculator()
         metrics = calc.calculate_metrics_from_data(mock_portfolio_data)
@@ -326,7 +418,6 @@ class TestMetricsIntegrationPreparation:
         }
 
         # Test our implemented workflow
-        from src.core.metrics import PerformanceCalculator
 
         # Calculate metrics
         calc = PerformanceCalculator()
