@@ -1,7 +1,7 @@
 """Custom fill models for realistic backtest execution.
 
 ``GapAwareFillModel`` corrects three artifacts of the Nautilus ``SimulatedExchange``
-when matching against L1 daily-bar data (verified against nautilus_trader 1.220):
+when matching against L1 daily-bar data (verified against nautilus_trader 1.221):
 
 1. **Stop-market gap fills** — the engine fills a triggered stop-market order at
    its trigger price even when the bar *opens* beyond it (an overnight gap),
@@ -11,7 +11,7 @@ when matching against L1 daily-bar data (verified against nautilus_trader 1.220)
 2. **Next-open market orders** — ``TimeInForce.AT_THE_OPEN`` market orders are not
    supported by the simulated exchange, and a market order submitted from
    ``on_bar(T)`` is matched in the same bar, at T's close. A fill model can only
-   reprice that fill, not move it to a later bar (an empty book rejects the order).
+   reprice that fill, not move it to a later bar (one it withholds is rejected).
 
    So a gap-aware venue also gets **next-bar execution** (``gap_aware_venue_options``):
    a 1 ns ``LatencyModel`` keeps every command sent while bar T is handled in flight,
@@ -168,7 +168,27 @@ def snap_against(value: float | Decimal, increment: Price, side: OrderSide) -> P
     return snap_to_tick(shifted, increment, ROUND_FLOOR if side == OrderSide.BUY else ROUND_CEILING)
 
 
-class GapAwareFillModel(FillModel):
+class _WithholdingFillModel(FillModel):
+    """A fill model that can offer an order nothing."""
+
+    _no_liquidity = False  # the order last asked about was withheld
+
+    def _withhold(self, instrument: Instrument, order: Order) -> OrderBook:
+        """The book ``order`` does not fill from."""
+        self._no_liquidity = True
+        if order.order_type == OrderType.MARKET:
+            return _NoLiquidityBook(instrument.id, BookType.L2_MBP)
+        return _empty_book(instrument)
+
+    def is_slipped(self) -> bool:
+        """The engine's slippage draw; none for a withheld order, which fills nothing.
+
+        A draw there would shift every later one of a seeded run.
+        """
+        return False if self._no_liquidity else super().is_slipped()
+
+
+class GapAwareFillModel(_WithholdingFillModel):
     """Fill model with realistic overnight-gap handling for daily-bar backtests.
 
     Accepts the same probabilistic parameters as ``FillModel``; they apply to
@@ -238,13 +258,14 @@ class GapAwareFillModel(FillModel):
         A ``LIMIT`` order already marketable at the open of the bar at the clock fills at that
         open (``_gapped_limit_price``); any other limit keeps the default logic.
 
-        For a ``NEXT_OPEN`` order an empty book (no fill) goes to one already closed, to one
+        For a ``NEXT_OPEN`` order a book with no liquidity goes to one already closed, to one
         whose cancel was requested before its bar opened (cancelled at its venue here, so the
         run sees ``OrderCanceled``), and to one released with no bar at the clock or sent
         after its bar opened: the engine rejects it rather than fill it at a stale price. An
         order tagged only ``MOO_EXIT`` sent after the bar at the clock opened (a mixed-timeframe
         run releasing it on a coarser bar) is not repriced to that open: the default fill.
         """
+        self._no_liquidity = False
         if self._clock is None:
             return None
         now = self._clock.timestamp_ns()
@@ -253,7 +274,7 @@ class GapAwareFillModel(FillModel):
         if limit_price is not None:
             return _level_book(instrument, order.side, limit_price)
         if _withheld(self, order, now, instrument):
-            return _empty_book(instrument)
+            return self._withhold(instrument, order)
         if _stale_open(self, order, now, instrument):
             return None
         fill_price = self._fill_price_for(order)
@@ -564,7 +585,7 @@ def _limit_waits(model: GapAwareFillModel, order: Order, now: int, instrument: I
 
 
 def _withheld(model: GapAwareFillModel, order: Order, now: int, instrument: Instrument) -> bool:
-    """Whether ``order`` gets no liquidity now (an empty book), cancelling it where due.
+    """Whether ``order`` gets no liquidity now, cancelling it where due.
 
     A ``NEXT_OPEN`` market order: already closed; its cancel requested before its bar opened
     or in a drain with no bar at the clock (cancelled at its venue here); no bar now; or sent
@@ -719,6 +740,23 @@ def _next_open_child(model: GapAwareFillModel, order: Order) -> bool:
     return parent is not None and opts_in(parent)
 
 
+class _NoLiquidityBook(OrderBook):
+    """What a withheld *market* order is offered: one fill of nothing.
+
+    An empty book no longer withholds it: since nautilus_trader 1.221 the matching engine
+    falls back to the venue's own book when the simulated one yields no fills
+    (``determine_market_fills_with_simulation``), which is the stale price being refused. It
+    still rejects an order whose only fill has zero quantity ("no market"), or leaves alone one
+    already cancelled. Limits have no such fallback and keep the empty book.
+    """
+
+    def simulate_fills(
+        self, order: Order, price_prec: int, size_prec: int, is_aggressive: bool
+    ) -> list[tuple[Price, Quantity]]:
+        """One zero-quantity fill, whatever is asked."""
+        return [(Price(0, price_prec), Quantity(0, size_prec))]
+
+
 def _empty_book(instrument: Instrument) -> OrderBook:
     return OrderBook(instrument_id=instrument.id, book_type=BookType.L2_MBP)
 
@@ -748,9 +786,8 @@ class NextBarExecutionModule(SimulationModule):
     A ``NEXT_OPEN`` order cancelled before release is in flight with its cancel, submit
     first, and a market order matches on arrival. ``GapAwareFillModel`` therefore cancels it
     at its venue (registered here) when its submit arrives and gives it no liquidity. The
-    queued cancel then finds nothing to cancel (``OrderCancelRejected``, "not found"), and
-    Nautilus logs one "no fills from book" error for the submit; the order stays
-    ``CANCELED`` with no fill.
+    queued cancel then finds nothing to cancel (``OrderCancelRejected``, "not found"); the
+    order stays ``CANCELED`` with no fill.
 
     After the run's last bar there is no next one to wait for, so ``process`` fills an order
     tagged ``RUN_END_TAG`` there and then: at that bar's close, with its timestamp. The clock

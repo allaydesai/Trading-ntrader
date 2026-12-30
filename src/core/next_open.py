@@ -77,8 +77,8 @@ Edge cases:
   the risk per share differs from the plan by the gap.
 - **Cancelled signal:** ``cancel_order`` on the signal bar (or anywhere before the next bar
   is processed) cancels the entry before it can fill: the order ends ``CANCELED``. A
-  "not found" ``OrderCancelRejected`` and one Nautilus "no fills from book" error follow. A
-  cancel requested after the open (from a fill callback) is too late; the order fills.
+  "not found" ``OrderCancelRejected`` follows. A cancel requested after the open (from a
+  fill callback) is too late; the order fills.
 - **Timers between bars:** a time alert or internally aggregated bar firing between the
   signal bar and the next bar releases the order early; it is rejected, never filled at the
   signal close.
