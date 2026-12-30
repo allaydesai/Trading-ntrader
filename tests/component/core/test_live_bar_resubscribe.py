@@ -462,6 +462,9 @@ class TestWiring:
         monkeypatch.setattr(
             live_node_builder, "install_fill_report_suppression", lambda client: None
         )
+        monkeypatch.setattr(
+            live_node_builder, "install_unresolved_holding_tolerance", lambda client: None
+        )
         monkeypatch.setattr(live_node_builder, "install_bar_resubscribe_watch", installed.append)
 
         built = live_node_builder.InteractiveBrokersLiveExecClientFactory.create()

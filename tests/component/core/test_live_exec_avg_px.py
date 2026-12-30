@@ -333,6 +333,8 @@ class TestInstall:
                 self._known_positions: dict = {}
                 # nautilus 1.221: and the fill-report suppression.
                 self.generate_fill_reports = None
+                # And the skip of holdings IBKR cannot describe, on its provider.
+                self.instrument_provider = SimpleNamespace(get_instrument=None)
                 # Story 5.9: and the bar-resubscribe patch, on the IB client
                 # the exec client shares with the data client.
                 self._client = SimpleNamespace(

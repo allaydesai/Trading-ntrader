@@ -1,0 +1,53 @@
+"""Skip a broker holding IBKR cannot describe in Nautilus's startup pass (nautilus 1.221).
+
+A narrow patch of the IB instrument provider, applied where the node builder's
+factory builds the execution client, in the ``live_exec_fill_reports`` shape.
+
+The adapter's report builders skip a position whose instrument is ``None``, but
+``get_instrument`` raises ``ValueError`` for a contract IBKR returns no details
+for (a delisted symbol, a bond), so the skip is never reached and
+``generate_mass_status`` returns nothing at all. Up to 1.220 the engine logged
+that and carried on; 1.221 fails startup reconciliation, and
+``kernel.start_async`` then returns without starting the trader. One unrelated
+holding in the account would stop every session.
+
+Returning ``None`` makes the adapter do what it already means to. Nothing is
+waved through: the position stays in the cache, and
+:mod:`src.core.live_startup_reconcile` reads the broker again, names the holding,
+and refuses the start when its symbol is held or traded (Story 5.7, PO ruling D2).
+
+**How this module should die.** ``TestTheUpstreamDefect``
+(``tests/component/core/test_live_exec_unresolved_holdings.py``) fails by name
+when an upgrade makes the engine's own pass survive such a holding.
+"""
+
+from typing import Any
+
+__all__ = ["install_unresolved_holding_tolerance"]
+
+
+def install_unresolved_holding_tolerance(client: Any) -> None:
+    """Make ``client.instrument_provider.get_instrument`` return ``None`` for "not found".
+
+    Only the adapter's own ``ValueError`` is read that way. Anything else still
+    raises, so adapter drift keeps failing the start.
+
+    Args:
+        client: The IB execution client, immediately after the factory built it
+            and before the node starts. Its provider may be shared with the data
+            client, which never calls this method.
+
+    Raises:
+        AttributeError: If the provider has no ``get_instrument`` — the upstream
+            shape this targets has moved. Loud at build time on purpose.
+    """
+    provider = client.instrument_provider
+    stock = provider.get_instrument
+
+    async def get_instrument(contract: Any) -> Any | None:
+        try:
+            return await stock(contract)
+        except ValueError:
+            return None  # the adapter has already logged the contract as an error
+
+    provider.get_instrument = get_instrument

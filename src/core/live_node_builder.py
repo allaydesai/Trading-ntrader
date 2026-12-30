@@ -64,6 +64,7 @@ from src.core.live_cache import check_redis_reachable
 from src.core.live_exec_avg_px import install_avg_px_serialization_fix
 from src.core.live_exec_fill_reports import install_fill_report_suppression
 from src.core.live_exec_position_reports import install_position_report_suppression
+from src.core.live_exec_unresolved_holdings import install_unresolved_holding_tolerance
 from src.core.live_gate import GateFlags, GateRefusal, evaluate_gate, mask_account
 from src.core.live_market_data import (
     LiveMarketDataError,
@@ -721,6 +722,9 @@ class InteractiveBrokersLiveExecClientFactory(_StockIBExecClientFactory):
         # Nautilus 1.221: its new startup fill reports replay the day's trades
         # as live fills, so they stay off, as they were in 1.220.
         install_fill_report_suppression(client)
+        # Nautilus 1.221: one holding IBKR cannot describe fails its whole
+        # startup pass, so such a row is skipped there and judged by ours.
+        install_unresolved_holding_tolerance(client)
         # Story 5.9, D-A: on the IB client data and exec share, so a bar feed
         # lost on reconnect stops the session. Runs inside `node.build()`,
         # before any strategy's `subscribe_bars`.

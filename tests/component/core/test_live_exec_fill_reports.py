@@ -173,7 +173,11 @@ class TestWiring:
         exec_client = SimpleNamespace(_order_avg_prices={}, _client=SimpleNamespace())
         installed: list = []
         monkeypatch.setattr(StockFactory, "create", staticmethod(lambda **kwargs: exec_client))
-        for name in ("install_position_report_suppression", "install_bar_resubscribe_watch"):
+        for name in (
+            "install_position_report_suppression",
+            "install_unresolved_holding_tolerance",
+            "install_bar_resubscribe_watch",
+        ):
             monkeypatch.setattr(live_node_builder, name, lambda client: None)
         monkeypatch.setattr(live_node_builder, "install_fill_report_suppression", installed.append)
 
