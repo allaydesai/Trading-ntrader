@@ -1,6 +1,6 @@
 # NTrader
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.13+](https://img.shields.io/badge/python-3.13+-blue.svg)](https://www.python.org/downloads/)
 [![Tests](https://img.shields.io/badge/tests-1040%20passing-brightgreen.svg)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -77,7 +77,7 @@ NTrader is a comprehensive backtesting platform designed for traders, quants, an
 
 ### Prerequisites
 
-- Python 3.11+
+- Python 3.13+
 - PostgreSQL 16+ (for metadata storage)
 - Interactive Brokers TWS/Gateway (optional, for live data)
 - No Kraken account needed (crypto data comes from public Kraken endpoints)

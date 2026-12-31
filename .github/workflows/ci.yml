@@ -7,7 +7,7 @@ name: CI
 # (The old "Combined Coverage Report" job re-ran all ~7,400 tests without --forked.
 # It took 15 minutes on the critical path and caused the red builds on main.)
 #
-# Slow and advisory checks (Python 3.12, mypy, bandit/safety) live in nightly.yml.
+# Slow and advisory checks (full suite again, mypy, bandit/safety) live in nightly.yml.
 
 on:
   pull_request:
@@ -38,7 +38,7 @@ defaults:
     shell: bash # explicit bash adds -o pipefail; the implicit default does not
 
 env:
-  PYTHON_VERSION: "3.11" # matches .python-version
+  PYTHON_VERSION: "3.13" # matches .python-version
   DATABASE_URL: postgresql://ntrader_dev_2025:ntrader_dev_2025@localhost:5432/trading_ntrader_dev
 
 jobs:

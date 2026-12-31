@@ -5,7 +5,7 @@ schema: spec-driven
 # MCP tool contract, an HTTP route, or a record name another module or test pins).
 # Smaller changes go straight to TDD without a proposal.
 context: |
-  NTrader: Nautilus Trader backtesting + IBKR paper trading. Python 3.12, uv, FastAPI/HTMX,
+  NTrader: Nautilus Trader backtesting + IBKR paper trading. Python 3.13, uv, FastAPI/HTMX,
   SQLAlchemy async + Alembic, Parquet catalogs.
   TDD is non-negotiable: every task list starts with the failing test.
   Size caps (statement lines): files <500, functions <50, classes <100. An overage is a
