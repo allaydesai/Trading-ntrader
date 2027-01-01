@@ -33,8 +33,7 @@ def ib_client_cache_key(settings: IBKRSettings) -> tuple[str, int, int]:
     """The adapter's cache key for the live session's client.
 
     ``get_cached_ib_client`` keys on ``(host, port, client_id)``. The id is the
-    configured one: after repeated "client id in use" refusals the adapter may connect
-    under a nearby id, but the key does not follow it.
+    configured one: the key would not follow the adapter to another id.
     """
     return (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id)
 
@@ -93,6 +92,14 @@ def _client_is_unusable(client: object) -> bool:
         return True
 
 
+def _is_on_another_id(client: object) -> bool:
+    """Whether the adapter left the configured client id (see :mod:`src.core.ib_client_id`).
+
+    Orders belong to the id that placed them, so such a session must not trade.
+    """
+    return getattr(client, "_client_id", None) != getattr(client, "_configured_client_id", None)
+
+
 def read_ibkr_connection_status(settings: IBKRSettings) -> ConnectionStatus:
     """Take one reading of the live session's broker connection.
 
@@ -128,6 +135,9 @@ def read_ibkr_connection_status(settings: IBKRSettings) -> ConnectionStatus:
 
     if _client_is_unusable(client):
         return ConnectionStatus(connected=False, detail="ib client is stopped or disposed")
+
+    if _is_on_another_id(client):
+        return ConnectionStatus(connected=False, detail="ib client moved to another client id")
 
     if not _flag_is_set(client, "_is_ib_connected"):
         return ConnectionStatus(connected=False, detail="ib socket not connected")

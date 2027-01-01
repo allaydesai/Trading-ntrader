@@ -40,6 +40,7 @@ from src.core.live_bar_resubscribe import (
     ERROR_HANDLER_ATTRIBUTE,
     FAILURES_ATTRIBUTE,
     FARM_RECOVERY_GRACE_SECONDS,
+    FARM_SETTLE_SECONDS,
     METHOD_ATTRIBUTE,
     RESUBSCRIBE_FAILED_EVENT,
     RESUBSCRIBED_EVENT,
@@ -66,6 +67,8 @@ AC_5_9D = (
 )
 
 BAR_TYPE = BarType.from_str("NVDA.NASDAQ-1-MINUTE-LAST-EXTERNAL")
+FIVE_SECONDS = BarType.from_str("NVDA.NASDAQ-5-SECOND-LAST-EXTERNAL")
+OTHER = BarType.from_str("NVDA.NASDAQ-5-MINUTE-LAST-EXTERNAL")
 CONTRACT = IBContract(
     secType="STK", symbol="NVDA", exchange="SMART", primaryExchange="NASDAQ", currency="USD"
 )
@@ -89,19 +92,24 @@ class _Client:
             client_id=10,
         )
         self.requests: list[dict] = []
+        self.realtime: list[int] = []
+        self.cancelled: list[int] = []
         self.client._eclient = SimpleNamespace(
             reqHistoricalData=lambda **kwargs: self.requests.append(kwargs),
-            cancelHistoricalData=lambda *args, **kwargs: None,
+            cancelHistoricalData=self.cancelled.append,
+            reqMktDepth=None,
+            reqRealTimeBars=lambda req_id, *args: self.realtime.append(req_id),
+            cancelRealTimeBars=self.cancelled.append,
         )
 
     def run(self, coroutine):
         return self.loop.run_until_complete(coroutine)
 
-    def subscribe(self) -> None:
+    def subscribe(self, bar_type: BarType = BAR_TYPE) -> None:
         """The adapter's initial call, as ``data.py`` makes it."""
         self.run(
             self.client.subscribe_historical_bars(
-                bar_type=BAR_TYPE,
+                bar_type=bar_type,
                 contract=CONTRACT,
                 use_rth=True,
                 handle_revised_bars=False,
@@ -112,10 +120,18 @@ class _Client:
     def resubscribe_all(self) -> None:
         self.run(self.client._resubscribe_all())
 
-    def ib_error(self, code: int, text: str = "refused") -> None:
+    def subscribe_five_seconds(self) -> None:
+        """``data.py`` sends 5-second bars through IBKR's real-time request instead."""
+        self.run(
+            self.client.subscribe_realtime_bars(
+                bar_type=FIVE_SECONDS, contract=CONTRACT, use_rth=True
+            )
+        )
+
+    def ib_error(self, code: int, text: str = "refused", *, bar_type: BarType = BAR_TYPE) -> None:
         """IB's error callback for the bar subscription's request, as the
         adapter's reader dispatches it (``client/error.py``)."""
-        req_id = self.client._subscriptions.get(name=str(BAR_TYPE)).req_id
+        req_id = self.client._subscriptions.get(name=str(bar_type)).req_id
         self.run(
             self.client.process_error(
                 req_id=req_id, error_time=0, error_code=code, error_string=text
@@ -531,7 +547,7 @@ class TestWiring:
         monkeypatch.setattr(
             live_node_builder, "install_contract_lookup_deadline", lambda client: None
         )
-        monkeypatch.setattr(live_node_builder, "install_fill_order_id", lambda client, cache: None)
+        monkeypatch.setattr(live_node_builder, "install_fixed_client_id", lambda client: None)
         monkeypatch.setattr(live_node_builder, "install_bar_resubscribe_watch", installed.append)
 
         built = live_node_builder.InteractiveBrokersLiveExecClientFactory.create(
@@ -772,6 +788,60 @@ class TestAFeedTheDataFarmDropped:
 
         assert len(dropped.ib.requests) == 2, "the farm's OK did it; ours adds nothing"
 
+    def test_a_second_drop_after_the_farms_ok_does_not_restart_the_clock(self, dropped):
+        dropped.now[0] += FARM_RECOVERY_GRACE_SECONDS - 10
+        dropped.ib.run(dropped.ib.client._resubscribe_after_farm_recovery())
+        dropped.ib.ib_error(10182)
+        dropped.now[0] += 10
+
+        dropped.tick()
+
+        assert len(dropped.ib.requests) == 3
+
+    def test_another_10182_to_our_own_request_stops_the_session(self, dropped):
+        """Otherwise a farm that stays down would be asked every ten minutes, for ever."""
+        dropped.now[0] += FARM_RECOVERY_GRACE_SECONDS
+        dropped.tick()
+
+        with capture_logs() as logs:
+            dropped.ib.ib_error(10182)
+
+        assert [e["error_code"] for e in _events(logs, RESUBSCRIBE_FAILED_EVENT)] == [10182]
+        with pytest.raises(BarFeedLostError, match="10182"):
+            dropped.tick()
+
+    def test_a_drop_long_after_a_recovery_is_a_new_one(self, dropped):
+        dropped.now[0] += FARM_RECOVERY_GRACE_SECONDS
+        dropped.tick()
+        dropped.now[0] += FARM_SETTLE_SECONDS
+
+        dropped.ib.ib_error(10182)
+        dropped.tick()
+
+        assert getattr(dropped.ib.client, FAILURES_ATTRIBUTE) == []
+        assert len(dropped.ib.requests) == 2, "its own grace has only begun"
+
+    def test_only_the_dropped_feed_is_asked_for_again(self, dropped):
+        ib = dropped.ib
+        ib.subscribe(OTHER)
+        req_ids = {b: ib.client._subscriptions.get(name=str(b)).req_id for b in (BAR_TYPE, OTHER)}
+        dropped.now[0] += FARM_RECOVERY_GRACE_SECONDS
+
+        dropped.tick()
+
+        assert len(ib.requests) == 3
+        assert ib.cancelled == [req_ids[BAR_TYPE]]
+        assert ib.client._subscriptions.get(name=str(OTHER)).req_id == req_ids[OTHER]
+
+    def test_the_farms_ok_leaves_no_old_request_streaming(self, dropped):
+        ib = dropped.ib
+        ib.subscribe(OTHER)
+        old = [subscription.req_id for subscription in ib.client._subscriptions.get_all()]
+
+        ib.run(ib.client._resubscribe_after_farm_recovery())
+
+        assert sorted(ib.cancelled) == sorted(old)
+
     def test_nothing_is_asked_while_the_socket_is_down(self, dropped):
         dropped.ib.client._is_client_ready.clear()
         dropped.now[0] += FARM_RECOVERY_GRACE_SECONDS
@@ -788,6 +858,25 @@ class TestAFeedTheDataFarmDropped:
         dropped.tick()
 
         assert len(dropped.ib.requests) == 1
+
+    def test_five_second_bars_are_watched_too(self, ib, monkeypatch):
+        """They are a different IBKR request, which the adapter re-sends itself."""
+        now = [1000.0]
+        monkeypatch.setattr(live_bar_resubscribe.time, "monotonic", lambda: now[0])
+        install_bar_resubscribe_watch(ib.client)
+        ib.client._is_client_ready.set()
+        ib.subscribe_five_seconds()
+        watch = BarFeedWatch(_SpyReconciler(), _node_with_ib_client(ib.client))
+        ib.ib_error(10182, bar_type=FIVE_SECONDS)
+        now[0] += FARM_RECOVERY_GRACE_SECONDS
+
+        ib.run(watch.on_tick())
+
+        req_id = ib.client._subscriptions.get(name=str(FIVE_SECONDS)).req_id
+        assert (ib.realtime, ib.cancelled) == ([req_id, req_id], [req_id])
+        ib.ib_error(10182, bar_type=FIVE_SECONDS)
+        with pytest.raises(BarFeedLostError, match="5-SECOND"):
+            ib.run(watch.on_tick())
 
     def test_the_grace_outlasts_a_farm_restart(self):
         assert FARM_RECOVERY_GRACE_SECONDS >= 300

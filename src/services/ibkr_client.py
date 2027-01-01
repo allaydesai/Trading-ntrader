@@ -15,6 +15,7 @@ from nautilus_trader.adapters.interactive_brokers.historical.client import (
 from nautilus_trader.common import component as _nautilus_component
 from nautilus_trader.model.identifiers import InstrumentId
 
+from src.core.ib_client_id import install_fixed_client_id
 from src.core.ib_contract_lookup import install_contract_lookup_deadline
 from src.utils.logging import get_nautilus_log_guard, set_nautilus_log_guard
 
@@ -104,11 +105,12 @@ class RateLimiter:
 
 
 def _adopt(client: Any) -> None:
-    """Keep a new client's log guard alive and bound how long it looks a contract up."""
+    """Keep a new client's log guard alive and its id fixed, and bound a contract lookup."""
     if hasattr(client, "_log_guard"):
         set_nautilus_log_guard(client._log_guard)
     inner = getattr(client, "_client", None)
     if inner is not None:
+        install_fixed_client_id(inner)
         install_contract_lookup_deadline(inner)
 
 

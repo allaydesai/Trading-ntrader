@@ -58,6 +58,7 @@ from nautilus_trader.model.data import BarType
 
 from src.config import IBKRSettings
 from src.core.exit_outcome import LiveCheckOutcome
+from src.core.ib_client_id import install_fixed_client_id
 from src.core.ib_contract_lookup import install_contract_lookup_deadline
 from src.core.live_bar_observer import LiveBarObserverConfig
 from src.core.live_bar_resubscribe import install_bar_resubscribe_watch
@@ -665,6 +666,9 @@ def build_trading_node(
 
     node = TradingNode(config=config, loop=loop)
     install_no_order_reuse(node.kernel.exec_engine)
+    # Nautilus 1.231: a fill named by IBKR's permanent order id is dropped when its
+    # order was accepted before that id existed.
+    install_fill_order_id(node.kernel.exec_engine, node.cache)
 
     # When a BacktestEngine already claimed the C logging subsystem in this
     # process, NautilusKernel returns None here rather than a second guard
@@ -705,9 +709,9 @@ class InteractiveBrokersLiveExecClientFactory(_StockIBExecClientFactory):
         # Nautilus 1.221: its new startup fill reports replay the day's trades
         # as live fills, so they stay off, as they were in 1.220.
         install_fill_report_suppression(client)
-        # Nautilus 1.231: a fill named by IBKR's permanent order id is dropped
-        # when its order was accepted before that id existed.
-        install_fill_order_id(client, kwargs["cache"])
+        # Nautilus 1.231: repeated "client id in use" answers would move the session to
+        # a neighbouring id, which cannot manage its orders.
+        install_fixed_client_id(client._client)
         # Nautilus 1.231: an unknown contract is "not found" in seconds again.
         install_contract_lookup_deadline(client._client)
         # Nautilus 1.221: one holding IBKR cannot describe fails its whole

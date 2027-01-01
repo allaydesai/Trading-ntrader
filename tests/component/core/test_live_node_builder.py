@@ -1160,13 +1160,16 @@ class _StubNode:
     """Stands in for a TradingNode so no kernel is constructed in this tier."""
 
     class _Kernel:
-        exec_engine = SimpleNamespace(_find_matching_cached_order=None)
+        exec_engine = SimpleNamespace(
+            _find_matching_cached_order=None, _handle_event_with_tracking=None
+        )
 
         def get_log_guard(self):
             return None
 
     def __init__(self) -> None:
         self.kernel = _StubNode._Kernel()
+        self.cache = None
 
     def add_data_client_factory(self, *args, **kwargs) -> None:
         return None

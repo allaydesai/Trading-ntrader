@@ -1022,8 +1022,12 @@ logged and swallowed, and a refusal from IB is logged as "Unknown subscription e
   whose replay never arrived. It also puts back the last bar seen: 1.231 forgets it on every
   disconnection, which would replay the whole session into the strategy.
 - **A feed the data farm dropped** (`10182`). Up to 1.221 the adapter reconnected; 1.231 keeps the
-  socket and waits for the farm's "OK". If that does not come within a grace period, the watch runs
-  the adapter's own farm recovery, so the request is restored, or refused and the session stops.
+  socket and waits for the farm's "OK". After 10 minutes the watch asks for that one feed again.
+  A feed counts as restored when a minute passes without another `10182`; one that comes sooner does
+  not restart the 10 minutes, and after our own request it stops the session. 5-second bars, a
+  different IBKR request, are watched too.
+- **Old requests are cancelled.** On a farm's "OK" the adapter asks for every feed again on the same
+  socket and leaves the old requests streaming, against IBKR's limit; the wrapper cancels them.
 
 **Fill reports at startup stay off** (`src/core/live_exec_fill_reports.py`, same factory). 1.221's
 `generate_fill_reports` calls `reqExecutions`, and the adapter also feeds every returned execution
@@ -1033,14 +1037,21 @@ a held position flat. 1.231 refuses the repeat, so the request may now be safe, 
 changes what every restart imports and needs a paper-Gateway restart to prove. The patch returns
 `[]`, as 1.220 did.
 
-**A fill named by the permanent order id is kept** (`src/core/live_exec_venue_order_id.py`, same
-factory). 1.231 names an order `PERM-<permId>`, or by the session's order number while IBKR has not
+**The client id never moves** (`src/core/ib_client_id.py`, live node and historical client). After
+four "client id in use" answers in a row (`326`) 1.231 connects under the next id. That one is
+reserved for `live reconcile`, and IBKR ties orders to the id that placed them. The patch keeps
+retrying the configured id, and the connection probe reports a client on any other as disconnected.
+
+**A fill named by the permanent order id is kept** (`src/core/live_exec_venue_order_id.py`, on the
+node's engine). 1.231 names an order `PERM-<permId>`, or by the session's order number while IBKR has not
 assigned a permId, and its engine drops a fill whose id differs from the order's. A market order
-accepted under the number is never renamed, so its fill would be lost. The patch hands the fill on
-under the id the order has.
+accepted under the number is never renamed, so its fill would be lost. The patch books the fill
+under the id the order has when the engine gets to it (the acceptance may still be queued when the
+fill arrives). A number stands for one permanent id; a fill under a second one is refused.
 
 **An unknown contract is "not found" after 10 s** (`src/core/ib_contract_lookup.py`, live node and
 historical client). 1.231 waits the client's whole `request_timeout_secs` (60 s) and then raises.
+Callers of one contract share the bounded lookup, so one giving up does not cancel the others.
 
 **A holding IBKR cannot describe is skipped in Nautilus's own pass**
 (`src/core/live_exec_unresolved_holdings.py`, same factory). `get_instrument` raises for it, which

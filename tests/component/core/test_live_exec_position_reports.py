@@ -79,6 +79,7 @@ def _stand_in() -> SimpleNamespace:
             _handle_subscription_error=None,
             _clear_bar_tracking_state=None,
             get_contract_details=None,
+            _client_id_reuse_limit=3,
         ),
         sent=[],
         tasks=[],

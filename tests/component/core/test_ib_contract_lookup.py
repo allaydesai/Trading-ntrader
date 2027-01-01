@@ -87,6 +87,48 @@ class TestAnUnknownContract:
         assert len(set(asked)) == 2
 
 
+class TestTwoCallersOfOneContract:
+    """Startup reconciliation builds its order and position reports side by side."""
+
+    async def test_the_later_caller_is_not_cancelled_with_the_first(self):
+        stack = _stack()
+        stack.socket.reqContractDetails = lambda reqId, contract: None
+        install_contract_lookup_deadline(stack.ib, seconds=0.2)
+
+        async def later():
+            await asyncio.sleep(0.1)
+            return await stack.ib.get_contract_details(UNKNOWN)
+
+        async with asyncio.timeout(5):
+            answers = await asyncio.gather(stack.ib.get_contract_details(UNKNOWN), later())
+
+        assert answers == [None, None]
+
+    async def test_a_caller_after_a_refusal_joins_the_lookup(self):
+        """Error 200 drops the request but not its wait. A second request for the same
+        contract would be ended by the first one's deadline, its answer lost."""
+        stack = _stack()
+        asked = _refusing(stack)
+        install_contract_lookup_deadline(stack.ib, seconds=0.2)
+        first = asyncio.ensure_future(stack.ib.get_contract_details(UNKNOWN))
+        await asyncio.sleep(0.05)
+
+        assert await stack.ib.get_contract_details(UNKNOWN) is None
+        assert await first is None
+        assert len(asked) == 1
+
+    async def test_a_caller_that_gives_up_does_not_take_the_others_along(self):
+        stack = _stack()
+        stack.socket.reqContractDetails = lambda reqId, contract: None
+        install_contract_lookup_deadline(stack.ib, seconds=0.2)
+        patient = asyncio.ensure_future(stack.ib.get_contract_details(UNKNOWN))
+
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(stack.ib.get_contract_details(UNKNOWN), 0.05)
+
+        assert await patient is None
+
+
 class TestEverythingElseIsUnchanged:
     async def test_an_empty_answer_stays_an_empty_answer(self):
         stack = _stack()
@@ -114,7 +156,7 @@ class TestEverythingElseIsUnchanged:
         assert CONTRACT_LOOKUP_SECONDS < DEFAULT_BROKER_STATE_TIMEOUT_SECONDS
 
     def test_the_historical_client_gets_it_too(self, monkeypatch):
-        inner = SimpleNamespace(get_contract_details=None)
+        inner = SimpleNamespace(get_contract_details=None, _client_id_reuse_limit=3)
         built = SimpleNamespace(_client=inner)
         monkeypatch.setattr(ibkr_client, "HistoricInteractiveBrokersClient", lambda **kwargs: built)
 

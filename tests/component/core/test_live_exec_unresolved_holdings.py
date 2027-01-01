@@ -213,7 +213,7 @@ class TestTheTolerance:
             "install_fill_report_suppression",
             "install_bar_resubscribe_watch",
             "install_contract_lookup_deadline",
-            "install_fill_order_id",
+            "install_fixed_client_id",
         ):
             monkeypatch.setattr(live_node_builder, name, lambda *args: None)
         monkeypatch.setattr(

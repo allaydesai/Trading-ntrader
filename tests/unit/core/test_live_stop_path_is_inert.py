@@ -142,6 +142,8 @@ STOP_PATH_MODULES = (
 #: on the list, for a simpler reason: it runs inside ``node.build()``, replaces one
 #: adapter method that asks IBKR to describe a contract, and calls no order or
 #: position method at all. Its membership would be inert rather than protective.
+#: ``src/core/ib_client_id.py`` (same upgrade) is **NOT** on it either: it sets one
+#: number on the client inside ``node.build()``.
 
 #: The order/position-mutating methods AC #2 forbids on the stop path. Any
 #: call whose *attribute or function name* matches one of these is a hit,

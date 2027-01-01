@@ -253,6 +253,17 @@ class TestReaderReflectsTheAdapterFlags:
         assert "ready" in status.detail.lower()
 
     @pytest.mark.component
+    def test_a_client_on_another_id_reports_disconnected(self, register_client):
+        """It cannot manage the orders the configured id placed, so it must not trade."""
+        client = register_client(TestIBConnection())
+        client._configured_client_id, client._client_id = 10, 11
+
+        status = read_ibkr_connection_status(_settings())
+
+        assert status.connected is False
+        assert "client id" in status.detail
+
+    @pytest.mark.component
     def test_reader_does_not_mutate_the_client(self, register_client):
         client = register_client(TestIBConnection())
 
@@ -384,6 +395,7 @@ class TestAdapterFlagCanary:
         finally:
             loop.close()
 
+        assert client._client_id == client._configured_client_id == LIVE_CLIENT_ID
         assert hasattr(client, "_is_ib_connected"), (
             "InteractiveBrokersClient no longer exposes `_is_ib_connected` — "
             "read_ibkr_connection_status() reads it as the socket-liveness flag"

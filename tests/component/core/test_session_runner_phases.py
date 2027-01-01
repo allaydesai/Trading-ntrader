@@ -1674,6 +1674,7 @@ class TestImportPurity:
         # Nautilus 1.231 upgrade. Imported by `live_node_builder` and executed
         # during `node.build()`. Added in the creating commit.
         "src.core.ib_contract_lookup",
+        "src.core.ib_client_id",
         # Story 3.5. Subscribed in `_phase_subscribe` beside the order path,
         # and — the reason it matters for THIS list specifically — it takes a
         # `sink` callable rather than a `src.services`/`src.db` import, so it

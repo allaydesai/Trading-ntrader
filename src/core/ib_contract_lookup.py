@@ -14,6 +14,11 @@ outlast the deadline :mod:`src.core.live_broker_state` gives a broker read.
 
 A lost connection still raises: that is not an answer about the contract.
 
+**One lookup per contract at a time.** The adapter lets callers of the same contract
+share one request, and a deadline that ends it for the first cancels the others
+(startup reconciliation looks holdings and orders up side by side). So callers here
+share the whole bounded lookup, and one that gives up leaves it running.
+
 **How this module should die.** ``TestTheUpstreamDefect``
 (``tests/component/core/test_ib_contract_lookup.py``) fails by name when the
 adapter ends a refused lookup itself.
@@ -45,15 +50,32 @@ def install_contract_lookup_deadline(
             shape this targets has moved. Loud at build time on purpose.
     """
     stock = getattr(client, LOOKUP_ATTRIBUTE)
+    running: dict[str, asyncio.Task[list[Any] | None]] = {}
 
-    async def get_contract_details(contract: Any) -> list[Any] | None:
+    async def look_up(contract: Any) -> list[Any] | None:
         try:
             return await asyncio.wait_for(stock(contract), seconds)
         except TimeoutError:
-            # Left behind, it would hand the next caller its cancelled future.
+            # Left behind, it would hand the next caller its cancelled future. It can
+            # only be this lookup's own: nobody else asks while this one runs.
             abandoned = client._requests.get(name=str(contract))
             if abandoned is not None:
                 client._end_request(abandoned.req_id, success=False)
             return None
 
+    async def get_contract_details(contract: Any) -> list[Any] | None:
+        name = str(contract)
+        task = running.get(name)
+        if task is None:
+            task = running[name] = asyncio.ensure_future(look_up(contract))
+            task.add_done_callback(lambda done: _forget(running, name, done))
+        return await asyncio.shield(task)
+
     setattr(client, LOOKUP_ATTRIBUTE, get_contract_details)
+
+
+def _forget(running: dict[str, Any], name: str, done: Any) -> None:
+    """Drop a finished lookup; its error is read, in case every caller has given up."""
+    del running[name]
+    if not done.cancelled():
+        done.exception()

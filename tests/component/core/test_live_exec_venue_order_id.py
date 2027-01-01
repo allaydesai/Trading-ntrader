@@ -23,7 +23,7 @@ from nautilus_trader.model.objects import Quantity
 from nautilus_trader.test_kit.stubs.events import TestEventStubs
 from nautilus_trader.test_kit.stubs.execution import TestExecStubs
 
-from src.core.live_exec_venue_order_id import FILLED_ATTRIBUTE, install_fill_order_id
+from src.core.live_exec_venue_order_id import PROCESS_ATTRIBUTE, install_fill_order_id
 from tests.component.core.test_live_startup_reconcile_engine import (
     ACCOUNT,
     NVDA,
@@ -60,7 +60,7 @@ class _Session:
             find=lambda instrument_id: NVDA, get_price_magnifier=lambda instrument_id: 1
         )
         if patched:
-            install_fill_order_id(client, self.harness.cache)
+            install_fill_order_id(self.harness.engine, self.harness.cache)
         self.harness.loop.run_until_complete(asyncio.sleep(0))  # start the engine's queues
         self.order = TestExecStubs.market_order(
             instrument=NVDA,
@@ -78,13 +78,14 @@ class _Session:
     def _drain(self) -> None:
         self.harness.loop.run_until_complete(asyncio.sleep(0.01))
 
-    def open_order(self, perm_id: int) -> None:
+    def open_order(self, perm_id: int, *, drain: bool = True) -> None:
         ib_order = IBOrder()
         ib_order.orderRef, ib_order.orderId, ib_order.permId = "O-1", ORDER_ID, perm_id
         ib_order.totalQuantity = Decimal(22)
         state = SimpleNamespace(status="PreSubmitted")
         self.harness.client._on_open_order("O-1", ib_order, state)
-        self._drain()
+        if drain:
+            self._drain()
 
     def execution(self, exec_id: str, shares: int, perm_id: int = PERM_ID) -> None:
         execution = Execution()
@@ -136,6 +137,32 @@ class TestThePatch:
         assert live.order.status_string() == "FILLED"
         assert live.harness.open_positions() == {str(STRATEGY): Decimal(22)}
 
+    def test_a_fill_right_behind_the_acceptance_is_booked(self, session):
+        """Both callbacks in one read of the socket: the acceptance is still queued when
+        the fill arrives, so the order has no id yet."""
+        live = session()
+
+        live.open_order(perm_id=0, drain=False)
+        live.execution("E-1", 22)
+
+        assert live.order.status_string() == "FILLED"
+        assert live.harness.open_positions() == {str(STRATEGY): Decimal(22)}
+
+    def test_the_fill_keeps_everything_but_the_id(self, session):
+        live = session()
+        live.open_order(perm_id=0)
+
+        live.execution("E-1", 22)
+
+        fill = live.order.last_event
+        assert (fill.trade_id.value, fill.last_qty, fill.last_px) == (
+            "E-1",
+            Quantity.from_int(22),
+            NVDA.make_price(100),
+        )
+        assert fill.venue_order_id == VenueOrderId(str(ORDER_ID))
+        assert fill.commission.as_decimal() == Decimal(1)
+
     def test_every_partial_fill_is_booked(self, session):
         live = session()
 
@@ -158,6 +185,17 @@ class TestThePatch:
         assert live.order.status_string() == "FILLED"
         assert live.order.venue_order_id == PERMANENT
 
+    def test_a_temporary_id_stands_for_one_permanent_id_only(self, session):
+        """The first fill settles which order the number meant; another is not ours."""
+        live = session()
+
+        live.open_order(perm_id=0)
+        live.execution("E-1", 10)
+        live.execution("E-2", 12, perm_id=PERM_ID + 1)
+
+        assert live.order.status_string() == "PARTIALLY_FILLED"
+        assert live.harness.open_positions() == {str(STRATEGY): Decimal(10)}
+
     def test_a_fill_under_someone_elses_permanent_id_stays_refused(self, session):
         """Only the temporary id gives way; two permanent ids are two orders."""
         live = session()
@@ -174,6 +212,6 @@ class TestInstall:
         assert get_venue_order_id(ORDER_ID, 0) == VenueOrderId(str(ORDER_ID))
         assert get_venue_order_id(ORDER_ID, PERM_ID) == PERMANENT
 
-    def test_a_client_without_the_method_is_loud_at_build_time(self, session):
-        with pytest.raises(AttributeError, match=FILLED_ATTRIBUTE):
+    def test_an_engine_without_the_method_is_loud_at_build_time(self):
+        with pytest.raises(AttributeError, match=PROCESS_ATTRIBUTE):
             install_fill_order_id(SimpleNamespace(), None)

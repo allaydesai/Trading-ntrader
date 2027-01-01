@@ -56,7 +56,12 @@ class TestInstall:
         with pytest.raises(AttributeError, match=SEARCH_ATTRIBUTE):
             install_no_order_reuse(SimpleNamespace())
 
-    def test_the_builder_installs_it_on_the_nodes_engine(self):
-        source = Path(live_node_builder.__file__).read_text(encoding="utf-8")
-
-        assert "install_no_order_reuse(node.kernel.exec_engine)" in source
+    @pytest.mark.parametrize(
+        "call",
+        [
+            "install_no_order_reuse(node.kernel.exec_engine)",
+            "install_fill_order_id(node.kernel.exec_engine, node.cache)",
+        ],
+    )
+    def test_the_builder_installs_both_engine_patches(self, call):
+        assert call in Path(live_node_builder.__file__).read_text(encoding="utf-8")
