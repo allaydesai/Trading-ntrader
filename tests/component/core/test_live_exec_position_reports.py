@@ -66,7 +66,9 @@ def _stand_in() -> SimpleNamespace:
     client = SimpleNamespace(
         _known_positions={},
         _log=_Silent(),
-        instrument_provider=SimpleNamespace(get_instrument=_get_instrument),
+        instrument_provider=SimpleNamespace(
+            get_instrument=_get_instrument, load_with_return_async=None
+        ),
         _cache=SimpleNamespace(instrument=lambda instrument_id: NVDA),
         _handle_data=lambda data: None,
         account_id=AccountId(f"INTERACTIVE_BROKERS-{RAW_ACCOUNT}"),

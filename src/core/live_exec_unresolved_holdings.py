@@ -11,6 +11,11 @@ that and carried on; 1.221 fails startup reconciliation, and
 ``kernel.start_async`` then returns without starting the trader. One unrelated
 holding in the account would stop every session.
 
+A contract IBKR does describe, but the adapter has no instrument type for (most
+bonds), ends the same way by another road: 1.231 loads nothing, answers with an empty
+list, and ``get_instrument`` takes its first item. So an empty answer is turned into
+the adapter's own "nothing found", ``None``; its other callers treat the two alike.
+
 Returning ``None`` makes the adapter do what it already means to. Nothing is
 waved through: the position stays in the cache, and
 :mod:`src.core.live_startup_reconcile` reads the broker again, names the holding,
@@ -46,14 +51,19 @@ def install_unresolved_holding_tolerance(client: Any) -> None:
     Args:
         client: The IB execution client, immediately after the factory built it
             and before the node starts. Its provider may be shared with the data
-            client, which never calls this method.
+            client, which never calls ``get_instrument`` and ignores what a load returns.
 
     Raises:
-        AttributeError: If the provider has no ``get_instrument`` — the upstream
-            shape this targets has moved. Loud at build time on purpose.
+        AttributeError: If the provider lacks ``get_instrument`` or
+            ``load_with_return_async`` — the upstream shape this targets has moved.
+            Loud at build time on purpose.
     """
     provider = client.instrument_provider
     stock = provider.get_instrument
+    stock_load = provider.load_with_return_async
+
+    async def load_with_return_async(*args: Any, **kwargs: Any) -> list[Any] | None:
+        return await stock_load(*args, **kwargs) or None
 
     async def get_instrument(contract: Any) -> Any | None:
         try:
@@ -63,4 +73,5 @@ def install_unresolved_holding_tolerance(client: Any) -> None:
                 raise
             return None  # the adapter has already logged the contract as an error
 
+    provider.load_with_return_async = load_with_return_async
     provider.get_instrument = get_instrument

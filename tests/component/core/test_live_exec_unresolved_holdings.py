@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 import structlog
+from nautilus_trader.adapters.interactive_brokers.common import IBContract, IBContractDetails
 from nautilus_trader.adapters.interactive_brokers.factories import (
     InteractiveBrokersLiveExecClientFactory as StockFactory,
 )
@@ -153,6 +154,46 @@ class TestAnUnrelatedHoldingIsSkipped:
         assert [report.instrument_id for report in status.order_reports.values()] == [NVDA.id]
 
 
+class TestAHoldingTheAdapterCannotParse:
+    """IBKR describes the contract, and the adapter has no instrument type for it."""
+
+    @staticmethod
+    def _bond_session(*, tolerant: bool) -> SimpleNamespace:
+        session = _session(NVDA_ROW, ODD_ROW, tolerant=tolerant)
+
+        async def _described(contract):
+            bond = IBContract(conId=ODD_CON_ID, secType="BOND", symbol="ODD", currency="USD")
+            return [IBContractDetails(contract=bond, minTick=0.01)]
+
+        session.client.instrument_provider.get_contract_details = _described
+        return session
+
+    async def test_unpatched_it_fails_the_startup_pass(self):
+        session = self._bond_session(tolerant=False)
+
+        assert await session.engine.reconcile_execution_state() is False
+
+    async def test_the_session_starts_without_it(self):
+        session = self._bond_session(tolerant=True)
+
+        assert await session.engine.reconcile_execution_state() is True
+        assert _held(session) == {str(NVDA.id): Decimal(10)}
+
+    async def test_our_own_pass_names_it(self):
+        session = self._bond_session(tolerant=True)
+        assert await session.engine.reconcile_execution_state() is True
+
+        with capture_logs() as logs:
+            await reconcile_at_startup(
+                session.node, log=structlog.get_logger("test"), local_before=None
+            )
+
+        named = [
+            (e["instrument_id"], e["resolution"]) for e in logs if e["event"] == DISCREPANCY_EVENT
+        ]
+        assert (f"IB-CONID-{ODD_CON_ID}", "unresolved") in named
+
+
 class TestAHeldSymbolStillRefuses:
     async def test_the_position_is_neither_flattened_nor_waved_through(self):
         """The cache holds ``ODD`` and IBKR cannot describe it today: Nautilus's pass
@@ -184,7 +225,7 @@ class TestTheTolerance:
 
         assert await _session().client.instrument_provider.get_instrument(combo) is None
 
-    @pytest.mark.parametrize("error", [RuntimeError, ValueError])
+    @pytest.mark.parametrize("error", [RuntimeError, ValueError, IndexError])
     async def test_any_other_error_is_not_swallowed(self, error):
         """A ``ValueError`` too, unless it is the adapter's own "not found": the broker
         reader uses this provider, so it would log a parsing failure as a missing contract."""
@@ -192,7 +233,11 @@ class TestTheTolerance:
         async def _broken(contract):
             raise error("adapter drift")
 
-        client = SimpleNamespace(instrument_provider=SimpleNamespace(get_instrument=_broken))
+        client = SimpleNamespace(
+            instrument_provider=SimpleNamespace(
+                get_instrument=_broken, load_with_return_async=_broken
+            )
+        )
         install_unresolved_holding_tolerance(client)
 
         with pytest.raises(error, match="adapter drift"):

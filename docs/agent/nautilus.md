@@ -1067,7 +1067,8 @@ Callers of one contract share the bounded lookup, so one giving up does not canc
 **A holding IBKR cannot describe is skipped in Nautilus's own pass**
 (`src/core/live_exec_unresolved_holdings.py`, same factory). `get_instrument` raises for it, which
 loses the adapter's whole mass status; since 1.221 that turns into a failed startup reconciliation
-and the trader never starts (1.220 only warned). The patch returns `None`, the adapter skips the row,
+and the trader never starts (1.220 only warned). A contract the adapter cannot parse, such as a bond,
+fails the same way through an empty load result. The patch returns `None`, the adapter skips the row,
 and our own `reconcile` phase still names it, or refuses the start when its symbol is held.
 
 **Live brackets: `parentId` is what makes the exits cancel each other.** 1.220 also set an explicit

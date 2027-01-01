@@ -99,7 +99,7 @@ def _exec_client() -> SimpleNamespace:
         _handle_position_update=None,
         _known_positions={},
         generate_fill_reports=None,
-        instrument_provider=SimpleNamespace(get_instrument=None),
+        instrument_provider=SimpleNamespace(get_instrument=None, load_with_return_async=None),
         _client=SimpleNamespace(
             subscribe_historical_bars=None,
             _handle_subscription_error=None,
@@ -129,7 +129,7 @@ class TestTheFactory:
         patched = {
             "_handle_position_update": built.client._handle_position_update,
             "generate_fill_reports": built.client.generate_fill_reports,
-            "get_instrument": built.client.instrument_provider.get_instrument,
+            **vars(built.client.instrument_provider),
             **vars(built.client._client),
         }
         stock = {name for name, value in patched.items() if value is None}
