@@ -26,10 +26,11 @@ under any other id is still refused.
 
 **The first fill has to be this order's too.** The adapter finds an order by its
 reference before its id, so a reused reference brings in the execution of another
-broker order, which stock 1.231 drops. Each execution names the session's number for
-its order, but the adapter does not pass it on. The client patch puts it in the fill's
-``info``, and a number that is not the order's refuses the fill. A fill without one
-(inferred by the engine, or sent with ``0``) contradicts nothing and is booked.
+broker order, which stock 1.231 drops. Each execution names its order by client id and
+number, but the adapter does not pass them on. The client patch puts the number in the
+fill's ``info``, with the client when that is not this session, and anything but the
+order's own number refuses the fill. A fill without one (inferred by the engine, or
+sent to this client with ``0``) contradicts nothing and is booked.
 
 **How this module should die.** ``TestTheUpstreamDefect``
 (``tests/component/core/test_live_exec_venue_order_id.py``) fails by name when the
@@ -58,7 +59,7 @@ PROCESS_ATTRIBUTE = "_handle_event_with_tracking"
 #: Where a renamed fill keeps the id it came with, in its ``info``.
 PERMANENT_ID_KEY = "permanent_order_id"
 
-#: Where a fill carries the session's number for its order, in its ``info``.
+#: Where a fill carries IBKR's number for its order, in its ``info``.
 ORDER_NUMBER_KEY = "order_number"
 
 #: The client methods the second patch wraps: the first takes an execution, and calls
@@ -93,7 +94,7 @@ def install_fill_order_id(engine: Any, cache: Any) -> None:
 
 
 def install_execution_order_number(client: Any) -> None:
-    """Put the session's order number of each execution in its fill's ``info``.
+    """Put the order number of each execution in its fill's ``info``.
 
     Args:
         client: The IB execution client, immediately after the factory built it and
@@ -108,7 +109,9 @@ def install_execution_order_number(client: Any) -> None:
     numbers: dict[str, str] = {}
 
     def on_exec_details(*, execution: Any, **kwargs: Any) -> None:
-        if execution.orderId > 0:
+        if execution.clientId != client._client._client_id:
+            numbers[execution.execId] = f"{execution.clientId}:{execution.orderId}"
+        elif execution.orderId != 0:
             numbers[execution.execId] = str(execution.orderId)
         try:
             take_execution(execution=execution, **kwargs)

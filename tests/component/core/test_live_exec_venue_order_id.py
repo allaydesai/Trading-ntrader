@@ -45,6 +45,7 @@ from tests.component.core.test_live_startup_reconcile_engine import (
 pytestmark = pytest.mark.component
 
 ORDER_ID, PERM_ID = 7, 1710981627
+CLIENT_ID = 10
 PERMANENT = VenueOrderId(f"PERM-{PERM_ID}")
 
 _ADAPTER_METHODS = (
@@ -66,6 +67,7 @@ class _Session:
         for name in _ADAPTER_METHODS:
             setattr(client, name, MethodType(getattr(IBExecClient, name), client))
         client._order_avg_prices, client._known_positions = {}, {}
+        client._client = SimpleNamespace(_client_id=CLIENT_ID)
         client.instrument_provider = SimpleNamespace(
             find=lambda instrument_id: NVDA, get_price_magnifier=lambda instrument_id: 1
         )
@@ -105,9 +107,15 @@ class _Session:
             self._drain()
 
     def execution(
-        self, exec_id: str, shares: int, perm_id: int = PERM_ID, order_id: int = ORDER_ID
+        self,
+        exec_id: str,
+        shares: int,
+        perm_id: int = PERM_ID,
+        order_id: int = ORDER_ID,
+        client_id: int = CLIENT_ID,
     ) -> None:
         execution = Execution()
+        execution.clientId = client_id
         execution.execId, execution.orderId, execution.permId = exec_id, order_id, perm_id
         execution.side, execution.shares, execution.price = "BOT", Decimal(shares), 100.0
         execution.time = "20261231 10:00:00 America/New_York"
@@ -232,13 +240,18 @@ class TestThePatch:
         assert restarted.order.status_string() == "FILLED"
 
     @pytest.mark.parametrize("drain", [True, False], ids=["accepted", "still queued"])
-    def test_the_first_fill_of_another_broker_order_is_refused(self, session, drain):
+    @pytest.mark.parametrize(
+        "origin",
+        [{"order_id": 999}, {"order_id": -999}, {"client_id": 11}, {"client_id": 0, "order_id": 0}],
+        ids=["another number", "a bound manual order", "another client", "placed in TWS"],
+    )
+    def test_the_first_fill_of_another_broker_order_is_refused(self, session, origin, drain):
         """The adapter finds an order by its reference first, so a reused reference brings
-        in another order's execution. Its number says whose it is."""
+        in another order's execution. Its client and number say whose it is."""
         live = session()
 
         live.open_order(perm_id=0, drain=drain)
-        live.execution("E-1", 22, perm_id=PERM_ID + 1, order_id=999)
+        live.execution("E-1", 22, perm_id=PERM_ID + 1, **origin)
         assert live.order.status_string() == "ACCEPTED"
         assert live.harness.open_positions() == {}
 
