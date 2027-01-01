@@ -34,7 +34,7 @@ class TestExtractEquityCurve:
         # Create sample returns: 1%, 2%, -0.5%, 1.5%
         dates = pd.date_range("2024-01-01", periods=4, freq="D")
         returns = pd.Series([0.01, 0.02, -0.005, 0.015], index=dates)
-        analyzer.returns.return_value = returns
+        analyzer.position_returns.return_value = returns
         return analyzer
 
     def test_extract_equity_curve_returns_correct_format(
@@ -98,7 +98,7 @@ class TestExtractEquityCurve:
         """Equity curve returns empty list when no returns data."""
         # Arrange
         analyzer = Mock()
-        analyzer.returns.return_value = None
+        analyzer.position_returns.return_value = None
 
         # Act
         result = backtest_runner._extract_equity_curve(analyzer, starting_balance=100000.0)
@@ -110,7 +110,7 @@ class TestExtractEquityCurve:
         """Equity curve returns empty list for empty returns series."""
         # Arrange
         analyzer = Mock()
-        analyzer.returns.return_value = pd.Series([])
+        analyzer.position_returns.return_value = pd.Series([])
 
         # Act
         result = backtest_runner._extract_equity_curve(analyzer, starting_balance=100000.0)
@@ -122,7 +122,7 @@ class TestExtractEquityCurve:
         """Equity curve returns empty list on exception."""
         # Arrange
         analyzer = Mock()
-        analyzer.returns.side_effect = Exception("Test error")
+        analyzer.position_returns.side_effect = Exception("Test error")
 
         # Act
         result = backtest_runner._extract_equity_curve(analyzer, starting_balance=100000.0)
@@ -136,7 +136,7 @@ class TestExtractEquityCurve:
         analyzer = Mock()
         dates = pd.date_range("2024-01-01", periods=1, freq="D")
         returns = pd.Series([0.123456789], index=dates)
-        analyzer.returns.return_value = returns
+        analyzer.position_returns.return_value = returns
 
         # Act
         result = backtest_runner._extract_equity_curve(analyzer, starting_balance=100000.0)
@@ -168,7 +168,7 @@ class TestPersistBacktestResultsEquityCurve:
             mock_analyzer = Mock()
             dates = pd.date_range("2024-01-01", periods=3, freq="D")
             returns = pd.Series([0.01, 0.02, -0.005], index=dates)
-            mock_analyzer.returns.return_value = returns
+            mock_analyzer.position_returns.return_value = returns
             mock_engine.portfolio.analyzer = mock_analyzer
             # An equity run: no futures contracts, so the snapshot gains no futures keys.
             mock_engine.cache.instruments.return_value = []

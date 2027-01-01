@@ -348,7 +348,7 @@ class TestAgainstTheRealAdapter:
         assert answer == BrokerOpenOrders(frozenset(), frozenset())
         assert stack.socket.open_order_requests == 1
 
-    async def test_a_dropped_socket_is_inconclusive_where_the_adapter_says_empty(self):
+    async def test_a_dropped_socket_is_inconclusive(self):
         stack = _adapter()
         stack.socket.drop = True
 
@@ -356,11 +356,12 @@ class TestAgainstTheRealAdapter:
 
         assert answer == Inconclusive("ConnectionError")
 
-    async def test_premise_the_adapters_own_answer_to_a_dropped_socket_is_empty(self):
+    async def test_the_adapters_own_answer_to_a_dropped_socket_is_no_longer_empty(self):
+        """``[]`` up to 1.221: a lost connection read as "no open orders"."""
         stack = _adapter()
         stack.socket.drop = True
 
-        assert await stack.ib.get_open_orders(RAW_ACCOUNT) == []
+        assert await stack.ib.get_open_orders(RAW_ACCOUNT) is None
 
     async def test_the_adapters_own_timeout_on_a_joined_request_is_inconclusive(self):
         """Someone else's request (Nautilus's in-flight sweep) times out while
@@ -420,10 +421,9 @@ class TestAdapterCanaries:
 
         assert (row.orderRef, row.orderId, row.account) == ("", 0, "")
 
-    async def test_generate_order_status_reports_never_asks_a_flat_account_for_orders(self):
-        """Task 1.2b — the measured reason D-D was amended. If an upgrade makes
-        the adapter ask for open orders on a flat account, this goes red by name
-        and the original D-D design may be reconsidered."""
+    async def test_generate_order_status_reports_asks_a_flat_account_for_orders(self):
+        """Task 1.2b — half the reason D-D was amended, fixed in 1.231. The other half
+        stands (the next test), so the read keeps going through ``get_open_orders``."""
         stack = _adapter()
         stack.socket.script = _positions()
         stack.socket.open_orders = [_ib_order("O-LIVE-AT-IB", 7)]
@@ -431,10 +431,14 @@ class TestAdapterCanaries:
             instrument_id=None, start=None, end=None, open_only=True, command_id=UUID4(), ts_init=0
         )
 
-        reports = await stack.exec_client.generate_order_status_reports(command)
+        stack.exec_client.instrument_provider.contract_details[NVDA.id] = SimpleNamespace(
+            priceMagnifier=1
+        )
 
-        assert reports == []
-        assert stack.socket.open_order_requests == 0
+        (report,) = await stack.exec_client.generate_order_status_reports(command)
+
+        assert report.client_order_id == ClientOrderId("O-LIVE-AT-IB")
+        assert stack.socket.open_order_requests == 1
 
     async def test_one_manual_order_makes_generate_order_status_reports_raise(self):
         """F12, against the real parse: a manual TWS order fails the whole call."""

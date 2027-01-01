@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from nautilus_trader.adapters.interactive_brokers.client.common import get_venue_order_id
 from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.model.enums import OrderSide, OrderStatus, TimeInForce, TriggerType
 from nautilus_trader.model.identifiers import (
@@ -286,8 +287,8 @@ def _ib_node(ib: _IBClient, *, exec_connected: bool = True):
     return SimpleNamespace(kernel=SimpleNamespace(exec_engine=engine))
 
 
-def _ib_order(order_ref: str, order_id: int, account: str = RAW_ACCOUNT):
-    return SimpleNamespace(orderRef=order_ref, orderId=order_id, account=account)
+def _ib_order(order_ref: str, order_id: int, account: str = RAW_ACCOUNT, perm_id: int = 0):
+    return SimpleNamespace(orderRef=order_ref, orderId=order_id, permId=perm_id, account=account)
 
 
 def _answers(*rows):
@@ -362,6 +363,20 @@ class TestTheBrokersOpenOrders:
         ib.answer = _answers()
 
         assert _read(ib) == BrokerOpenOrders(frozenset(), frozenset())
+
+    def test_an_order_is_found_by_its_permanent_id_and_by_its_session_id(self):
+        """Since nautilus 1.231 the adapter names an order after IB's permanent id once
+        it has one; an order cached before the upgrade still carries the session's."""
+        ib = _IBClient()
+        ib.answer = _answers(_ib_order("", 11, perm_id=987654321))
+
+        answer = _read(ib)
+
+        permanent = get_venue_order_id(11, 987654321).value
+        assert permanent == "PERM-987654321"
+        assert answer.lists(_order("O-NEW", venue_order_id=permanent))
+        assert answer.lists(_order("O-OLD", venue_order_id="11"))
+        assert not answer.lists(_order("O-GONE", venue_order_id="12"))
 
     def test_an_order_is_listed_by_either_key(self):
         listed = BrokerOpenOrders(frozenset({"O-A"}), frozenset({"V-B"}))

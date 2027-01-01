@@ -985,7 +985,7 @@ After placing the file in `src/core/strategies/custom/`, the strategy will be au
 | `TWS_ACCOUNT` | IBKR account ID | - |
 | `REDIS_HOST` | Redis host for the live session's engine cache. Inside `docker compose` this must be the service name `redis`, not loopback | `127.0.0.1` |
 | `REDIS_PORT` | Redis port for the engine cache | `6379` |
-| `REDIS_DB` | Redis logical database index. Only `0` is accepted — nautilus-trader 1.221.0 has no database-index field, so any other value would isolate nothing. Sessions are isolated by `trader_id` instead | `0` |
+| `REDIS_DB` | Redis logical database index. Only `0` is accepted — nautilus-trader 1.231.0 has no database-index field, so any other value would isolate nothing. Sessions are isolated by `trader_id` instead | `0` |
 | `DEFAULT_BALANCE` | Starting balance for backtests | `1000000` |
 | `TRADE_SIZE` | Default trade size | `1000000` |
 | `CATALOG_BASE_PATH` | Base dir holding named catalog subdirectories (import target) | - |

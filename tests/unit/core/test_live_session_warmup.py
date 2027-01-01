@@ -650,9 +650,9 @@ def _bar(ts_event: int, bar_type: str = BAR_TYPE):
 
 
 class _SeamStrategy(_Strategy):
-    """``_Strategy`` plus the ``Actor`` bar surface the seam wraps: the
-    history batch goes to ``handle_bars`` before the callback (the response
-    path's order), live bars to ``handle_bar``, and ``cache.bars`` holds what
+    """``_Strategy`` plus the ``Actor`` bar surface the seam wraps: each
+    history bar goes to ``handle_bar(bar, True)`` before the callback (the response
+    path's order), live bars to ``handle_bar(bar)``, and ``cache.bars`` holds what
     ``DataEngine`` cached while the request was in flight."""
 
     def __init__(self, timeline, *, history=(), in_flight=(), **kwargs) -> None:
@@ -664,15 +664,16 @@ class _SeamStrategy(_Strategy):
             bars=lambda bar_type: [bar for bar in in_flight if bar.bar_type == bar_type]
         )
 
-    def handle_bars(self, bars) -> None:
-        pass
-
-    def handle_bar(self, bar) -> None:
-        self.delivered.append(getattr(bar, "ts_event", bar))
+    def handle_bar(self, bar, historical=False) -> None:
+        if not historical:
+            self.delivered.append(getattr(bar, "ts_event", bar))
 
     def request_bars(self, bar_type, start, end=None, limit=0, client_id=None, callback=None,
-                     update_catalog=False, params=None):  # fmt: skip
-        self.handle_bars([bar for bar in self._history if bar.bar_type == bar_type])
+                     update_catalog=False, join_request=False, request_id=None,
+                     params=None):  # fmt: skip
+        for bar in self._history:
+            if bar.bar_type == bar_type:
+                self.handle_bar(bar, True)
         return super().request_bars(bar_type, start, end, limit, client_id, callback)
 
 
@@ -717,7 +718,7 @@ class TestTheSeamDropsWhatTheHistoryHeld:
         strategy = _seam(timeline, watch=watch, history=[_bar(10)])
         await watch.settle("sma_crossover", stop_requested=_never_stopped)
 
-        strategy.handle_bars([_bar(50)])
+        strategy.handle_bar(_bar(50), True)
         strategy.handle_bar(_bar(20))
 
         assert strategy.delivered == [20]
@@ -731,7 +732,7 @@ class TestTheSeamDropsWhatTheHistoryHeld:
         strategy = _seam(timeline, watch=watch, history=[_bar(10)], answer="never")
         await watch.settle("sma_crossover", stop_requested=lambda: True)
 
-        strategy.handle_bars([_bar(50)])
+        strategy.handle_bar(_bar(50), True)
         strategy.handle_bar(_bar(20))
 
         assert strategy.delivered == [20]

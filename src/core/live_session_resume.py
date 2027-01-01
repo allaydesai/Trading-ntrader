@@ -19,7 +19,7 @@ because Story 4.2 proved its side and quantity equal the broker's; a
 contradicted one refuses the start. The strategy never rebuilds it. What the
 broker cannot say is *which strategy* opened a holding, so a holding the cache
 cannot attribute (a trade made by hand in TWS, an engine cache that lost it)
-arrives from reconciliation as ``INTERNAL-DIFF`` — once, since the session's
+arrives from reconciliation as ``EXTERNAL`` — once, since the session's
 engine drops the IB adapter's fabricated per-position order (D-A,
 ``live_node_builder.EXEC_ENGINE_FILTER_UNCLAIMED_EXTERNAL_ORDERS``).
 
@@ -41,7 +41,7 @@ and refuse nothing.
   while stopped, or by the same arithmetic a manual add — exactly the shape
   Story 4.7 absorbs mid-session with the strategy left running. Refusing it at
   a start made the stopped case stricter than the running one for no gain: the
-  strategy resumes managing its own lot, the excess stays ``INTERNAL-DIFF``
+  strategy resumes managing its own lot, the excess stays ``EXTERNAL``
   (never traded), and one ``strategy.resumed_beside_excess`` WARNING names
   both. An unowned holding where the strategy is flat, or on the opposite side,
   is still refused: that is the shape FR38 is about.

@@ -5,7 +5,7 @@ each one ``CANCELED`` through the framework's own
 ``exec_engine.reconcile_execution_report``. Does not own: when it runs (one
 call per runtime cycle from :class:`~src.core.live_runtime_reconcile.RuntimeReconciler`),
 positions (that module's comparison — the true economic effect of an order
-that filled while the session was away lands there, as ``INTERNAL-DIFF``), or
+that filled while the session was away lands there, as ``EXTERNAL``), or
 the startup phase (``live_startup_reconcile`` is not touched: a stall inside
 ``node:connect`` happens before any code of ours runs, so a startup call could
 neither prevent nor explain one).
@@ -21,16 +21,16 @@ still lists).
 
 **How the broker is asked** (D-D, amended by PO ruling 2026-10-06). Through
 the exec client's own ``get_open_orders`` — the evidence Nautilus's in-flight
-sweep already acts on — never ``generate_order_status_reports``. That method
-returns ``[]`` on a flat account without asking for open orders at all, and
-one manual TWS order (empty ``orderRef``) makes it raise for every order. Even
-``get_open_orders`` turns a timeout or a lost connection into ``[]``, so the
-verdict is read from the adapter's own ``OpenOrders`` request **future**, the
-``live_broker_state`` precedent: a list — even ``[]`` — is IBKR's
+sweep already acts on — never ``generate_order_status_reports``: one manual TWS
+order (empty ``orderRef``) makes that raise for every order, and up to 1.221 it
+returned ``[]`` on a flat account without asking for open orders at all. Even
+``get_open_orders`` turned a timeout or a lost connection into ``[]`` up to nautilus
+1.221 (``None`` since), so the verdict is read from the adapter's own ``OpenOrders``
+request **future**, the ``live_broker_state`` precedent: a list — even ``[]`` — is IBKR's
 ``openOrderEnd``; anything else is :class:`Inconclusive`, and an inconclusive
 cycle confirms nothing. ``asyncio.wait``, never ``wait_for``: this module adds
 no cancellation of its own to a request Nautilus's own sweep may be sharing. The
-adapter's internal 30 s ``wait_for`` still ends that request for every caller
+adapter's own ``wait_for`` still ends that request for every caller
 when it fires — unavoidable, and true of the sweep's own reads too. The broker
 is asked only when there is a candidate — never on a session with no resting
 order.
@@ -54,6 +54,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from nautilus_trader.adapters.interactive_brokers.client.common import get_venue_order_id
 from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.execution.reports import OrderStatusReport
 from nautilus_trader.model.enums import OrderStatus, TriggerType
@@ -87,7 +88,7 @@ class BrokerOpenOrders:
     venue_order_ids: frozenset[str]
 
     def lists(self, order: Any) -> bool:
-        """Listed under its ``orderRef`` (our ``client_order_id``) or its IB order id."""
+        """Listed under its ``orderRef`` (our ``client_order_id``) or its venue order id."""
         return (
             order.client_order_id.value in self.refs
             or order.venue_order_id.value in self.venue_order_ids
@@ -164,7 +165,16 @@ def _answer(
     rows = [row for row in future.result() if row.account == account]
     return BrokerOpenOrders(
         frozenset(row.orderRef for row in rows if row.orderRef),
-        frozenset(str(row.orderId) for row in rows),
+        # The adapter's own id (IB's permanent id since nautilus 1.231), and the session
+        # order id: an order cached by an earlier version, or not yet given the other.
+        frozenset(
+            venue_order_id
+            for row in rows
+            for venue_order_id in (
+                get_venue_order_id(row.orderId, row.permId).value,
+                str(row.orderId),
+            )
+        ),
     )
 
 

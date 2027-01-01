@@ -11,7 +11,7 @@ liveness is a pair of ``asyncio.Event`` flags the adapter's client keeps
   loss, set again only after the reconnect handshake completes.
 
 The reader also consults ``is_running`` / ``is_disposed`` (inherited from
-Nautilus's ``Component``) to reject a corpse left in the never-purged
+Nautilus's ``Component``) and ``_client_id`` to reject a corpse left in the never-purged
 ``IB_CLIENTS`` cache, so the doubles carry those too.
 
 These doubles deliberately do not use real ``asyncio.Event`` objects: the
@@ -25,6 +25,9 @@ accident of having no ``test_``-prefixed methods.
 Design Pattern: Test Double (Fake)
 Purpose: Exercise connection-loss detection without a broker (NFR32)
 """
+
+#: The live client id the sessions under test are configured with.
+LIVE_CLIENT_ID = 10
 
 
 class FlagStub:
@@ -84,7 +87,9 @@ class TestIBConnection:
         client_ready: bool = True,
         is_running: bool = True,
         is_disposed: bool = False,
+        client_id: int = LIVE_CLIENT_ID,
     ) -> None:
+        self._client_id = client_id
         self._is_ib_connected = FlagStub(socket_connected)
         self._is_client_ready = FlagStub(client_ready)
         self.is_running = is_running
@@ -111,6 +116,7 @@ class TestIBConnectionWithoutFlags:
     """
 
     def __init__(self, *, is_running: bool = True, is_disposed: bool = False) -> None:
+        self._client_id = LIVE_CLIENT_ID
         self.is_running = is_running
         self.is_disposed = is_disposed
 
@@ -126,6 +132,7 @@ class TestIBConnectionWithPlainFlags:
     """
 
     def __init__(self, *, socket_connected: bool = True, client_ready: bool = True) -> None:
+        self._client_id = LIVE_CLIENT_ID
         self._is_ib_connected = socket_connected
         self._is_client_ready = client_ready
         self.is_running = True
@@ -141,6 +148,7 @@ class TestIBConnectionWithRaisingFlags:
     """
 
     def __init__(self, error: Exception | None = None) -> None:
+        self._client_id = LIVE_CLIENT_ID
         self._error = error or RuntimeError("attribute is not readable")
         self.is_running = True
         self.is_disposed = False

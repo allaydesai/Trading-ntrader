@@ -8,11 +8,15 @@ from nautilus_trader.adapters.interactive_brokers.parsing.instruments import (
     VENUES_CASH,
     instrument_id_to_ib_contract,
 )
+from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.data import BarType
-from nautilus_trader.model.enums import AssetClass
-from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.enums import AssetClass, OrderSide
+from nautilus_trader.model.identifiers import InstrumentId, PositionId
 from nautilus_trader.model.instruments import CurrencyPair
-from nautilus_trader.model.objects import Price, Quantity
+from nautilus_trader.model.objects import Money, Price, Quantity
+from nautilus_trader.model.position import Position
+from nautilus_trader.test_kit.stubs.events import TestEventStubs
+from nautilus_trader.test_kit.stubs.execution import TestExecStubs
 
 from src.services.fx.instrument_builder import build_fx_pair, fx_instrument_id
 from src.services.fx.pair_specs import get_commission_spec, get_pair_spec
@@ -63,6 +67,37 @@ def test_id_is_ib_simplified_cash_symbology(pair):
     assert contract.secType == spec.ib.sec_type
     assert contract.exchange == spec.ib.exchange
     assert contract.localSymbol == spec.ib.local_symbol
+
+
+def _fill(instrument, side: OrderSide):
+    """A 100,000 fill of ``instrument`` charged USD 4.00."""
+    order = TestExecStubs.limit_order(
+        instrument=instrument, order_side=side, quantity=Quantity.from_int(100_000)
+    )
+    return TestEventStubs.order_filled(
+        order,
+        instrument,
+        position_id=PositionId("P-1"),
+        last_px=Price.from_str("150.000"),
+        commission=Money("4.00", USD),
+    )
+
+
+@pytest.mark.parametrize("opening", [OrderSide.BUY, OrderSide.SELL])
+def test_a_usd_commission_leaves_a_usd_base_position_whole(opening):
+    """IB bills the account; since nautilus 1.222 a plain pair loses it from its size."""
+    instrument = build_fx_pair(get_pair_spec("USDJPY"))
+    plain = CurrencyPair.from_dict(CurrencyPair.to_dict(instrument))
+    closing = OrderSide.SELL if opening == OrderSide.BUY else OrderSide.BUY
+
+    position = Position(instrument, _fill(instrument, opening))
+    assert position.quantity == Quantity.from_int(100_000)
+    position.apply(_fill(instrument, closing))
+
+    assert position.is_closed
+    assert position.adjustments == []
+    # The upstream behaviour this pair opts out of; if it goes, so can ``SpotFxPair``.
+    assert Position(plain, _fill(plain, opening)).quantity != Quantity.from_int(100_000)
 
 
 def test_bar_type_round_trips_with_mid_price():

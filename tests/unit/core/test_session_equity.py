@@ -376,7 +376,7 @@ class TestPreExistingDrawdownBehaviour:
         [([-0.10, -0.05], -0.05, -0.145), ([-0.10, 0.05], 0.0, -0.10)],
     )
     def test_a_loss_before_the_first_peak_is_not_measured(self, returns, pinned, true_from_capital):
-        analyzer = SimpleNamespace(returns=lambda: pd.Series(returns))
+        analyzer = SimpleNamespace(position_returns=lambda: pd.Series(returns))
         measured = _calculate_max_drawdown(analyzer)
         assert measured == pytest.approx(pinned, abs=1e-12), (
             "pre-existing, both sides: see deferred-work 'Deferred from: story-5.2'. "

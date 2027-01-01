@@ -29,15 +29,13 @@ from src.core.live_connection_monitor import ConnectionStatus
 logger = structlog.get_logger(__name__)
 
 
-def ib_client_cache_key(settings: IBKRSettings) -> tuple[str, int, int, bool]:
+def ib_client_cache_key(settings: IBKRSettings) -> tuple[str, int, int]:
     """The adapter's cache key for the live session's client.
 
-    ``get_cached_ib_client`` keys on ``(host, port, client_id,
-    fetch_all_open_orders)`` since nautilus 1.221 (a triple before that). The last
-    is ``False``: the data factory never passes it, and the exec client must share
-    that client's socket, so ``build_trading_node_config`` leaves it at its default.
+    ``get_cached_ib_client`` keys on ``(host, port, client_id)``. The id is the
+    configured one: the key would not follow the adapter to another id.
     """
-    return (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id, False)
+    return (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id)
 
 
 def cached_ib_client(settings: IBKRSettings) -> Any | None:
@@ -94,6 +92,18 @@ def _client_is_unusable(client: object) -> bool:
         return True
 
 
+def _is_on_the_id(client: object, client_id: int) -> bool:
+    """Whether the adapter connects under ``client_id`` (see :mod:`src.core.ib_client_id`).
+
+    Orders belong to the id that placed them, so a session on another must not trade.
+    Fail-closed like the flags above: an id that cannot be read is not the right one.
+    """
+    try:
+        return getattr(client, "_client_id", None) == client_id
+    except Exception:  # noqa: BLE001 - a hostile cache entry must not raise here
+        return False
+
+
 def read_ibkr_connection_status(settings: IBKRSettings) -> ConnectionStatus:
     """Take one reading of the live session's broker connection.
 
@@ -129,6 +139,11 @@ def read_ibkr_connection_status(settings: IBKRSettings) -> ConnectionStatus:
 
     if _client_is_unusable(client):
         return ConnectionStatus(connected=False, detail="ib client is stopped or disposed")
+
+    if not _is_on_the_id(client, settings.ibkr_live_client_id):
+        return ConnectionStatus(
+            connected=False, detail="ib client is not on its configured client id"
+        )
 
     if not _flag_is_set(client, "_is_ib_connected"):
         return ConnectionStatus(connected=False, detail="ib socket not connected")

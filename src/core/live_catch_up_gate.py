@@ -206,7 +206,9 @@ def install_catch_up_gate(strategy: Any, monitor: Any, log: Any) -> CatchUpGate:
     if base is None:
         return gate
 
-    def handle_bar(bar: Any) -> Any:
+    def handle_bar(bar: Any, historical: bool = False) -> Any:
+        if historical:  # warm-up history (nautilus 1.231): old by nature, never traded on
+            return base(bar, historical)
         gate.note_bar(bar)
         return base(bar)
 

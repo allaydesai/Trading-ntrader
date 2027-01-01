@@ -57,11 +57,16 @@ NODE_FACING_MODULES = (
     # inside strategy calls and MessageBus.publish_c respectively — exactly
     # the shape this list exists to cover.
     "src/core/live_order_path.py",
-    # 2026-09-01. Runs inside `node.build()` (the exec-client factory wrapper)
-    # and is the last thing between a real fill and the cache write that used
-    # to kill the node. It raises `AttributeError` by design when the upstream
-    # shape moves; raising is fine here, exiting never is.
-    "src/core/live_exec_avg_px.py",
+    # Nautilus 1.231 upgrade. Runs inside `node.build()` (the exec-client factory
+    # wrapper), then inside every contract lookup the node makes. It raises
+    # `AttributeError` by design when the upstream shape moves; raising is fine
+    # here, exiting never is. Added in the creating commit.
+    "src/core/ib_contract_lookup.py",
+    # Nautilus 1.231 upgrade. Same moment, once per client. Added in the creating commit.
+    "src/core/ib_client_id.py",
+    # Nautilus 1.231 upgrade. Same moment, then inside every open order IBKR reports.
+    # Added in the creating commit.
+    "src/core/live_exec_parent_order_id.py",
     # Story 3.5. Runs inline inside `MessageBus.publish_c`, the same shape as
     # `live_order_path.py` above — a raise here would re-enter Nautilus's own
     # silent `os._exit(1)`, so this scan must cover it too.
@@ -111,7 +116,7 @@ NODE_FACING_MODULES = (
     # Added in the creating commit.
     "src/core/live_stranded_orders.py",
     # Story 4.3. Runs inside `node.build()` (the exec-client factory, beside
-    # `live_exec_avg_px.py`) and then inside the adapter's position-update task
+    # `ib_contract_lookup.py`) and then inside the adapter's position-update task
     # for the whole session. Added in the creating commit.
     "src/core/live_exec_position_reports.py",
     # Nautilus 1.221 upgrade. Runs inside `node.build()` (the exec-client
@@ -121,6 +126,10 @@ NODE_FACING_MODULES = (
     # Nautilus 1.221 upgrade. Runs inside `node.build()` (the same factory), then
     # inside every contract lookup the exec client makes. Added in the creating commit.
     "src/core/live_exec_unresolved_holdings.py",
+    # Nautilus 1.231 upgrade. Installed by the node builder; the first then runs inside
+    # every position correction, the second on every fill. Added in the creating commit.
+    "src/core/live_exec_order_reuse.py",
+    "src/core/live_exec_venue_order_id.py",
     # Story 4.5. Called by the runner inside `node:connect` (before
     # `run_async()`) and inside `trading`'s per-strategy containment: its
     # refusals are a typed `ResumeRefusedError` the runner's `finally` (or the

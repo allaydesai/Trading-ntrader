@@ -9,6 +9,8 @@ from pathlib import Path
 import structlog
 from nautilus_trader.persistence.catalog.parquet import ParquetDataCatalog
 
+from src.services.bar_catalog import BarCatalog
+
 logger = structlog.get_logger(__name__)
 
 
@@ -69,7 +71,7 @@ class CatalogManager:
             )
 
         logger.info("initializing_catalog", name=name, path=str(catalog_path))
-        catalog = ParquetDataCatalog(path=str(catalog_path), fs_protocol="file")
+        catalog = BarCatalog(path=str(catalog_path), fs_protocol="file")
         self._catalogs[name] = catalog
         return catalog
 

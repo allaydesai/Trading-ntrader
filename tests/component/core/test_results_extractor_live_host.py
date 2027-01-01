@@ -293,10 +293,9 @@ class TestTheAnalyzerIsPrimed:
         assert result.min_winner == pytest.approx(398.0)
 
     def test_sibling_an_unsettled_live_portfolio_sees_none_of_the_trades(self):
-        """Measured: unprimed, the returns statistics are ``None`` and the PnL
-        statistics read a silent ``0.0`` — four trades, invisible. The two loser
-        statistics read ``None`` instead: the NETTING cache's ``positions_closed()``
-        holds no losing leg, so ``_side_stat`` reports that side as never traded."""
+        """Measured: unprimed, every statistic but one is ``None`` — four trades, invisible.
+        Expectancy keeps its stored definition, ``0.0`` over no trades. (Up to nautilus
+        1.221 most of the PnL ones read that silent ``0.0``.)"""
         session = _mixed_session()
         session.add_ib_account()
 
@@ -305,9 +304,9 @@ class TestTheAnalyzerIsPrimed:
         ).extract_results()
 
         returns_based = ("sharpe_ratio", "profit_factor", "max_drawdown")
-        pnl_based = ("expectancy", "avg_win", "avg_loss", "max_winner", "max_loser")
-        assert [getattr(result, name) for name in returns_based] == [None, None, None]
-        assert [getattr(result, name) for name in pnl_based] == [0.0, 0.0, None, 0.0, None]
+        pnl_based = ("avg_win", "avg_loss", "max_winner", "max_loser")
+        assert {getattr(result, name) for name in returns_based + pnl_based} == {None}
+        assert result.expectancy == 0.0
 
     def test_the_analyzer_reads_only_two_balance_members_from_its_account(self):
         """CANARY (D-C). If Nautilus makes ``calculate_statistics`` read any other

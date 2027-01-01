@@ -60,7 +60,12 @@ from src.core.mark_to_market import (
     fx_daily_equity,
     risk_metrics,
 )
-from src.core.metrics import fresh_analyzer, net_profit_factor, performance_stats_returns
+from src.core.metrics import (
+    fresh_analyzer,
+    net_profit_factor,
+    performance_stats_pnls,
+    performance_stats_returns,
+)
 from src.core.position_sizing import is_crypto
 from src.models.backtest_result import BacktestResult
 from src.models.position_reconciliation import SYNTHETIC_STRATEGY_IDS
@@ -92,16 +97,19 @@ class ResultsHost(Protocol):
 class _Ledger:
     """A live session's own balances, standing in for an account.
 
-    ``PortfolioAnalyzer.calculate_statistics`` reads exactly two members of its
-    account — ``starting_balances()`` and ``balances_total()`` — and this offers
-    exactly those, built from the session's realized P&L. On a finished backtest
-    that sum equals the account's own balance change to the cent (story F4).
+    ``PortfolioAnalyzer.calculate_statistics`` reads exactly three members of its
+    account — ``starting_balances()``, ``balances_total()`` and ``events`` — and this
+    offers exactly those. The balances are built from the session's realized P&L: on a
+    finished backtest that sum equals the account's own balance change to the cent
+    (story F4). There are no ``events``: the analyzer derives daily account returns
+    from them, which no result here uses.
     Not a ``CashAccount``: that refuses a negative balance, and a session that
     lost more than its capital still produces a record.
     """
 
     starting: Money
     final: Money
+    events: tuple[Any, ...] = ()
 
     @classmethod
     def over(cls, legs: Iterable[Any], starting_balance: Decimal) -> "_Ledger":
@@ -386,7 +394,7 @@ class ResultsExtractor:
 
         try:
             stats_returns = performance_stats_returns(analyzer)
-            stats_pnls = analyzer.get_performance_stats_pnls(currency=USD)
+            stats_pnls = performance_stats_pnls(analyzer, USD)
         except Exception as e:
             logger.warning(f"Could not extract advanced metrics: {e}")
             stats_returns = {}
@@ -468,7 +476,7 @@ class ResultsExtractor:
         if marked is not None:
             return _curve_points(marked.equity)
         try:
-            returns = self.engine.portfolio.analyzer.returns()
+            returns = self.engine.portfolio.analyzer.position_returns()
             if returns is not None and len(returns) > 0:
                 return _curve_points((1 + returns).cumprod() * self._starting_balance)
 
@@ -716,7 +724,7 @@ def _safe_float(value) -> float | None:
 def _calculate_max_drawdown(analyzer) -> float | None:
     """Calculate maximum drawdown from returns data."""
     try:
-        returns = analyzer.returns()
+        returns = analyzer.position_returns()
         if returns is None or len(returns) == 0:
             return None
 

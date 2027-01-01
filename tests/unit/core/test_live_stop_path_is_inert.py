@@ -116,12 +116,15 @@ STOP_PATH_MODULES = (
 #: ``tests/unit/core/test_live_stranded_orders.py`` does, with this file's
 #: constant and helper.
 #: ``src/core/live_exec_position_reports.py`` (Story 4.3) is **NOT** on it
-#: either, for ``live_exec_avg_px.py``'s reason below: build-time only (plus an
+#: either, for ``ib_contract_lookup.py``'s reason below: build-time only (plus an
 #: adapter task that sends nothing), and it calls no order or position method.
 #: ``src/core/live_exec_fill_reports.py`` (nautilus 1.221 upgrade) is **NOT** on
 #: it for the same reason: build-time, plus a startup call that returns nothing.
 #: ``src/core/live_exec_unresolved_holdings.py`` (same upgrade) is **NOT** on it
 #: either: build-time, plus a contract lookup that sends no order.
+#: ``src/core/live_exec_order_reuse.py`` and ``src/core/live_exec_venue_order_id.py``
+#: (nautilus 1.231 upgrade) are **NOT** on it either: build-time patches of a cache
+#: search and of an incoming fill, which send no order.
 #: ``src/core/live_session_resume.py`` (Story 4.5) is **NOT** on it: it runs
 #: only at startup (``node:connect`` and ``trading``), nothing in the teardown
 #: ``finally`` calls into it, and it only *reads* the cache — its refusal leaves
@@ -129,17 +132,20 @@ STOP_PATH_MODULES = (
 #: still scans it for every forbidden order method.
 
 #: ``src/core/live_bar_resubscribe.py`` and ``src/core/live_catch_up_gate.py``
-#: (Story 5.9) are **NOT** on it. The first is ``live_exec_avg_px.py``'s case
+#: (Story 5.9) are **NOT** on it. The first is ``ib_contract_lookup.py``'s case
 #: (build-time patch of one adapter method, plus a watch the heartbeat tick
 #: awaits, never the teardown ``finally``); the second is ``live_order_path.py``'s
 #: (it judges order-creating calls, it makes none). Neither calls an order or
 #: position method.
 
-#: ``src/core/live_exec_avg_px.py`` (2026-09-01) is likewise **NOT** on the list,
-#: for a simpler reason: it is build-time only. It runs once inside
-#: ``node.build()``, replaces one adapter-private dict, and is never reached
-#: again — least of all from the stop path. It calls no order or position method
-#: at all, so its membership would be inert rather than protective.
+#: ``src/core/ib_contract_lookup.py`` (nautilus 1.231 upgrade) is likewise **NOT**
+#: on the list, for a simpler reason: it runs inside ``node.build()``, replaces one
+#: adapter method that asks IBKR to describe a contract, and calls no order or
+#: position method at all. Its membership would be inert rather than protective.
+#: ``src/core/ib_client_id.py`` (same upgrade) is **NOT** on it either: it sets one
+#: number on the client inside ``node.build()``.
+#: ``src/core/live_exec_parent_order_id.py`` (same upgrade) is **NOT** on it either: it
+#: notes an order number IBKR reports, and sends no order.
 
 #: The order/position-mutating methods AC #2 forbids on the stop path. Any
 #: call whose *attribute or function name* matches one of these is a hit,

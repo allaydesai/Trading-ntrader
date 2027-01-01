@@ -54,7 +54,10 @@ END = datetime(2024, 11, 14, tzinfo=UTC)
 #: below, `extract_results(START, END).to_dict()` minus `result_id`, captured
 #: from the code as it stood at 40e8f1c. Re-pinned for nautilus_trader 1.221, whose
 #: Rust statistics sum in another order: a few figures moved in their last digit
-#: (relative 1e-15), and nothing else.
+#: (relative 1e-15), and nothing else. Re-pinned for 1.231, for the position still open at
+#: the end of this run: its return is no longer a zero dated 1970 (``sharpe_ratio``,
+#: ``volatility``, ``risk_return_ratio``), and its zero P&L no longer a loser
+#: (``avg_loss``, ``min_loser``). ``total_pnl`` moved in its last digit.
 BACKTEST_RESULT_BEFORE = {
     "total_return": 0.5940473000000001,
     "total_trades": 16,
@@ -64,27 +67,27 @@ BACKTEST_RESULT_BEFORE = {
     "largest_loss": -1608.18,
     "final_balance": 159404.73,
     "win_rate": 68.75,
-    "sharpe_ratio": 0.1598475825977981,
+    "sharpe_ratio": 224.80195846360806,
     "sortino_ratio": None,
-    "volatility": 0.04762842783555194,
+    "volatility": 0.3331970275277744,
     # Re-pinned 2026-10-13: profit_factor became dollar wins over dollar losses
     # (net of commission, ``net_profit_factor``) instead of Nautilus's price-return
     # statistic, which the research gates could not trust. Every other key is as
     # captured at 40e8f1c.
     "profit_factor": 14.539045869552334,
-    "risk_return_ratio": 0.8415917592738973,
+    "risk_return_ratio": 0.8869054995705551,
     "avg_return": 0.03715443667782561,
     "avg_win_return": 0.05803503041092514,
     "avg_loss_return": -0.008782869534993396,
-    "total_pnl": 59404.73,
+    "total_pnl": 59404.729999999996,
     "total_pnl_percentage": 59.40473000000001,
     "expectancy": 3494.3958823529415,
     "avg_win": 5799.308181818182,
-    "avg_loss": -731.2766666666668,
+    "avg_loss": -877.5320000000002,
     "max_winner": 10312.5,
     "max_loser": -1608.18,
     "min_winner": 1265.84,
-    "min_loser": 0.0,
+    "min_loser": -33.72,
     "max_drawdown": -0.01609835877183291,
     "max_drawdown_duration_days": None,
     "cagr": 0.5925249405190294,
@@ -93,10 +96,9 @@ BACKTEST_RESULT_BEFORE = {
     "total_commissions": None,
 }
 
-#: `extract_equity_curve(START, END)` over the same run, same commit. The
-#: trailing `time: 0` point is the position still open at the end of data
-#: (`ts_closed == 0`), a pre-existing quirk recorded in deferred-work, not
-#: this story's to change.
+#: `extract_equity_curve(START, END)` over the same run, same commit. Up to nautilus
+#: 1.221 a trailing `time: 0` point stood for the position still open at the end of data
+#: (`ts_closed == 0`), a quirk recorded in deferred-work; 1.231 leaves it out.
 EQUITY_CURVE_BEFORE = [
     {"time": 1700000900, "value": 102205.14},
     {"time": 1700001800, "value": 111382.91},
@@ -114,7 +116,6 @@ EQUITY_CURVE_BEFORE = [
     {"time": 1700012180, "value": 164907.46},
     {"time": 1700013080, "value": 179992.04},
     {"time": 1700013800, "value": 177094.46},
-    {"time": 0, "value": 177094.46},
 ]
 
 
@@ -267,25 +268,21 @@ class TestNettingLegs:
         # NETTING changes how legs are stored, not what they realised.
         assert live_result["final_balance"] == BACKTEST_RESULT_BEFORE["final_balance"]
 
-    def test_canary_a_netting_flip_leaves_no_closed_leg_in_the_cache(self):
-        """CANARY (code review 2026-10-07). A flip in one order makes the engine open a
-        *new* ``Position`` over the closed one with no snapshot
-        (``execution/engine.pyx:1440-1442, 1600``; ``cache.pyx:2124``), so every
-        closed leg of a flipping strategy is gone from the cache, and ``settle`` over
-        a node sees none of them. This is why a seal builds its source from ``trades``
-        (one row per ``PositionClosed``) — Stories 5.2/5.3. If this fails, Nautilus
-        started keeping flipped legs: revisit ``docs/agent/nautilus.md``."""
+    def test_a_netting_flip_keeps_its_closed_leg_as_a_snapshot(self):
+        """A flip in one order opens a *new* ``Position`` over the closed one. Up to
+        nautilus 1.221 that leg was simply gone; 1.231 snapshots it first. A seal still
+        builds its source from ``trades`` (Stories 5.2/5.3): snapshots do not survive a
+        restart."""
         engine = _netting_engine_with(_flipping_momentum())
         filled = [o for o in engine.cache.orders() if o.filled_qty.as_double() > 0]
-        legs = [*engine.cache.positions(), *engine.cache.position_snapshots()]
-        account_change = (
-            engine.cache.account_for_venue(VENUE).balance_total(USD).as_double() - STARTING_BALANCE
-        )
+        final = engine.cache.account_for_venue(VENUE).balance_total(USD).as_double()
 
         live_result, _curve = _live_path(engine)
+        open_now, snapshots = engine.cache.positions(), engine.cache.position_snapshots()
         engine.dispose()
 
         assert len(filled) > 2, "the strategy flipped"
-        assert [leg for leg in legs if leg.is_closed] == []
-        assert account_change != 0.0, "the flips realised money the cache no longer holds"
-        assert live_result["total_trades"] == 0
+        assert [leg.is_closed for leg in open_now] == [False]
+        assert all(leg.is_closed for leg in snapshots)
+        assert live_result["total_trades"] == len(snapshots) == len(filled) - 1
+        assert live_result["final_balance"] == pytest.approx(final)

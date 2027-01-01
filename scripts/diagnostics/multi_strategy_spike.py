@@ -59,7 +59,7 @@ from nautilus_trader.trading.strategy import Strategy
 from src.config import CatalogSettings, get_settings
 from src.core.fee_models import IBKRCommissionModel
 from src.core.fill_model import make_fill_model
-from src.core.metrics import fresh_analyzer, performance_stats_returns
+from src.core.metrics import fresh_analyzer, performance_stats_pnls, performance_stats_returns
 from src.core.results_extractor import ResultsExtractor, _Ledger, metrics_basis
 from src.core.strategy_factory import StrategyLoader
 from src.core.strategy_registry import StrategyRegistry
@@ -268,7 +268,7 @@ def _strategy_section(engine: BacktestEngine, strategy: Strategy, balance: int) 
             k: _jsonable(v) for k, v in performance_stats_returns(analyzer).items()
         }
         section["analyzer_pnls"] = {
-            k: _jsonable(v) for k, v in analyzer.get_performance_stats_pnls(USD).items()
+            k: _jsonable(v) for k, v in performance_stats_pnls(analyzer, USD).items()
         }
     return section
 

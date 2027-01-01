@@ -1,7 +1,8 @@
 """Performance calculation service using Nautilus Trader analytics framework."""
 
 import copy
-from collections.abc import Iterable
+import math
+from collections.abc import Iterable, Mapping
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -13,6 +14,8 @@ from nautilus_trader.analysis import (
     ReturnsAverageLoss,
     ReturnsAverageWin,
 )
+from nautilus_trader.model.identifiers import PositionId
+from nautilus_trader.model.objects import Currency, Money
 from nautilus_trader.portfolio.portfolio import Portfolio
 
 
@@ -70,23 +73,95 @@ class CalendarDayVolatility(_CalendarDayStatistic):
         return daily.std() * np.sqrt(252)
 
 
-CALENDAR_DAY_STATISTICS = (CalendarDaySharpe, CalendarDaySortino, CalendarDayVolatility)
+class TradeRiskReturn(PortfolioStatistic):
+    """Mean over standard deviation of the trades' returns, one observation per trade.
+
+    Nautilus' own up to 1.221. Later versions compound the trades that closed on one
+    day into a single observation first, so an intraday strategy's ratio would no
+    longer compare with its stored runs.
+    """
+
+    @property
+    def name(self) -> str:
+        return "Risk Return Ratio"
+
+    def calculate_from_returns(self, returns: pd.Series) -> float:
+        """The ratio, or NaN when there are too few returns or they never vary."""
+        observed = np.array([]) if returns is None else returns.dropna().to_numpy(dtype=float)
+        if observed.size < 2:
+            return float("nan")
+        mean, deviation = observed.mean(), observed.std(ddof=1)
+        # Not "deviation == 0": equal returns leave a rounding error. The bound also keeps
+        # the ratio within its database column, NUMERIC(15, 6).
+        if deviation <= abs(mean) * 1e-6:
+            return float("nan")
+        return float(mean / deviation)
 
 
-def register_calendar_day_statistics(analyzer: Any) -> None:
-    """Replace the stock risk statistics an engine registered on ``analyzer``."""
-    for statistic in CALENDAR_DAY_STATISTICS:
-        analyzer.register_statistic(statistic())
+def kept_statistics() -> list[PortfolioStatistic]:
+    """The statistics whose stored definition nautilus has since changed.
+
+    Each takes the stock one's name, so registering it replaces the stock one.
+    """
+    return [
+        CalendarDaySharpe(),
+        CalendarDaySortino(),
+        CalendarDayVolatility(),
+        TradeRiskReturn(),
+        Expectancy(),
+    ]
+
+
+def register_kept_statistics(analyzer: Any) -> None:
+    """Replace the stock statistics an engine registered on ``analyzer``."""
+    for statistic in kept_statistics():
+        analyzer.register_statistic(statistic)
 
 
 def performance_stats_returns(analyzer: Any) -> dict[str, Any]:
-    """The analyzer's return statistics, with the risk ones over calendar days.
+    """The analyzer's per-trade return statistics, with the risk ones over calendar days.
 
     Read them here, not from ``analyzer.get_performance_stats_returns()``: a live
-    node's analyzer, or a fresh one, still has the stock statistics.
+    node's analyzer, or a fresh one, still has the stock statistics, and since nautilus
+    1.225 that method measures the account's daily returns whenever the account has a
+    history. Every stored run was measured on the trades' own returns.
     """
-    register_calendar_day_statistics(analyzer)
-    return analyzer.get_performance_stats_returns()
+    register_kept_statistics(analyzer)
+    return analyzer.get_performance_stats_position_returns()
+
+
+def performance_stats_pnls(analyzer: Any, currency: Currency) -> dict[str, Any]:
+    """The analyzer's P&L statistics in ``currency``, with this project's expectancy."""
+    register_kept_statistics(analyzer)
+    return analyzer.get_performance_stats_pnls(currency=currency)
+
+
+def replace_trades(analyzer: Any, pnls: Mapping[PositionId, Money]) -> None:
+    """Make each of ``pnls`` its position's only realized P&L in that currency.
+
+    ``add_trade`` replaced by position id up to nautilus 1.221. It now appends, and the
+    portfolio also records every close itself (``record_trade``), converting a foreign
+    P&L at one rate and leaving out a commission in another currency. A recorded trade
+    wins over an added one, so both stores are cleared of the positions first.
+    """
+    stores = (
+        (analyzer._realized_pnls, analyzer._realized_pnl_timestamps),
+        (analyzer._recorded_realized_pnls, analyzer._recorded_realized_pnl_timestamps),
+    )
+    ids: dict[Any, list[str]] = {}
+    for position_id, pnl in pnls.items():
+        ids.setdefault(pnl.currency, []).append(position_id.value)
+    for currency, replaced in ids.items():
+        for store in (series for pair in stores for series in pair):
+            if currency not in store:
+                continue
+            kept = store[currency].drop(replaced, errors="ignore")
+            if kept.empty:
+                del store[currency]
+            else:
+                store[currency] = kept
+    for position_id, pnl in pnls.items():
+        analyzer.add_trade(position_id, pnl)
 
 
 def fresh_analyzer(source: PortfolioAnalyzer) -> PortfolioAnalyzer:
@@ -273,7 +348,10 @@ class WinRate(PortfolioStatistic):
 
 
 class Expectancy(PortfolioStatistic):
-    """Custom Expectancy statistic compatible with Nautilus framework."""
+    """The mean realized P&L of every trade, so trades times expectancy is the total.
+
+    Nautilus' own up to 1.221; later versions leave break-even trades out of the mean.
+    """
 
     def calculate_from_realized_pnls(self, realized_pnls: pd.Series) -> Optional[float]:
         """
@@ -288,7 +366,8 @@ class Expectancy(PortfolioStatistic):
         if realized_pnls is None or realized_pnls.empty:
             return 0.0
 
-        return float(realized_pnls.mean())
+        # Summed exactly, so the order the trades were recorded in moves no digit.
+        return math.fsum(realized_pnls) / len(realized_pnls)
 
 
 class PerformanceCalculator:
@@ -318,8 +397,7 @@ class PerformanceCalculator:
             self.analyzer.register_statistic(stat)
 
         # Custom statistics (work with both returns and realized PnLs)
-        custom_stats = [MaxDrawdown(), CalmarRatio(), WinRate(), Expectancy()]
-        custom_stats += [statistic() for statistic in CALENDAR_DAY_STATISTICS]
+        custom_stats = [MaxDrawdown(), CalmarRatio(), WinRate(), *kept_statistics()]
 
         for stat in custom_stats:
             self.analyzer.register_statistic(stat)

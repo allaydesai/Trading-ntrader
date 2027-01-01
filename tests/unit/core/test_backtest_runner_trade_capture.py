@@ -60,7 +60,7 @@ def harness():
         runner = MinimalBacktestRunner()
         engine = MagicMock()
         engine.cache.instruments.return_value = []
-        engine.portfolio.analyzer.returns.return_value = pd.Series(
+        engine.portfolio.analyzer.position_returns.return_value = pd.Series(
             [0.01], index=pd.date_range("2024-01-01", periods=1)
         )
         runner.engine = engine

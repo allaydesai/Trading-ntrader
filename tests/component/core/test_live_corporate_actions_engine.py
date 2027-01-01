@@ -6,8 +6,8 @@ never a ``TradingNode``. Each test is one of Task 1's measured shapes.
 
 **Absorbed (D-A, PO ruling A, 2026-09-28).** A forward split grows the broker's
 position in the strategy's direction. At startup Nautilus's own pass imports
-the difference into synthetic owners (measured 1.1a: ``EXTERNAL +20``,
-``INTERNAL-DIFF −10`` beside the strategy's ``+10``) and the ``reconcile``
+the difference into a synthetic owner (``EXTERNAL +10`` beside the strategy's
+``+10``) and the ``reconcile``
 phase now accepts that state, naming the change from the pre-run snapshot. At
 runtime the cycle corrects it broker-ward through ``reconcile_execution_report``
 — for an exact split the framework's own reconciliation price solves to ``0``
@@ -123,9 +123,7 @@ class TestAForwardSplitIsAbsorbedAtStartup:
         assert [e["event"] for e in logs if e["event"] == OK_EVENT] == [OK_EVENT]
 
     def test_a_split_after_an_earlier_mid_position_restart_is_absorbed(self, harness):
-        """Measured 1.1b: the 1.4A triple from a first restart, then the split.
-        The imported ``EXTERNAL`` order grows 10 -> 20 — growth, unlike 1.4S's
-        shrink, does not abort the process."""
+        """Measured 1.1b: a clean first restart across the position, then the split."""
         h = harness({NVDA.id: (10, 200.0)})
         h.seed(NVDA, 10, px="200.00")
         assert h.native() is True
@@ -200,7 +198,7 @@ class TestAForwardSplitIsAbsorbedWhileRunning:
         assert h.net(NVDA) == 20 * sign
         assert h.portfolio.net_position(NVDA.id) == 20 * sign
         _assert_the_strategys_lot_is_untouched(h, 10 * sign, "200.0")
-        synthetic = h.cache.position(PositionId(f"{NVDA.id}-INTERNAL-DIFF"))
+        synthetic = h.cache.position(PositionId(f"{NVDA.id}-EXTERNAL"))
         assert synthetic is not None and synthetic.signed_decimal_qty() == Decimal(10 * sign)
         assert Decimal(str(synthetic.avg_px_open)) == Decimal(synthetic_price)
         (record,) = _discrepancies(logs)
