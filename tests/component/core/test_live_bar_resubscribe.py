@@ -21,7 +21,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from nautilus_trader.adapters.interactive_brokers.client import InteractiveBrokersClient
+from ibapi.common import BarData
+from nautilus_trader.adapters.interactive_brokers.client import (
+    InteractiveBrokersClient,
+    market_data,
+)
 from nautilus_trader.adapters.interactive_brokers.common import IBContract
 from nautilus_trader.adapters.interactive_brokers.factories import (
     InteractiveBrokersLiveExecClientFactory as StockFactory,
@@ -74,6 +78,10 @@ CONTRACT = IBContract(
 )
 RAW_ACCOUNT = "DU0000000"
 ADAPTER_SOURCE = Path(inspect.getfile(InteractiveBrokersClient.subscribe_historical_bars))
+
+
+#: The real one: a test may stand in for the adapter's own.
+_SLEEP = asyncio.sleep
 
 
 class _Client:
@@ -138,12 +146,29 @@ class _Client:
             )
         )
 
+    def bar(self, date: int, *, bar_type: BarType = BAR_TYPE) -> None:
+        """An update of the minute starting at ``date``, as the adapter's reader takes it."""
+        update = BarData()
+        update.date = str(date)
+        update.open = update.high = update.low = update.close = 100.0
+        self.run(self.client._process_bar_data(str(bar_type), update, handle_revised_bars=False))
+
+    def turn(self) -> None:
+        """Let every task that is ready finish."""
+
+        async def _turns() -> None:
+            for _ in range(5):
+                await _SLEEP(0)
+
+        self.run(_turns())
+
     def disconnect(self) -> None:
         """What ``_handle_disconnection`` does to the bar feed."""
         self.client._last_disconnection_ns = self.client._clock.timestamp_ns()
         self.run(self.client._clear_bar_tracking_state())
 
     def close(self) -> None:
+        self.run(self.client._clear_bar_tracking_state())  # no timer outlives its loop
         self.loop.close()
 
 
@@ -770,6 +795,49 @@ class TestAFeedTheDataFarmDropped:
         ib.ib_error(10182)
         watch = BarFeedWatch(_SpyReconciler(), _node_with_ib_client(ib.client))
         return SimpleNamespace(ib=ib, now=now, tick=lambda: ib.run(watch.on_tick()))
+
+    @pytest.mark.parametrize("updates", [1, 3])
+    @pytest.mark.parametrize("outage", ["farm", "socket"])
+    def test_the_unfinished_bar_is_not_published(self, ib, monkeypatch, outage, updates):
+        """The adapter publishes the bar being built 61 s after its last update, and 1.231
+        no longer stops that clock on a farm drop: a strategy would trade on part of a
+        minute's prices. It loses track of the clock after a second update, too."""
+        published, due = [], asyncio.Event()
+        install_bar_resubscribe_watch(ib.client)
+
+        async def _publish(bar_type, **kwargs):
+            published.append(bar_type)
+
+        async def _a_minute_passes(seconds: float) -> None:
+            await due.wait()
+
+        ib.client._ib_bar_to_nautilus_bar = _publish
+        monkeypatch.setattr(market_data.asyncio, "sleep", _a_minute_passes)
+        other = BarType.from_str("AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL")
+        for bar_type in (BAR_TYPE, other):
+            ib.subscribe(bar_type)
+            for _ in range(updates):
+                ib.bar(1_798_000_000, bar_type=bar_type)
+
+        if outage == "farm":
+            ib.ib_error(10182)
+        else:
+            ib.disconnect()
+        due.set()
+        ib.turn()
+
+        assert BAR_TYPE not in published
+        assert (other in published) is (outage == "farm"), "another feed is still live"
+
+    def test_the_replay_publishes_the_whole_bar(self, ib):
+        install_bar_resubscribe_watch(ib.client)
+        ib.subscribe()
+        ib.bar(1_798_000_000)
+        ib.ib_error(10182)
+
+        ib.bar(1_798_000_000)
+
+        assert str(BAR_TYPE) in ib.client._bar_timeout_tasks
 
     def test_the_adapter_is_given_its_time_first(self, dropped):
         dropped.now[0] += FARM_RECOVERY_GRACE_SECONDS - 1

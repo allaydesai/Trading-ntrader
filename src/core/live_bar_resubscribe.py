@@ -66,6 +66,13 @@ itself, once. Sending a request restores nothing by itself: the clock stops only
 :data:`FARM_SETTLE_SECONDS` pass without another ``10182``. One that comes sooner
 leaves the clock running, and after our own request it is a lost feed: the session stops.
 
+**The bar being built when the feed drops** is incomplete, and the adapter publishes it
+61 s after an update of it, outage or not: on a ``10182`` it does not stop that timer, and
+on a disconnection it stops only those it still knows. It forgets the running one as soon
+as a second update replaces the first, and the last-bar memory above would let that one
+publish. So every timer is noted here, and the feed's are stopped. The replay brings the
+whole bar.
+
 **One request per feed.** The adapter's farm recovery asks for every feed again on the
 same socket and leaves the old requests streaming, against IBKR's limit. So the wrapper
 cancels the request it replaces while a farm outage is outstanding.
@@ -97,6 +104,7 @@ __all__ = [
     "ERROR_HANDLER_ATTRIBUTE",
     "FARM_RECOVERY_GRACE_SECONDS",
     "FARM_SETTLE_SECONDS",
+    "TIMER_ATTRIBUTE",
     "BarFeedWatch",
     "install_bar_resubscribe_watch",
     "watched_reconciler",
@@ -141,6 +149,13 @@ CLEAR_TRACKING_ATTRIBUTE = "_clear_bar_tracking_state"
 
 #: The stock method behind it, kept for the same reason.
 _STOCK_CLEAR_ATTRIBUTE = "_ntrader_stock_clear_bar_tracking_state"
+
+#: The adapter's method that starts the timer publishing the bar being built.
+TIMER_ATTRIBUTE = "_schedule_bar_completion_timeout"
+
+#: The stock method behind it, and every timer it started, by subscription name.
+_STOCK_TIMER_ATTRIBUTE = "_ntrader_stock_schedule_bar_completion_timeout"
+_TIMERS_ATTRIBUTE = "_ntrader_bar_feed_timers"
 
 #: Bar subscriptions a data farm dropped, by name, as :class:`_FarmDrop`.
 _FARM_DROPPED_ATTRIBUTE = "_ntrader_bar_feed_farm_dropped"
@@ -202,8 +217,9 @@ def install_bar_resubscribe_watch(client: Any) -> None:
 
     Raises:
         AttributeError: If the client has no ``subscribe_historical_bars``,
-            ``_handle_subscription_error`` or ``_clear_bar_tracking_state`` — the
-            upstream shape this targets has moved. Loud at build time on purpose.
+            ``_handle_subscription_error``, ``_clear_bar_tracking_state`` or
+            ``_schedule_bar_completion_timeout`` — the upstream shape this targets has
+            moved. Loud at build time on purpose.
     """
     stock = getattr(client, _STOCK_ATTRIBUTE, None) or getattr(client, METHOD_ATTRIBUTE)
     failures: list[tuple[str, str]] = getattr(client, FAILURES_ATTRIBUTE, [])
@@ -246,6 +262,7 @@ def install_bar_resubscribe_watch(client: Any) -> None:
     setattr(client, _FARM_DROPPED_ATTRIBUTE, dropped)
     setattr(client, METHOD_ATTRIBUTE, subscribe_historical_bars)
     _install_refusal_watch(client, failures, reissued, dropped)
+    _install_timer_memory(client)
     _install_last_bar_memory(client)
     _install_realtime_watch(client)
 
@@ -304,6 +321,8 @@ def _install_last_bar_memory(client: Any) -> None:
 
     async def clear_bar_tracking_state() -> None:
         seen = dict(client._bar_type_to_last_bar)
+        for name in seen:
+            _stop_timers(client, name)
         await stock()
         for name, bar in seen.items():
             client._bar_type_to_last_bar.setdefault(name, bar)
@@ -330,6 +349,7 @@ def _install_refusal_watch(
         )
         if error_code == _FARM_DROPPED_CODE and _is_bar_subscription(client, subscription):
             refused = _note_farm_drop(dropped, str(subscription.name))
+            _stop_timers(client, str(subscription.name))
         if subscription is not None and req_id in reissued and refused:
             bar_type = str(subscription.name)
             failures.append((bar_type, f"IB error {error_code}"))
@@ -367,6 +387,29 @@ def _note_farm_drop(dropped: dict[str, _FarmDrop], name: str) -> bool:
         return True
     drop.reissued_at = None  # the adapter's request was refused: the clock runs on
     return False
+
+
+def _install_timer_memory(client: Any) -> None:
+    """Note every timer the adapter starts to publish a bar, until it has run."""
+    stock = getattr(client, _STOCK_TIMER_ATTRIBUTE, None) or getattr(client, TIMER_ATTRIBUTE)
+    timers: dict[str, set[Any]] = getattr(client, _TIMERS_ATTRIBUTE, {})
+
+    async def schedule_bar_completion_timeout(bar_type_str: str, bar: Any) -> None:
+        await stock(bar_type_str, bar)
+        timer = client._bar_timeout_tasks[bar_type_str]
+        running = timers.setdefault(bar_type_str, set())
+        running.add(timer)
+        timer.add_done_callback(running.discard)
+
+    setattr(client, _STOCK_TIMER_ATTRIBUTE, stock)
+    setattr(client, _TIMERS_ATTRIBUTE, timers)
+    setattr(client, TIMER_ATTRIBUTE, schedule_bar_completion_timeout)
+
+
+def _stop_timers(client: Any, name: str) -> None:
+    """Keep the feed's unfinished bar from being published (5-second feeds have none)."""
+    for timer in getattr(client, _TIMERS_ATTRIBUTE).get(name, ()):
+        timer.cancel()
 
 
 async def _recover_overdue_feeds(client: Any) -> None:

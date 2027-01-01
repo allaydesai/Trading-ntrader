@@ -106,6 +106,7 @@ def _exec_client() -> SimpleNamespace:
             subscribe_historical_bars=None,
             _handle_subscription_error=None,
             _clear_bar_tracking_state=None,
+            _schedule_bar_completion_timeout=None,
             get_contract_details=None,
             _client_id_reuse_limit=None,
             process_open_order=None,

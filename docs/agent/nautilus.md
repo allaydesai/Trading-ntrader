@@ -1033,6 +1033,9 @@ logged and swallowed, and a refusal from IB is logged as "Unknown subscription e
   different IBKR request, are watched too.
 - **Old requests are cancelled.** On a farm's "OK" the adapter asks for every feed again on the same
   socket and leaves the old requests streaming, against IBKR's limit; the wrapper cancels them.
+- **The bar being built is held back.** The adapter publishes it 61 s after an update, outage or not,
+  and loses track of that timer after a second update. On a `10182` or a disconnection the watch stops
+  every timer of the feed, so no strategy trades on part of a minute; the replay brings the whole bar.
 
 **Fill reports at startup stay off** (`src/core/live_exec_fill_reports.py`, same factory). 1.221's
 `generate_fill_reports` calls `reqExecutions`, and the adapter also feeds every returned execution

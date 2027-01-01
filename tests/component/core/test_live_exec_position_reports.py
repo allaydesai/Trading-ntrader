@@ -81,6 +81,7 @@ def _stand_in() -> SimpleNamespace:
             subscribe_historical_bars=None,
             _handle_subscription_error=None,
             _clear_bar_tracking_state=None,
+            _schedule_bar_completion_timeout=None,
             get_contract_details=None,
             _client_id_reuse_limit=3,
             process_open_order=None,
