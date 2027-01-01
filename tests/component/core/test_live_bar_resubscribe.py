@@ -822,6 +822,19 @@ class TestAFeedTheDataFarmDropped:
         assert getattr(dropped.ib.client, FAILURES_ATTRIBUTE) == []
         assert len(dropped.ib.requests) == 2, "its own grace has only begun"
 
+    def test_a_settled_outage_stays_over_when_the_feed_is_asked_for_again(self, dropped):
+        """The farm's OK can repeat the request before a tick has cleared the outage."""
+        ib = dropped.ib
+        dropped.now[0] += FARM_RECOVERY_GRACE_SECONDS
+        dropped.tick()
+        dropped.now[0] += FARM_SETTLE_SECONDS
+        ib.run(ib.client._resubscribe_after_farm_recovery())
+
+        ib.ib_error(10182)
+        dropped.tick()
+
+        assert getattr(ib.client, FAILURES_ATTRIBUTE) == [], "a new outage, with its own grace"
+
     def test_only_the_dropped_feed_is_asked_for_again(self, dropped):
         ib = dropped.ib
         ib.subscribe(OTHER)

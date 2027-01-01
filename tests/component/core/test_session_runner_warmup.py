@@ -166,7 +166,11 @@ def _runner(node: TestLiveNode, spec: SessionSpec) -> runner_module.LiveSessionR
 class _History:
     """The fake base ``request_bars``, answering per strategy class name."""
 
-    def __init__(self, answer_after: dict[str, float | None]) -> None:
+    def __init__(
+        self, answer_after: dict[str, float | None], *, raising: set[str] | None = None
+    ) -> None:
+        #: Strategies whose ``handle_bar`` raises on the history before the answer.
+        self.raising = raising or set()
         #: Seconds until the answer; ``None`` never answers (story F2).
         self.answer_after = answer_after
         self.subscribed: list[str] = []
@@ -182,10 +186,17 @@ class _History:
             def request_bars(bar_type, start, *, callback=None):
                 # The runner's own loop — set, but not running: `_phase_trading`
                 # is synchronous and only runs it inside the warm-up wait.
+                if name in self.raising:
+                    asyncio.get_event_loop().call_later(0, strategy.handle_bar, None, True)
                 if delay is not None:
                     asyncio.get_event_loop().call_later(delay, callback, "request-1")
                 return "request-1"
 
+            def raise_on_history(bar, historical=False):
+                raise RuntimeError("indicator raised")
+
+            if name in self.raising:
+                strategy.handle_bar = raise_on_history
             strategy.request_bars = request_bars
             strategy.on_history_loaded = lambda request_id: self.subscribed.append(name)
             return strategy
@@ -342,6 +353,26 @@ class TestAWarmupThatNeverArrivesIsContained:
         assert [f.spec_strategy_id for f in runner.contained_failures] == ["sma_crossover"]
         assert runner.trader_started, "the sibling should still have started the session"
         assert history.subscribed == ["SMAMomentum"], "the silent strategy must never subscribe"
+
+    def test_a_strategy_that_failed_on_its_history_is_not_started(
+        self, registered_accounts, monkeypatch
+    ):
+        """The guard contains the raise, and the history's answer still arrives."""
+        settings = _settings()
+        registered_accounts(settings)
+        history = _History({"SMACrossover": 0.05, "SMAMomentum": 0.05}, raising={"SMACrossover"})
+        history.install(monkeypatch)
+        node = TestLiveNode(run_seconds=RUN_SECONDS)
+        _start_issues_a_history_request(node)
+        runner = _runner(node, _spec("sma_crossover", "momentum"))
+
+        with capture_logs() as logs:
+            runner.run()
+
+        started = [e for e in logs if e["event"] == "session.started"]
+        assert [e["strategies"] for e in started] == [["momentum"]]
+        assert history.subscribed == ["SMAMomentum"]
+        assert [f.spec_strategy_id for f in runner.contained_failures] == ["sma_crossover"]
 
     def test_the_contained_strategy_is_faulted(self, registered_accounts, monkeypatch):
         settings = _settings()

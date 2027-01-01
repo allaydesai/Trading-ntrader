@@ -24,6 +24,7 @@ Measured against ``nautilus-trader 1.220.0``, and again on 1.231.0
 import inspect
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 import structlog
@@ -46,6 +47,8 @@ from structlog.testing import capture_logs
 from src.core.live_session_warmup import (
     _REQUEST_BARS_PARAMETERS,
     COMPLETED_EVENT,
+    FAILED_EVENT,
+    WarmupFailedError,
     WarmupWatch,
 )
 from src.core.live_strategy_guard import FAILED_EVENT as GUARD_FAILED_STRATEGY_EVENT
@@ -490,6 +493,45 @@ class TestTheWatchedStartIsWarmBeforeTheFirstBar:
         assert timeline[0][1] == "warning"
         assert timeline[0][2]["indicators_initialized"] is False
         assert len(timeline[0][2]["not_initialized"]) == 2
+
+
+class TestAnIndicatorThatRaisesOnHistoryFailsTheStart:
+    """Since nautilus 1.231 history reaches ``handle_bar``, where the strategy guard
+    catches the raise. The answer itself still arrives, so it must not read as warm."""
+
+    async def test_the_strategy_neither_subscribes_nor_counts_as_started(self):
+        timeline: list = []
+        log = _TimelineLog(timeline)
+        guard = StrategyGuard(log=log, time_source=lambda: T0_DT)
+        watch = WarmupWatch(log=log, deadline_seconds=75.0, guard=guard)
+        strategy = _crossover()
+        strategy.subscribe_bars = lambda *args, **kwargs: timeline.append(("subscribe_bars",))
+        strategy.fast_sma = _RaisingIndicator()
+        strategy.fast_sma.period = FAST  # the warm-up window reads it
+        guard.wrap(strategy, spec_strategy_id="spec")
+        harness = _Harness(strategy, history=_history(FLAT), watch=watch)
+
+        harness.start()
+
+        assert [entry[0] for entry in timeline] == [GUARD_FAILED_STRATEGY_EVENT, FAILED_EVENT]
+        assert timeline[1][2]["reason"] == "handler_raised"
+        with pytest.raises(WarmupFailedError, match="history"):
+            await watch.settle("spec")
+
+    async def test_another_strategys_failure_does_not_count(self):
+        timeline: list = []
+        other = SimpleNamespace(spec_strategy_id="other")
+        watch = WarmupWatch(
+            log=_TimelineLog(timeline),
+            deadline_seconds=75.0,
+            guard=SimpleNamespace(failures=(other,)),
+        )
+        harness = _Harness(_crossover(), history=_history(FLAT), watch=watch)
+
+        harness.start()
+
+        assert await watch.settle("spec") is True
+        assert [entry[0] for entry in timeline] == [COMPLETED_EVENT]
 
 
 class TestTheWrapperBindsTheRealRequestBars:

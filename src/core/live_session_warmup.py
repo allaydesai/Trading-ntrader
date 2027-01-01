@@ -41,7 +41,9 @@ exception handler — with ``graceful_shutdown_on_exception=True`` — stops the
 whole node. The wrapper contains a raise from the **strategy's own callback**.
 A registered indicator raising on a historical bar is the strategy guard's to
 contain: since nautilus 1.231 history arrives through ``handle_bar``, which it wraps
-(up to 1.221 it came through ``handle_bars``, outside every boundary).
+(up to 1.221 it came through ``handle_bars``, outside every boundary). The guard swallows
+the raise and the history's answer still arrives, so the watch asks the guard first: a
+strategy that failed on its history never subscribes and never counts as started.
 
 **The history/live seam** (Story 4.5, D-F — PO ruling B). A strategy joins the
 bar stream only in its history callback, so a bar the history already held and
@@ -180,6 +182,8 @@ class WarmupWatch:
             waiting — the runner re-observes the broker connection here, so a
             strategy already live is withheld on a disconnect (NFR10) while a
             later one warms. Must not raise.
+        guard: The session's ``StrategyGuard``, whose ``failures`` are read. A strategy
+            among them when its history is answered has failed its warm-up.
         clock: Monotonic seconds; injected so a test never waits 75 s.
         sleeper: How :meth:`settle` waits between polls.
         poll_seconds: See :data:`WARMUP_POLL_SECONDS`.
@@ -192,6 +196,7 @@ class WarmupWatch:
         deadline_seconds: float,
         stop_requested: Callable[[], bool] = lambda: False,
         on_poll: Callable[[], None] | None = None,
+        guard: Any = None,
         clock: Callable[[], float] = time.monotonic,
         sleeper: Callable[[float], Awaitable[None]] = asyncio.sleep,
         poll_seconds: float = WARMUP_POLL_SECONDS,
@@ -200,6 +205,7 @@ class WarmupWatch:
         self._deadline_seconds = deadline_seconds
         self._stop_requested = stop_requested
         self._on_poll = on_poll
+        self._guard = guard
         self._clock = clock
         self._sleeper = sleeper
         self._poll_seconds = poll_seconds
@@ -239,7 +245,13 @@ class WarmupWatch:
             )
             requests.append(request)
             bound["callback"] = _wrap_callback(
-                self._log, self._clock, strategy, request, bound.get("callback"), seam
+                self._log,
+                self._clock,
+                strategy,
+                request,
+                bound.get("callback"),
+                seam,
+                guard=self._guard,
             )
             try:
                 return base(**bound)
@@ -276,7 +288,7 @@ class WarmupWatch:
 
         Raises:
             WarmupFailedError: A request passed the deadline unanswered, or the
-                strategy's own history callback raised.
+                strategy raised on a history bar or in its own history callback.
         """
         stopping = stop_requested or self._stop_requested
         requests = self._requests.get(spec_strategy_id, [])
@@ -287,7 +299,7 @@ class WarmupWatch:
                 return True
             while True:
                 if any(r.state == "failed" for r in requests):
-                    raise _failure(spec_strategy_id, "its history callback raised", deadline)
+                    raise _failure(spec_strategy_id, "it raised on its history", deadline)
                 if all(r.state == "completed" for r in requests):
                     return True
                 if stopping():
@@ -333,6 +345,7 @@ def _wrap_callback(
     request: _Request,
     inner: Any,
     seam: _Seam | None = None,
+    guard: Any = None,
 ) -> Callable[[Any], None]:
     """The callback Nautilus calls once the history has fed the indicators.
 
@@ -360,6 +373,10 @@ def _wrap_callback(
                     {"strategy_id": request.spec_strategy_id, "bar_type": request.bar_type},
                 )
                 return
+            contained = getattr(guard, "failures", ())
+            if any(f.spec_strategy_id == request.spec_strategy_id for f in contained):
+                _fail(log, request, reason="handler_raised")
+                return
             _log_completed(log, clock, strategy, request)
             request.state = "completed"
             if seam is not None:
@@ -369,20 +386,16 @@ def _wrap_callback(
         except (KeyboardInterrupt, asyncio.CancelledError):
             raise
         except BaseException as exc:  # noqa: BLE001 - F6: never into the response queue
-            request.state = "failed"
-            _emit(
-                log,
-                "error",
-                FAILED_EVENT,
-                {
-                    "strategy_id": request.spec_strategy_id,
-                    "bar_type": request.bar_type,
-                    "reason": "callback_raised",
-                    "error_type": type(exc).__name__,
-                },
-            )
+            _fail(log, request, reason="callback_raised", error_type=type(exc).__name__)
 
     return callback
+
+
+def _fail(log: Any, request: _Request, **why: str) -> None:
+    """Mark the request failed, for ``settle`` to raise on, and say why."""
+    request.state = "failed"
+    fields = {"strategy_id": request.spec_strategy_id, "bar_type": request.bar_type}
+    _emit(log, "error", FAILED_EVENT, {**fields, **why})
 
 
 def _log_completed(log: Any, clock: Callable[[], float], strategy: Any, request: _Request) -> None:

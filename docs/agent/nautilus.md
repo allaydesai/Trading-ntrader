@@ -361,6 +361,8 @@ facts (`nautilus-trader 1.220.0`, still holding on 1.231.0) that bite:
    (missing contract, empty or timed-out history, a same-second duplicate). The
    runner's `WarmupWatch` (`src/core/live_session_warmup.py`) bounds that wait and
    contains the strategy (`warmup.failed`) instead of leaving it silent.
+   A strategy that raised on a history bar is contained by the guard, and the answer still
+   arrives; the watch then fails its warm-up too, so it never counts as started.
 5. **Ask in whole days for `>= 1 minute` bars.** The adapter sends a sub-day span as
    seconds, and a seconds window ending pre-open returns nothing — see
    `src/core/strategy_warmup.py`.

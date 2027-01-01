@@ -258,8 +258,12 @@ def _cancel_if_streaming(client: Any, subscription: Any) -> None:
 
 def _note_reissue(client: Any, name: str, req_id: int) -> None:
     getattr(client, _REISSUED_ATTRIBUTE).add(req_id)
-    if (drop := getattr(client, _FARM_DROPPED_ATTRIBUTE).get(name)) is not None:
-        drop.reissued_at = time.monotonic()
+    dropped, now = getattr(client, _FARM_DROPPED_ATTRIBUTE), time.monotonic()
+    if (drop := dropped.get(name)) is not None:
+        if drop.is_restored(now):
+            del dropped[name]  # over already: another request does not reopen it
+        else:
+            drop.reissued_at = now
     logger.info(RESUBSCRIBED_EVENT, bar_type=name)
 
 
