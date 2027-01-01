@@ -548,6 +548,7 @@ class TestWiring:
             live_node_builder, "install_contract_lookup_deadline", lambda client: None
         )
         monkeypatch.setattr(live_node_builder, "install_fixed_client_id", lambda client: None)
+        monkeypatch.setattr(live_node_builder, "install_parent_order_id", lambda *args: None)
         monkeypatch.setattr(live_node_builder, "install_bar_resubscribe_watch", installed.append)
 
         built = live_node_builder.InteractiveBrokersLiveExecClientFactory.create(
@@ -877,6 +878,63 @@ class TestAFeedTheDataFarmDropped:
         ib.ib_error(10182, bar_type=FIVE_SECONDS)
         with pytest.raises(BarFeedLostError, match="5-SECOND"):
             ib.run(watch.on_tick())
+
+    @pytest.fixture
+    def five_seconds(self, ib, monkeypatch):
+        now = [1000.0]
+        monkeypatch.setattr(live_bar_resubscribe.time, "monotonic", lambda: now[0])
+        install_bar_resubscribe_watch(ib.client)
+        ib.client._is_client_ready.set()
+        ib.subscribe_five_seconds()
+        watch = BarFeedWatch(_SpyReconciler(), _node_with_ib_client(ib.client))
+        return SimpleNamespace(ib=ib, now=now, tick=lambda: ib.run(watch.on_tick()))
+
+    def test_the_farms_ok_restores_five_second_bars(self, five_seconds):
+        """The adapter repeats the request itself, past any wrapper but the socket's."""
+        ib = five_seconds.ib
+        ib.ib_error(10182, bar_type=FIVE_SECONDS)
+
+        with capture_logs() as logs:
+            ib.run(ib.client._resubscribe_after_farm_recovery())
+        five_seconds.now[0] += FARM_RECOVERY_GRACE_SECONDS
+        five_seconds.tick()
+
+        assert (len(ib.realtime), len(ib.cancelled)) == (2, 1), "a healthy feed is left alone"
+        assert len(_events(logs, RESUBSCRIBED_EVENT)) == 1
+
+    def test_a_refusal_after_the_farms_ok_stops_the_session(self, five_seconds):
+        ib = five_seconds.ib
+        ib.ib_error(10182, bar_type=FIVE_SECONDS)
+        ib.run(ib.client._resubscribe_after_farm_recovery())
+
+        ib.ib_error(300, "Can't find EId", bar_type=FIVE_SECONDS)
+        five_seconds.tick()
+        ib.ib_error(420, bar_type=FIVE_SECONDS)
+
+        with pytest.raises(BarFeedLostError, match="420"):
+            five_seconds.tick()
+
+    def test_a_failed_repeat_of_five_second_bars_stops_the_session(self, five_seconds):
+        ib = five_seconds.ib
+
+        def _refuse(*args):
+            raise OSError("socket")
+
+        ib.realtime = SimpleNamespace(append=_refuse)
+        ib.ib_error(10182, bar_type=FIVE_SECONDS)
+        ib.run(ib.client._resubscribe_after_farm_recovery())
+
+        with pytest.raises(BarFeedLostError, match="OSError"):
+            five_seconds.tick()
+
+    def test_the_first_request_for_five_second_bars_is_no_resubscribe(self, ib):
+        install_bar_resubscribe_watch(ib.client)
+
+        with capture_logs() as logs:
+            ib.subscribe_five_seconds()
+
+        assert (len(ib.realtime), ib.cancelled) == (1, [])
+        assert _events(logs, RESUBSCRIBED_EVENT) == []
 
     def test_the_grace_outlasts_a_farm_restart(self):
         assert FARM_RECOVERY_GRACE_SECONDS >= 300

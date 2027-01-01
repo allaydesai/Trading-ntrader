@@ -9,6 +9,7 @@ import asyncio
 from decimal import Decimal
 from types import MethodType, SimpleNamespace
 
+import msgspec
 import pytest
 from ibapi.execution import Execution
 from ibapi.order import Order as IBOrder
@@ -20,6 +21,7 @@ from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.events import OrderFilled
 from nautilus_trader.model.identifiers import ClientOrderId, VenueOrderId
 from nautilus_trader.model.objects import Quantity
+from nautilus_trader.serialization.serializer import MsgSpecSerializer
 from nautilus_trader.test_kit.stubs.events import TestEventStubs
 from nautilus_trader.test_kit.stubs.execution import TestExecStubs
 
@@ -74,6 +76,12 @@ class _Session:
         self.harness.engine._handle_event(
             TestEventStubs.order_submitted(self.order, account_id=ACCOUNT)
         )
+
+    def restore(self, events: list) -> None:
+        """Bring the cached order to where ``events`` left it, without the patch's help."""
+        for event in events[len(self.order.events) :]:
+            self.order.apply(event)
+        self.harness.cache.update_order(self.order)
 
     def _drain(self) -> None:
         self.harness.loop.run_until_complete(asyncio.sleep(0.01))
@@ -195,6 +203,22 @@ class TestThePatch:
 
         assert live.order.status_string() == "PARTIALLY_FILLED"
         assert live.harness.open_positions() == {str(STRATEGY): Decimal(10)}
+
+    def test_it_still_does_after_a_restart_between_two_fills(self, session):
+        """The order comes back from Redis as its events, encoded and decoded."""
+        live = session()
+        live.open_order(perm_id=0)
+        live.execution("E-1", 10)
+        serializer = MsgSpecSerializer(encoding=msgspec.msgpack, timestamps_as_str=True)
+        events = [serializer.deserialize(serializer.serialize(e)) for e in live.order.events]
+
+        restarted = session()
+        restarted.restore(events)
+        restarted.execution("E-2", 12, perm_id=PERM_ID + 1)
+        assert restarted.order.filled_qty == Quantity.from_int(10)
+
+        restarted.execution("E-3", 12)
+        assert restarted.order.status_string() == "FILLED"
 
     def test_a_fill_under_someone_elses_permanent_id_stays_refused(self, session):
         """Only the temporary id gives way; two permanent ids are two orders."""

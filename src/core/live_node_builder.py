@@ -65,6 +65,7 @@ from src.core.live_bar_resubscribe import install_bar_resubscribe_watch
 from src.core.live_cache import check_redis_reachable
 from src.core.live_exec_fill_reports import install_fill_report_suppression
 from src.core.live_exec_order_reuse import install_no_order_reuse
+from src.core.live_exec_parent_order_id import install_parent_order_id
 from src.core.live_exec_position_reports import install_position_report_suppression
 from src.core.live_exec_unresolved_holdings import install_unresolved_holding_tolerance
 from src.core.live_exec_venue_order_id import install_fill_order_id
@@ -712,6 +713,9 @@ class InteractiveBrokersLiveExecClientFactory(_StockIBExecClientFactory):
         # Nautilus 1.231: repeated "client id in use" answers would move the session to
         # a neighbouring id, which cannot manage its orders.
         install_fixed_client_id(client._client)
+        # Nautilus 1.231: after a restart a moved stop would be sent without its entry,
+        # the link that cancels it when the other exit fills.
+        install_parent_order_id(client._client, kwargs["cache"])
         # Nautilus 1.231: an unknown contract is "not found" in seconds again.
         install_contract_lookup_deadline(client._client)
         # Nautilus 1.221: one holding IBKR cannot describe fails its whole

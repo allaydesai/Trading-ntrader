@@ -106,6 +106,8 @@ def _exec_client() -> SimpleNamespace:
             _clear_bar_tracking_state=None,
             get_contract_details=None,
             _client_id_reuse_limit=None,
+            process_open_order=None,
+            _eclient=SimpleNamespace(reqRealTimeBars=None),
         ),
     )
 

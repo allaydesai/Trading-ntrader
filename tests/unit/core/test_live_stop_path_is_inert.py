@@ -144,6 +144,8 @@ STOP_PATH_MODULES = (
 #: position method at all. Its membership would be inert rather than protective.
 #: ``src/core/ib_client_id.py`` (same upgrade) is **NOT** on it either: it sets one
 #: number on the client inside ``node.build()``.
+#: ``src/core/live_exec_parent_order_id.py`` (same upgrade) is **NOT** on it either: it
+#: notes an order number IBKR reports, and sends no order.
 
 #: The order/position-mutating methods AC #2 forbids on the stop path. Any
 #: call whose *attribute or function name* matches one of these is a hit,

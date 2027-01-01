@@ -32,6 +32,7 @@ from src.core.metrics import (
     CalendarDaySortino,
     CalendarDayVolatility,
     PerformanceCalculator,
+    TradeRiskReturn,
     fresh_analyzer,
     performance_stats_pnls,
     performance_stats_returns,
@@ -457,6 +458,11 @@ class TestTradeStatistics:
         stats = performance_stats_returns(analyzer)
 
         assert stats["Risk Return Ratio"] == pytest.approx(0.26726124191242434)
+
+    @pytest.mark.parametrize("returns", [[], [0.1], [0.1, 0.1, 0.1], [0.0, 0.0]])
+    def test_returns_that_never_vary_have_no_ratio(self, returns):
+        """Three times 0.1 deviates by 1.7e-17, a ratio no database column holds."""
+        assert np.isnan(TradeRiskReturn().calculate_from_returns(create_returns_series(returns)))
 
     def test_expectancy_is_the_mean_over_every_trade(self, analyzer):
         """Trades times expectancy is the total P&L; the break-even one counts."""

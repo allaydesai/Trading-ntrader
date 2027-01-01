@@ -92,12 +92,16 @@ def _client_is_unusable(client: object) -> bool:
         return True
 
 
-def _is_on_another_id(client: object) -> bool:
-    """Whether the adapter left the configured client id (see :mod:`src.core.ib_client_id`).
+def _is_on_the_id(client: object, client_id: int) -> bool:
+    """Whether the adapter connects under ``client_id`` (see :mod:`src.core.ib_client_id`).
 
-    Orders belong to the id that placed them, so such a session must not trade.
+    Orders belong to the id that placed them, so a session on another must not trade.
+    Fail-closed like the flags above: an id that cannot be read is not the right one.
     """
-    return getattr(client, "_client_id", None) != getattr(client, "_configured_client_id", None)
+    try:
+        return getattr(client, "_client_id", None) == client_id
+    except Exception:  # noqa: BLE001 - a hostile cache entry must not raise here
+        return False
 
 
 def read_ibkr_connection_status(settings: IBKRSettings) -> ConnectionStatus:
@@ -136,8 +140,10 @@ def read_ibkr_connection_status(settings: IBKRSettings) -> ConnectionStatus:
     if _client_is_unusable(client):
         return ConnectionStatus(connected=False, detail="ib client is stopped or disposed")
 
-    if _is_on_another_id(client):
-        return ConnectionStatus(connected=False, detail="ib client moved to another client id")
+    if not _is_on_the_id(client, settings.ibkr_live_client_id):
+        return ConnectionStatus(
+            connected=False, detail="ib client is not on its configured client id"
+        )
 
     if not _flag_is_set(client, "_is_ib_connected"):
         return ConnectionStatus(connected=False, detail="ib socket not connected")

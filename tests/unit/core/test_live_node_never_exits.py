@@ -64,6 +64,9 @@ NODE_FACING_MODULES = (
     "src/core/ib_contract_lookup.py",
     # Nautilus 1.231 upgrade. Same moment, once per client. Added in the creating commit.
     "src/core/ib_client_id.py",
+    # Nautilus 1.231 upgrade. Same moment, then inside every open order IBKR reports.
+    # Added in the creating commit.
+    "src/core/live_exec_parent_order_id.py",
     # Story 3.5. Runs inline inside `MessageBus.publish_c`, the same shape as
     # `live_order_path.py` above — a raise here would re-enter Nautilus's own
     # silent `os._exit(1)`, so this scan must cover it too.

@@ -1732,6 +1732,7 @@ class TestImportPurity:
         "src.core.live_exec_unresolved_holdings",
         # Nautilus 1.231 upgrade. Same importer, same moment. Added in the creating commit.
         "src.core.live_exec_order_reuse",
+        "src.core.live_exec_parent_order_id",
         "src.core.live_exec_venue_order_id",
         # Story 4.5. Imported by the runner (`node:connect` and `trading`): it
         # reads the cache and the reconciliation proof in domain values — no

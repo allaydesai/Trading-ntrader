@@ -69,6 +69,10 @@ leaves the clock running, and after our own request it is a lost feed: the sessi
 **One request per feed.** The adapter's farm recovery asks for every feed again on the
 same socket and leaves the old requests streaming, against IBKR's limit. So the wrapper
 cancels the request it replaces while a farm outage is outstanding.
+
+**5-second bars** are another IBKR request (``reqRealTimeBars``), which the adapter repeats
+under the same request id. It is wrapped on the socket client in the same way: the first
+call for an id is the subscription, every later one a resubscribe.
 """
 
 import time
@@ -141,6 +145,12 @@ _STOCK_CLEAR_ATTRIBUTE = "_ntrader_stock_clear_bar_tracking_state"
 #: Bar subscriptions a data farm dropped, by name, as :class:`_FarmDrop`.
 _FARM_DROPPED_ATTRIBUTE = "_ntrader_bar_feed_farm_dropped"
 
+#: The stock 5-second request, and the request ids it was already called with.
+_STOCK_REALTIME_ATTRIBUTE = "_ntrader_stock_req_real_time_bars"
+
+#: "Can't find EId": IB's answer to the cancel of a request it already dropped.
+_NOTHING_TO_CANCEL_CODE = 300
+
 #: "Failed to request live updates (disconnected)": the data farm dropped the feed.
 _FARM_DROPPED_CODE = 10182
 
@@ -154,6 +164,9 @@ FARM_SETTLE_SECONDS = 60.0
 
 #: Codes the adapter answers itself: retried, or (10182) resubscribed on farm "OK".
 _ADAPTER_ANSWERED_CODES = frozenset({10189, 366, 102, _FARM_DROPPED_CODE})
+
+#: Codes on a re-issued request that do not mean the feed was refused.
+_NO_REFUSAL_CODES = _ADAPTER_ANSWERED_CODES | {_NOTHING_TO_CANCEL_CODE}
 
 logger = structlog.get_logger(__name__)
 
@@ -216,30 +229,66 @@ def install_bar_resubscribe_watch(client: Any) -> None:
             await stock(**call)
             return
         try:
-            if client._data_farm_degraded_since_ns is not None:
-                subscription.cancel()  # the same socket: the old request may still stream
+            _cancel_if_streaming(client, subscription)
             await stock(**call)
             # Looked up again: the adapter replaced it under a new request id.
             req_id = client._subscriptions.get(name=str(bar_type)).req_id
-            reissued.add(req_id)
-            if (drop := dropped.get(str(bar_type))) is not None:
-                drop.reissued_at = time.monotonic()
             client._subscription_start_times[req_id] = params["first_start_ns"]
         except Exception as exc:
-            failures.append((str(bar_type), type(exc).__name__))
-            logger.error(
-                RESUBSCRIBE_FAILED_EVENT, bar_type=str(bar_type), error_type=type(exc).__name__
-            )
+            _note_failure(client, str(bar_type), exc)
             raise
-        logger.info(RESUBSCRIBED_EVENT, bar_type=str(bar_type))
+        _note_reissue(client, str(bar_type), req_id)
 
-    _install_refusal_watch(client, failures, reissued, dropped)
-    _install_last_bar_memory(client)
     setattr(client, _STOCK_ATTRIBUTE, stock)
     setattr(client, FAILURES_ATTRIBUTE, failures)
     setattr(client, _REISSUED_ATTRIBUTE, reissued)
     setattr(client, _FARM_DROPPED_ATTRIBUTE, dropped)
     setattr(client, METHOD_ATTRIBUTE, subscribe_historical_bars)
+    _install_refusal_watch(client, failures, reissued, dropped)
+    _install_last_bar_memory(client)
+    _install_realtime_watch(client)
+
+
+def _cancel_if_streaming(client: Any, subscription: Any) -> None:
+    """Cancel the request about to be replaced, if it is on this same socket."""
+    dropped = getattr(client, _FARM_DROPPED_ATTRIBUTE)
+    if client._data_farm_degraded_since_ns is not None or str(subscription.name) in dropped:
+        subscription.cancel()
+
+
+def _note_reissue(client: Any, name: str, req_id: int) -> None:
+    getattr(client, _REISSUED_ATTRIBUTE).add(req_id)
+    if (drop := getattr(client, _FARM_DROPPED_ATTRIBUTE).get(name)) is not None:
+        drop.reissued_at = time.monotonic()
+    logger.info(RESUBSCRIBED_EVENT, bar_type=name)
+
+
+def _note_failure(client: Any, name: str, exc: Exception) -> None:
+    getattr(client, FAILURES_ATTRIBUTE).append((name, type(exc).__name__))
+    logger.error(RESUBSCRIBE_FAILED_EVENT, bar_type=name, error_type=type(exc).__name__)
+
+
+def _install_realtime_watch(client: Any) -> None:
+    """Wrap the socket's 5-second bar request, which the adapter's handle calls itself."""
+    first: tuple[Any, set[int]] = (client._eclient.reqRealTimeBars, set())
+    stock, asked = getattr(client, _STOCK_REALTIME_ATTRIBUTE, None) or first
+
+    def req_real_time_bars(req_id: int, *args: Any) -> None:
+        subscription = client._subscriptions.get(req_id=req_id)
+        if req_id not in asked or subscription is None:
+            asked.add(req_id)
+            stock(req_id, *args)
+            return
+        try:
+            _cancel_if_streaming(client, subscription)
+            stock(req_id, *args)
+        except Exception as exc:
+            _note_failure(client, str(subscription.name), exc)
+            raise
+        _note_reissue(client, str(subscription.name), req_id)
+
+    setattr(client, _STOCK_REALTIME_ATTRIBUTE, (stock, asked))
+    client._eclient.reqRealTimeBars = req_real_time_bars
 
 
 def _install_last_bar_memory(client: Any) -> None:
@@ -270,7 +319,7 @@ def _install_refusal_watch(
     async def handle_subscription_error(req_id: int, error_code: int, error_string: str) -> None:
         subscription = client._subscriptions.get(req_id=req_id)
         refused = (
-            error_code not in _ADAPTER_ANSWERED_CODES
+            error_code not in _NO_REFUSAL_CODES
             and error_code not in warnings
             and not 2100 <= error_code < 2200
         )
@@ -297,7 +346,7 @@ def _is_bar_subscription(client: Any, subscription: Any) -> bool:
 
 
 def _is_realtime(client: Any, subscription: Any) -> bool:
-    """A 5-second feed: its handle is the socket's own request, which we do not wrap."""
+    """A 5-second feed: its handle is the socket's own request, and not a coroutine."""
     request = getattr(client._eclient, "reqRealTimeBars", None)
     return request is not None and getattr(subscription.handle, "func", None) == request
 
@@ -330,28 +379,18 @@ async def _recover_overdue_feeds(client: Any) -> None:
         return
     for name in overdue:
         dropped[name].asked_by_us = True
-        await _ask_again(client, client._subscriptions.get(name=name), dropped[name])
+        await _ask_again(client, client._subscriptions.get(name=name))
 
 
-async def _ask_again(client: Any, subscription: Any, drop: _FarmDrop) -> None:
+async def _ask_again(client: Any, subscription: Any) -> None:
     """Re-issue one feed's request. A failure is noted, for the caller to stop on."""
-    if not _is_realtime(client, subscription):
-        try:
-            await subscription.handle()
-        except Exception:  # noqa: BLE001, S110 - the wrapper noted and logged it
-            pass
-        return
-    name = str(subscription.name)
     try:
-        subscription.cancel()  # it is asked for again under the same request id
-        subscription.handle()
-    except Exception as exc:  # noqa: BLE001 - any failure leaves the feed dead
-        getattr(client, FAILURES_ATTRIBUTE).append((name, type(exc).__name__))
-        logger.error(RESUBSCRIBE_FAILED_EVENT, bar_type=name, error_type=type(exc).__name__)
-        return
-    getattr(client, _REISSUED_ATTRIBUTE).add(subscription.req_id)
-    drop.reissued_at = time.monotonic()
-    logger.info(RESUBSCRIBED_EVENT, bar_type=name)
+        if _is_realtime(client, subscription):
+            subscription.handle()
+        else:
+            await subscription.handle()
+    except Exception:  # noqa: BLE001, S110 - the wrapper noted and logged it
+        pass
 
 
 class BarFeedWatch:

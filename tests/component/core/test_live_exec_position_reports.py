@@ -80,6 +80,8 @@ def _stand_in() -> SimpleNamespace:
             _clear_bar_tracking_state=None,
             get_contract_details=None,
             _client_id_reuse_limit=3,
+            process_open_order=None,
+            _eclient=SimpleNamespace(reqRealTimeBars=None),
         ),
         sent=[],
         tasks=[],

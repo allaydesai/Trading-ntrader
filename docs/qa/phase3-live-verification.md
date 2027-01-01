@@ -3094,8 +3094,12 @@ As P23. In addition:
 4. **Full exit.** Let one exit fill completely.
 5. Run `uv run python -m src.cli.main live reconcile <session>`, then stop the session.
 6. **Restart mid-position.** Start a second throwaway session, wait for its entry to fill, stop it
-   with SIGINT while it holds the position, and start it again. When it has logged
-   `strategy.resumed`, stop it and flatten by hand.
+   with SIGINT while it holds the position, and start it again. Wait for `strategy.resumed`, then
+   for the strategy to move its stop, and note both exits' parent and OCA group again.
+7. **Clean up.** Stop the session. Its two exits are still working at IBKR, so cancel both first and
+   wait until IBKR shows them cancelled; only then flatten the position by hand. An exit left
+   working could otherwise fill on a flat account and open the opposite position. Check that the
+   account holds nothing in the instrument and has no working order for it.
 
 ### Pass criteria
 
@@ -3108,7 +3112,9 @@ As P23. In addition:
    for it.
 6. In both sessions every fill IBKR shows has one `order.filled`, and the log has no
    `Error on applying`. After the restart `reconcile.ok` shows one position with
-   `synthetic_positions=0`, and no bar was handled twice.
+   `synthetic_positions=0`, and no bar was handled twice. The moved stop is accepted, and both exits
+   still share one OCA group.
+7. After step 7 the account is flat in the instrument, with no working order for it.
 
 Any stop left working for more than the open position is a **fail**: cancel it by hand, and do not
 merge the upgrade.

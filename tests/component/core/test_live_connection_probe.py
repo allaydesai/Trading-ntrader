@@ -255,13 +255,34 @@ class TestReaderReflectsTheAdapterFlags:
     @pytest.mark.component
     def test_a_client_on_another_id_reports_disconnected(self, register_client):
         """It cannot manage the orders the configured id placed, so it must not trade."""
-        client = register_client(TestIBConnection())
-        client._configured_client_id, client._client_id = 10, 11
+        register_client(TestIBConnection(client_id=LIVE_CLIENT_ID + 1))
 
         status = read_ibkr_connection_status(_settings())
 
         assert status.connected is False
         assert "client id" in status.detail
+
+    @pytest.mark.component
+    def test_a_client_whose_id_cannot_be_read_reports_disconnected(self, register_client):
+        """A renamed or hostile private attribute must withhold permission, not raise."""
+
+        class _Raising(TestIBConnection):
+            @property
+            def _client_id(self) -> int:
+                raise RuntimeError("attribute is not readable")
+
+            @_client_id.setter
+            def _client_id(self, value: int) -> None: ...
+
+        renamed = TestIBConnection()
+        del renamed._client_id
+        for client in (_Raising(), renamed):
+            register_client(client)
+
+            status = read_ibkr_connection_status(_settings())
+
+            assert status.connected is False
+            assert "client id" in status.detail
 
     @pytest.mark.component
     def test_reader_does_not_mutate_the_client(self, register_client):
@@ -302,7 +323,7 @@ class TestReaderKeyingOnTheLiveClientId:
     @pytest.mark.component
     def test_the_reader_uses_the_configured_live_client_id(self, register_client):
         """Non-default values, so the test proves the wiring and not the default."""
-        register_client(TestIBConnection(), host="10.0.0.7", port=7497, client_id=20)
+        register_client(TestIBConnection(client_id=20), host="10.0.0.7", port=7497, client_id=20)
 
         status = read_ibkr_connection_status(
             _settings(host="10.0.0.7", port=7497, live_client_id=20, client_id=2)

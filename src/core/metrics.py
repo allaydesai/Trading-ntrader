@@ -87,10 +87,11 @@ class TradeRiskReturn(PortfolioStatistic):
 
     def calculate_from_returns(self, returns: pd.Series) -> float:
         """The ratio, or NaN when there are too few returns or they never vary."""
-        if returns is None or returns.dropna().size < 2:
+        observed = np.array([]) if returns is None else returns.dropna().to_numpy(dtype=float)
+        # Not "deviation == 0": equal returns leave a rounding error, and so a huge ratio.
+        if observed.size < 2 or np.allclose(observed, observed[0], rtol=1e-9, atol=0.0):
             return float("nan")
-        deviation = returns.std()
-        return float(returns.mean() / deviation) if deviation else float("nan")
+        return float(observed.mean() / observed.std(ddof=1))
 
 
 def kept_statistics() -> list[PortfolioStatistic]:
