@@ -464,6 +464,14 @@ class TestTradeStatistics:
         """Three times 0.1 deviates by 1.7e-17, a ratio no database column holds."""
         assert np.isnan(TradeRiskReturn().calculate_from_returns(create_returns_series(returns)))
 
+    @pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (2, 1, 0)])
+    def test_returns_that_hardly_vary_have_no_ratio_in_any_order(self, order):
+        """Their ratio passes a thousand million, more than its database column holds."""
+        returns = [0.010000000009, 0.01, 0.009999999991]
+        series = create_returns_series([returns[i] for i in order])
+
+        assert np.isnan(TradeRiskReturn().calculate_from_returns(series))
+
     def test_expectancy_is_the_mean_over_every_trade(self, analyzer):
         """Trades times expectancy is the total P&L; the break-even one counts."""
         stats = performance_stats_pnls(analyzer, USD)
