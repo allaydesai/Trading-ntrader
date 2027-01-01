@@ -587,6 +587,7 @@ class TestWiring:
         )
         monkeypatch.setattr(live_node_builder, "install_fixed_client_id", lambda client: None)
         monkeypatch.setattr(live_node_builder, "install_parent_order_id", lambda *args: None)
+        monkeypatch.setattr(live_node_builder, "install_order_fill_price", lambda client: None)
         monkeypatch.setattr(
             live_node_builder, "install_execution_order_number", lambda client: None
         )

@@ -63,7 +63,10 @@ from src.core.ib_contract_lookup import install_contract_lookup_deadline
 from src.core.live_bar_observer import LiveBarObserverConfig
 from src.core.live_bar_resubscribe import install_bar_resubscribe_watch
 from src.core.live_cache import check_redis_reachable
-from src.core.live_exec_fill_reports import install_fill_report_suppression
+from src.core.live_exec_fill_reports import (
+    install_fill_report_suppression,
+    install_order_fill_price,
+)
 from src.core.live_exec_order_reuse import install_no_order_reuse
 from src.core.live_exec_parent_order_id import install_parent_order_id
 from src.core.live_exec_position_reports import install_position_report_suppression
@@ -713,6 +716,8 @@ class InteractiveBrokersLiveExecClientFactory(_StockIBExecClientFactory):
         # Nautilus 1.221: its new startup fill reports replay the day's trades
         # as live fills, so they stay off, as they were in 1.220.
         install_fill_report_suppression(client)
+        # Nautilus 1.231: the fill the engine then infers needs the price IBKR reports.
+        install_order_fill_price(client)
         # Nautilus 1.231: repeated "client id in use" answers would move the session to
         # a neighbouring id, which cannot manage its orders.
         install_fixed_client_id(client._client)

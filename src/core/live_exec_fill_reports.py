@@ -27,17 +27,36 @@ Without the request a trade made while the session was down is imported the way
 it always was: as an inferred fill or a position report, checked against the
 broker by :mod:`src.core.live_startup_reconcile`.
 
+**The inferred fill needs a price** (:func:`install_order_fill_price`). Up to 1.220 the
+adapter reported every working order as unfilled. 1.231 reports the filled quantity,
+with an average price of zero, and the engine works the missing fill's price out of
+that: one share held at 150 and a second bought since gives a fill at **-150**. The
+quantity is right, so no check of ours would notice. IBKR sends the real average beside
+that quantity (``orderStatus``), and the adapter keeps it, so it is put in the report.
+A new fill with no average fails the startup pass instead.
+
 **How this module should die.** ``TestTheUpstreamDefect``
 (``tests/component/core/test_live_exec_fill_reports.py``) pins the half that is
-left and fails by name when an upgrade fixes it.
+left and fails by name when an upgrade fixes it. The price patch has its own canary in
+``TestAFillMadeWhileTheSessionWasDown``, and goes too once fill reports are on.
 """
 
 from typing import Any
 
-__all__ = ["REPORTS_ATTRIBUTE", "install_fill_report_suppression"]
+__all__ = [
+    "ORDER_REPORTS_ATTRIBUTE",
+    "ORDER_REPORT_ATTRIBUTE",
+    "REPORTS_ATTRIBUTE",
+    "install_fill_report_suppression",
+    "install_order_fill_price",
+]
 
 #: The adapter method this module replaces, pinned against the adapter's class.
 REPORTS_ATTRIBUTE = "generate_fill_reports"
+
+#: The adapter methods that make one working order's report, and all of them.
+ORDER_REPORT_ATTRIBUTE = "_parse_ib_order_to_order_status_report"
+ORDER_REPORTS_ATTRIBUTE = "generate_order_status_reports"
 
 
 def install_fill_report_suppression(client: Any) -> None:
@@ -59,3 +78,46 @@ def install_fill_report_suppression(client: Any) -> None:
         return []
 
     setattr(client, REPORTS_ATTRIBUTE, generate_fill_reports)
+
+
+def install_order_fill_price(client: Any) -> None:
+    """Put IBKR's average price in each order report, and refuse a new fill without one.
+
+    Args:
+        client: The IB execution client, immediately after the factory built it
+            and before the node starts.
+
+    Raises:
+        AttributeError: If the client lacks either method — the upstream shape this
+            targets has moved. Loud at build time on purpose.
+    """
+    parse = getattr(client, ORDER_REPORT_ATTRIBUTE)
+    generate = getattr(client, ORDER_REPORTS_ATTRIBUTE)
+
+    async def parse_order(ib_order: Any) -> Any:
+        report = await parse(ib_order)
+        filled, notional = client._order_fill_progress.get(report.client_order_id, (None, None))
+        if not report.avg_px and filled and filled == report.filled_qty.as_decimal():
+            report.avg_px = notional / filled
+        return report
+
+    async def generate_reports(command: Any) -> list[Any]:
+        reports = await generate(command)
+        for report in reports:
+            _refuse_an_unpriced_fill(client._cache, report)
+        return reports
+
+    setattr(client, ORDER_REPORT_ATTRIBUTE, parse_order)
+    setattr(client, ORDER_REPORTS_ATTRIBUTE, generate_reports)
+
+
+def _refuse_an_unpriced_fill(cache: Any, report: Any) -> None:
+    """Raise if the engine would infer a fill of a known order from ``report`` unpriced."""
+    order = None if report.client_order_id is None else cache.order(report.client_order_id)
+    if order is None or order.is_closed or report.avg_px:
+        return
+    if report.filled_qty > order.filled_qty:
+        raise ValueError(
+            f"IBKR reports {report.filled_qty} filled of {report.client_order_id!r}, "
+            f"{order.filled_qty} known here, and no price for the rest"
+        )

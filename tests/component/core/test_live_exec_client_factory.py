@@ -99,6 +99,8 @@ def _exec_client() -> SimpleNamespace:
         _handle_position_update=None,
         _known_positions={},
         generate_fill_reports=None,
+        generate_order_status_reports=None,
+        _parse_ib_order_to_order_status_report=None,
         _on_exec_details=None,
         generate_order_filled=None,
         instrument_provider=SimpleNamespace(get_instrument=None, load_with_return_async=None),
@@ -132,6 +134,10 @@ class TestTheFactory:
         patched = {
             "_handle_position_update": built.client._handle_position_update,
             "generate_fill_reports": built.client.generate_fill_reports,
+            "generate_order_status_reports": built.client.generate_order_status_reports,
+            "_parse_ib_order_to_order_status_report": (
+                built.client._parse_ib_order_to_order_status_report
+            ),
             "_on_exec_details": built.client._on_exec_details,
             "generate_order_filled": built.client.generate_order_filled,
             **vars(built.client.instrument_provider),

@@ -261,6 +261,7 @@ class TestTheTolerance:
             "install_fixed_client_id",
             "install_parent_order_id",
             "install_execution_order_number",
+            "install_order_fill_price",
         ):
             monkeypatch.setattr(live_node_builder, name, lambda *args: None)
         monkeypatch.setattr(

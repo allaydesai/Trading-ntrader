@@ -1043,7 +1043,10 @@ to its live fill handler. Up to 1.221 the engine recognised a repeated fill only
 position's current cycle, so after buy, sell, buy on one day a restart would replay the sell and turn
 a held position flat. 1.231 refuses the repeat, so the request may now be safe, but turning it on
 changes what every restart imports and needs a paper-Gateway restart to prove. The patch returns
-`[]`, as 1.220 did.
+`[]`, as 1.220 did. The engine then infers a fill made while the session was down from the
+order's report, where 1.231 gives the filled quantity but a zero average price, so it would book a
+made-up price. The same module puts IBKR's own average in the report, and fails the startup pass when
+there is none.
 
 **The client id never moves** (`src/core/ib_client_id.py`, live node and historical client). After
 four "client id in use" answers in a row (`326`) 1.231 connects under the next id. That one is
