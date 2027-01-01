@@ -237,6 +237,7 @@ def install_bar_resubscribe_watch(client: Any) -> None:
         except Exception as exc:
             _note_failure(client, str(bar_type), exc)
             raise
+        reissued.discard(subscription.req_id)
         _note_reissue(client, str(bar_type), req_id)
 
     setattr(client, _STOCK_ATTRIBUTE, stock)

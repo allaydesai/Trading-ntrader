@@ -395,6 +395,19 @@ class TestTheWatchOnTheClient:
         with pytest.raises(ConnectionResetError):
             ib.run(handle())
 
+    def test_only_the_current_request_ids_are_remembered(self, ib):
+        """A session runs for weeks, and every reconnect brings each feed a new id."""
+        install_bar_resubscribe_watch(ib.client)
+        ib.subscribe()
+        ib.subscribe(OTHER)
+        ib.subscribe_five_seconds()
+
+        for _ in range(3):
+            ib.resubscribe_all()
+
+        current = {subscription.req_id for subscription in ib.client._subscriptions.get_all()}
+        assert getattr(ib.client, live_bar_resubscribe._REISSUED_ATTRIBUTE) == current
+
     def test_a_clean_resubscribe_notes_no_failure(self, ib):
         install_bar_resubscribe_watch(ib.client)
         ib.subscribe()
