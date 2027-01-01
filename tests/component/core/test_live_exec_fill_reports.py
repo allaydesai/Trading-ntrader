@@ -177,6 +177,7 @@ class TestWiring:
             "install_contract_lookup_deadline",
             "install_fixed_client_id",
             "install_parent_order_id",
+            "install_execution_order_number",
         ):
             monkeypatch.setattr(live_node_builder, name, lambda *args: None)
         monkeypatch.setattr(live_node_builder, "install_fill_report_suppression", installed.append)

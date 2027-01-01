@@ -562,6 +562,9 @@ class TestWiring:
         )
         monkeypatch.setattr(live_node_builder, "install_fixed_client_id", lambda client: None)
         monkeypatch.setattr(live_node_builder, "install_parent_order_id", lambda *args: None)
+        monkeypatch.setattr(
+            live_node_builder, "install_execution_order_number", lambda client: None
+        )
         monkeypatch.setattr(live_node_builder, "install_bar_resubscribe_watch", installed.append)
 
         built = live_node_builder.InteractiveBrokersLiveExecClientFactory.create(

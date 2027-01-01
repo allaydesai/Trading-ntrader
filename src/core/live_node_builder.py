@@ -68,7 +68,10 @@ from src.core.live_exec_order_reuse import install_no_order_reuse
 from src.core.live_exec_parent_order_id import install_parent_order_id
 from src.core.live_exec_position_reports import install_position_report_suppression
 from src.core.live_exec_unresolved_holdings import install_unresolved_holding_tolerance
-from src.core.live_exec_venue_order_id import install_fill_order_id
+from src.core.live_exec_venue_order_id import (
+    install_execution_order_number,
+    install_fill_order_id,
+)
 from src.core.live_gate import GateFlags, GateRefusal, evaluate_gate, mask_account
 from src.core.live_market_data import (
     LiveMarketDataError,
@@ -716,6 +719,8 @@ class InteractiveBrokersLiveExecClientFactory(_StockIBExecClientFactory):
         # Nautilus 1.231: after a restart a moved stop would be sent without its entry,
         # the link that cancels it when the other exit fills.
         install_parent_order_id(client._client, kwargs["cache"])
+        # Nautilus 1.231: the order number behind each fill, for `install_fill_order_id`.
+        install_execution_order_number(client)
         # Nautilus 1.231: an unknown contract is "not found" in seconds again.
         install_contract_lookup_deadline(client._client)
         # Nautilus 1.221: one holding IBKR cannot describe fails its whole

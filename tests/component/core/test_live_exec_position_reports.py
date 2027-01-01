@@ -73,7 +73,8 @@ def _stand_in() -> SimpleNamespace:
         _handle_data=lambda data: None,
         account_id=AccountId(f"INTERACTIVE_BROKERS-{RAW_ACCOUNT}"),
         _clock=SimpleNamespace(timestamp_ns=lambda: 1),
-        generate_order_filled=None,  # nautilus 1.231: the factory wraps it
+        generate_order_filled=None,  # nautilus 1.231: the factory wraps it, and the next
+        _on_exec_details=None,
         generate_fill_reports=None,  # nautilus 1.221: the factory switches it off
         # The factory also patches the IB client data and exec share.
         _client=SimpleNamespace(

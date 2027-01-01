@@ -17,6 +17,9 @@ from nautilus_trader.adapters.interactive_brokers.client.common import get_venue
 from nautilus_trader.adapters.interactive_brokers.execution import (
     InteractiveBrokersExecutionClient as IBExecClient,
 )
+from nautilus_trader.adapters.interactive_brokers.factories import (
+    InteractiveBrokersLiveExecClientFactory as StockFactory,
+)
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.events import OrderFilled
 from nautilus_trader.model.identifiers import ClientOrderId, VenueOrderId
@@ -25,7 +28,12 @@ from nautilus_trader.serialization.serializer import MsgSpecSerializer
 from nautilus_trader.test_kit.stubs.events import TestEventStubs
 from nautilus_trader.test_kit.stubs.execution import TestExecStubs
 
-from src.core.live_exec_venue_order_id import PROCESS_ATTRIBUTE, install_fill_order_id
+from src.core import live_node_builder
+from src.core.live_exec_venue_order_id import (
+    PROCESS_ATTRIBUTE,
+    install_execution_order_number,
+    install_fill_order_id,
+)
 from tests.component.core.test_live_startup_reconcile_engine import (
     ACCOUNT,
     NVDA,
@@ -63,6 +71,7 @@ class _Session:
         )
         if patched:
             install_fill_order_id(self.harness.engine, self.harness.cache)
+            install_execution_order_number(client)
         self.harness.loop.run_until_complete(asyncio.sleep(0))  # start the engine's queues
         self.order = TestExecStubs.market_order(
             instrument=NVDA,
@@ -95,9 +104,11 @@ class _Session:
         if drain:
             self._drain()
 
-    def execution(self, exec_id: str, shares: int, perm_id: int = PERM_ID) -> None:
+    def execution(
+        self, exec_id: str, shares: int, perm_id: int = PERM_ID, order_id: int = ORDER_ID
+    ) -> None:
         execution = Execution()
-        execution.execId, execution.orderId, execution.permId = exec_id, ORDER_ID, perm_id
+        execution.execId, execution.orderId, execution.permId = exec_id, order_id, perm_id
         execution.side, execution.shares, execution.price = "BOT", Decimal(shares), 100.0
         execution.time = "20261231 10:00:00 America/New_York"
         self.harness.client._on_exec_details(
@@ -220,6 +231,30 @@ class TestThePatch:
         restarted.execution("E-3", 12)
         assert restarted.order.status_string() == "FILLED"
 
+    @pytest.mark.parametrize("drain", [True, False], ids=["accepted", "still queued"])
+    def test_the_first_fill_of_another_broker_order_is_refused(self, session, drain):
+        """The adapter finds an order by its reference first, so a reused reference brings
+        in another order's execution. Its number says whose it is."""
+        live = session()
+
+        live.open_order(perm_id=0, drain=drain)
+        live.execution("E-1", 22, perm_id=PERM_ID + 1, order_id=999)
+        assert live.order.status_string() == "ACCEPTED"
+        assert live.harness.open_positions() == {}
+
+        live.execution("E-2", 22)
+        assert live.order.status_string() == "FILLED"
+        assert live.harness.open_positions() == {str(STRATEGY): Decimal(22)}
+
+    def test_a_fill_that_names_no_number_is_still_booked(self, session):
+        """IBKR sends ``0`` when it has none to give, which contradicts nothing."""
+        live = session()
+
+        live.open_order(perm_id=0)
+        live.execution("E-1", 22, order_id=0)
+
+        assert live.order.status_string() == "FILLED"
+
     def test_a_fill_under_someone_elses_permanent_id_stays_refused(self, session):
         """Only the temporary id gives way; two permanent ids are two orders."""
         live = session()
@@ -239,3 +274,21 @@ class TestInstall:
     def test_an_engine_without_the_method_is_loud_at_build_time(self):
         with pytest.raises(AttributeError, match=PROCESS_ATTRIBUTE):
             install_fill_order_id(SimpleNamespace(), None)
+
+    def test_a_client_without_the_handler_is_loud_at_build_time(self):
+        with pytest.raises(AttributeError, match="_on_exec_details"):
+            install_execution_order_number(SimpleNamespace())
+
+    def test_the_exec_factory_installs_it(self, monkeypatch):
+        exec_client = SimpleNamespace(_client=SimpleNamespace())
+        installed: list = []
+        monkeypatch.setattr(StockFactory, "create", staticmethod(lambda **kwargs: exec_client))
+        for name in [n for n in vars(live_node_builder) if n.startswith("install_")]:
+            monkeypatch.setattr(live_node_builder, name, lambda *args: None)
+        monkeypatch.setattr(live_node_builder, "install_execution_order_number", installed.append)
+
+        live_node_builder.InteractiveBrokersLiveExecClientFactory.create(
+            cache=SimpleNamespace(set_specific_venue=lambda venue: None)
+        )
+
+        assert installed == [exec_client]

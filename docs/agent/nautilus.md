@@ -1053,7 +1053,10 @@ assigned a permId, and its engine drops a fill whose id differs from the order's
 accepted under the number is never renamed, so its fill would be lost. The patch books the fill
 under the id the order has when the engine gets to it (the acceptance may still be queued when the
 fill arrives). A number stands for one permanent id; a fill under a second one is refused. The permanent id is
-kept in the saved fill's `info` (`permanent_order_id`), so this holds after a restart too.
+kept in the saved fill's `info` (`permanent_order_id`), so this holds after a restart too. The first fill
+is checked as well: the same module puts the execution's order number in the fill's `info` (`order_number`,
+exec factory), and a fill whose number is not the order's is refused. The adapter finds orders by
+reference first, so a reused reference would otherwise book another broker order's execution.
 
 **A moved exit still names its entry after a restart** (`src/core/live_exec_parent_order_id.py`,
 same factory). IBKR wants the entry's session number in `parentId`; 1.231 has only its permanent id
