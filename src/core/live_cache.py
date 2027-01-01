@@ -21,11 +21,11 @@ broker-ward what no strategy believes, and refuses the start when a strategy's
 own cached position is not covered by the broker (Story 4.7's coverage rule).
 
 Two Nautilus facts this module is built around, both executed against the
-installed 1.220.0 rather than read from documentation:
+installed wheel (1.220.0, again on 1.231.0) rather than read from documentation:
 
 1. **An unreachable Redis hangs forever, it does not raise.**
    ``CacheDatabaseAdapter.__init__`` blocks indefinitely, and
-   ``DatabaseConfig(timeout=...)`` does not bound it. ``NautilusKernel.__init__``
+   ``DatabaseConfig(connection_timeout=...)`` does not bound it. ``NautilusKernel.__init__``
    constructs that adapter eagerly whenever ``config.cache.database`` is set
    (``system/kernel.py:300-312``), and ``TradingNode(config=...)`` constructs the
    kernel — so without ``check_redis_reachable`` below, starting a session with

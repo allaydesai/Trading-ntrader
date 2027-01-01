@@ -39,7 +39,7 @@ class TestRedisSettingsDefaults:
         assert RedisSettings(_env_file=None).redis_port == 6379
 
     def test_default_database_index_is_zero(self):
-        """Database index defaults to 0 — the only value 1.221.0 can honour."""
+        """Database index defaults to 0 — the only value 1.231.0 can honour."""
         assert RedisSettings(_env_file=None).redis_db == 0
 
 
@@ -90,7 +90,7 @@ class TestRedisSettingsRangeValidation:
 class TestRedisSettingsDatabaseIndexRefusal:
     """A non-zero ``redis_db`` is refused rather than silently ignored.
 
-    ``nautilus_trader.config.DatabaseConfig`` at 1.221.0 has no database-index
+    ``nautilus_trader.config.DatabaseConfig`` at 1.231.0 has no database-index
     field at all — its full field list is ``type, host, port, username,
     password, ssl, timeout`` — and the config is msgpack-encoded straight into
     the Rust ``RedisCacheDatabase``, so there is no side channel either. An
@@ -114,7 +114,7 @@ class TestRedisSettingsDatabaseIndexRefusal:
             RedisSettings(_env_file=None, redis_db=3)
 
         message = str(exc_info.value)
-        assert "1.221.0" in message
+        assert "1.231.0" in message
         assert "DatabaseConfig" in message
         assert "trader_id" in message
 

@@ -205,19 +205,23 @@ class TestTheTolerance:
             )
 
     def test_the_exec_factory_installs_it(self, monkeypatch):
-        exec_client = SimpleNamespace(_order_avg_prices={}, _client=SimpleNamespace())
+        exec_client = SimpleNamespace(_client=SimpleNamespace())
         installed: list = []
         monkeypatch.setattr(StockFactory, "create", staticmethod(lambda **kwargs: exec_client))
         for name in (
             "install_position_report_suppression",
             "install_fill_report_suppression",
             "install_bar_resubscribe_watch",
+            "install_contract_lookup_deadline",
+            "install_fill_order_id",
         ):
-            monkeypatch.setattr(live_node_builder, name, lambda client: None)
+            monkeypatch.setattr(live_node_builder, name, lambda *args: None)
         monkeypatch.setattr(
             live_node_builder, "install_unresolved_holding_tolerance", installed.append
         )
 
-        live_node_builder.InteractiveBrokersLiveExecClientFactory.create()
+        live_node_builder.InteractiveBrokersLiveExecClientFactory.create(
+            cache=SimpleNamespace(set_specific_venue=lambda venue: None)
+        )
 
         assert installed == [exec_client]

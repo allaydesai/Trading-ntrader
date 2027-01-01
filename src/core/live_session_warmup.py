@@ -39,18 +39,18 @@ that has not subscribed.
 history response path escapes into ``LiveDataEngine``'s response queue, whose
 exception handler — with ``graceful_shutdown_on_exception=True`` — stops the
 whole node. The wrapper contains a raise from the **strategy's own callback**.
-It does **not** reach a registered indicator raising on a historical bar: that
-happens in ``Actor.handle_bars``, before any callback, outside every boundary
-this repo installs (``GUARDED_HANDLERS`` is ``handle_bar``/``handle_event``).
+A registered indicator raising on a historical bar is the strategy guard's to
+contain: since nautilus 1.231 history arrives through ``handle_bar``, which it wraps
+(up to 1.221 it came through ``handle_bars``, outside every boundary).
 
 **The history/live seam** (Story 4.5, D-F — PO ruling B). A strategy joins the
 bar stream only in its history callback, so a bar the history already held and
 the adapter publishes afterwards (IB publishes bar X on X+1's first update)
 would reach the registered indicators twice, and a bar published while the
 request was in flight is never seen at all. The watch records where the
-history ended — from an instance-level ``handle_bars`` wrapper, because
-``Cache.add_bars`` keeps only history newer than a live bar already cached, so
-``cache.bar()`` cannot say (measured, Story 4.5 Task 1.4) — then drops any live
+history ended — from the history bars themselves, on their way through an
+instance-level ``handle_bar`` wrapper, because the cache mixes them with live
+bars — then drops any live
 bar at or before that point (``warmup.seam_duplicate_dropped``) and names every
 bar the strategy missed (``warmup.seam_gap``, one WARNING each, read from the
 cache that ``DataEngine`` fills whether or not the strategy has subscribed).
@@ -94,7 +94,7 @@ SEAM_DUPLICATE_EVENT = "warmup.seam_duplicate_dropped"
 #: which the strategy never saw — named, never replayed.
 SEAM_GAP_EVENT = "warmup.seam_gap"
 
-#: ``Actor.request_bars``'s parameters, in order (``common/actor.pyx:3078-3088``),
+#: ``Actor.request_bars``'s parameters, in order (``common/actor.pyx``),
 #: so a positional ``callback`` is found as reliably as a keyword one. Pinned
 #: against ``inspect.signature(Actor.request_bars)`` by
 #: ``test_strategy_warmup_engine.py``, so a wheel that reorders them goes red.
@@ -106,6 +106,8 @@ _REQUEST_BARS_PARAMETERS = (
     "client_id",
     "callback",
     "update_catalog",
+    "join_request",
+    "request_id",
     "params",
 )
 _INSTALLED_MARKER = "_ntrader_warmup_instrumented"
@@ -410,43 +412,39 @@ def _log_completed(log: Any, clock: Callable[[], float], strategy: Any, request:
 
 
 def _install_seam(log: Any, strategy: Any, spec_strategy_id: str) -> _Seam:
-    """Wrap ``handle_bars`` (to learn where the history ended) and ``handle_bar``
-    (to drop a live bar the history already held) on the instance (D-F).
+    """Wrap ``handle_bar`` on the instance: a history bar says how far the history
+    reaches, a live bar the history already held is dropped (D-F).
 
-    ``subscribe_bars`` binds ``self.handle_bar`` when the strategy's callback
-    runs, and ``Actor``'s response path calls ``self.handle_bars`` — both honour
-    an instance attribute (measured, Story 4.5 Task 1.4). A strategy without
-    that surface (a unit-test stub) is left alone.
+    Since nautilus 1.231 each history bar arrives as ``handle_bar(bar, True)``
+    (up to 1.221, the whole list through ``handle_bars``). Both that call and
+    ``subscribe_bars`` honour an instance attribute. A strategy without that
+    surface (a unit-test stub) is left alone.
     """
     seam = _Seam(spec_strategy_id)
-    base_bars = getattr(strategy, "handle_bars", None)
     base_bar = getattr(strategy, "handle_bar", None)
-    if base_bars is None or base_bar is None:
+    if base_bar is None:
         return seam
 
-    def handle_bars(bars: Any) -> Any:
-        _note_history(seam, bars)
-        return base_bars(bars)
-
-    def handle_bar(bar: Any) -> Any:
+    def handle_bar(bar: Any, historical: bool = False) -> Any:
+        if historical:
+            _note_history(seam, bar)
+            return base_bar(bar, historical)
         if _is_seam_duplicate(log, seam, bar):
             return None
         return base_bar(bar)
 
-    setattr(strategy, "handle_bars", handle_bars)
     setattr(strategy, "handle_bar", handle_bar)
     return seam
 
 
-def _note_history(seam: _Seam, bars: Any) -> None:
+def _note_history(seam: _Seam, bar: Any) -> None:
     """Record the last warm-up history bar per bar type. Never raises."""
     if not seam.armed:
         return
     try:
-        for bar in bars:
-            key = str(bar.bar_type)
-            seam.watermarks[key] = max(seam.watermarks.get(key, bar.ts_event), bar.ts_event)
-            seam.bar_types[key] = bar.bar_type
+        key = str(bar.bar_type)
+        seam.watermarks[key] = max(seam.watermarks.get(key, bar.ts_event), bar.ts_event)
+        seam.bar_types[key] = bar.bar_type
     except Exception:  # noqa: BLE001 - bookkeeping must never cost the history
         pass
 

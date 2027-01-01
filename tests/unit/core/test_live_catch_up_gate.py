@@ -331,6 +331,23 @@ class TestThroughTheOrderPath:
         assert _events(logs, SUPPRESSED_EVENT)[0]["method"] == "submit_order"
         _no_account(logs)
 
+    def test_warmup_history_passes_through_unjudged(self):
+        """Since nautilus 1.231 each history bar is ``handle_bar(bar, True)``: days
+        old, and no catch-up. Judged, it would open a burst and block the first order."""
+        clock = _Clock(_closes_at(0) + 300 * NS)
+        strategy = _SpyStrategy(clock)
+        handled = []
+        strategy.handle_bar = lambda *args: handled.append(args)
+        install_order_path(strategy, _Monitor(), _log())
+
+        with capture_logs() as logs:
+            strategy.handle_bar(_bar(0), True)
+            strategy.submit_order(SimpleNamespace(client_order_id="O-1"))
+
+        assert handled == [(_bar(0), True)]
+        assert strategy.calls == ["submit_order"]
+        assert _events(logs, CATCH_UP_EVENT) == []
+
     def test_an_order_on_a_live_bar_is_submitted(self):
         clock = _Clock(_closes_at(0) + 5 * NS)
         strategy = _SpyStrategy(clock)

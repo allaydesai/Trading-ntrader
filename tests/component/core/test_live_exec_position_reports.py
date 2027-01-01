@@ -71,14 +71,19 @@ def _stand_in() -> SimpleNamespace:
         _handle_data=lambda data: None,
         account_id=AccountId(f"INTERACTIVE_BROKERS-{RAW_ACCOUNT}"),
         _clock=SimpleNamespace(timestamp_ns=lambda: 1),
-        _order_avg_prices={},
+        generate_order_filled=None,  # nautilus 1.231: the factory wraps it
         generate_fill_reports=None,  # nautilus 1.221: the factory switches it off
-        # Story 5.9: the factory also patches the shared IB client's bar resubscribe
-        # and (code review P9) its subscription-error handler.
-        _client=SimpleNamespace(subscribe_historical_bars=None, _handle_subscription_error=None),
+        # The factory also patches the IB client data and exec share.
+        _client=SimpleNamespace(
+            subscribe_historical_bars=None,
+            _handle_subscription_error=None,
+            _clear_bar_tracking_state=None,
+            get_contract_details=None,
+        ),
         sent=[],
         tasks=[],
     )
+    client._convert_ib_avg_cost_to_price = lambda cost, instrument: Decimal(str(cost))
     client._send_position_status_report = client.sent.append
     client.create_task = client.tasks.append
     # The class's own method, bound to the stand-in — what `self.` resolves to
@@ -127,14 +132,14 @@ class TestTheAdapterDefect:
         ]
         assert client._known_positions == {CON_ID: Decimal(22)}
 
-    def test_a_position_going_flat_sends_nothing(self):
-        """F4: the stream is blind to flat — so a verified cycle is needed anyway."""
+    def test_a_tracked_position_going_flat_is_reported(self):
+        """F4 is fixed: up to 1.221 the stream was blind to flat. F5 above is not."""
         client = _stand_in()
         client._known_positions[CON_ID] = Decimal(22)
 
         _deliver(client, 0)
 
-        assert client.sent == []
+        assert [str(r.quantity) for r in client.sent] == ["0"]
 
     def test_the_dispatch_still_goes_through_the_instance_attribute(self):
         """What makes an instance-level patch effective: the handler is looked
@@ -222,7 +227,7 @@ class TestTheFactoryInstallsIt:
         monkeypatch.setattr(StockFactory, "create", staticmethod(lambda **kwargs: built))
 
         returned = live_node_builder.InteractiveBrokersLiveExecClientFactory.create(
-            loop=None, name="IB", config=None, msgbus=None, cache=None, clock=None
+            cache=SimpleNamespace(set_specific_venue=lambda venue: None)
         )
         _deliver(returned, 22)
 

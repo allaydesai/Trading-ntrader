@@ -6,9 +6,9 @@ Rust-backed, opens a real socket, and initialises Nautilus's C logging. The
 component tier (``test_live_order_recovery.py``) proves the restore mechanism
 against ``MockCacheDatabase``; this file proves the one thing a mock cannot:
 that the round trip through the real ``CacheDatabaseAdapter`` and msgpack
-serializer actually preserves order state byte-for-byte, because the one
-live fill this project has had died in exactly that serializer
-(``src/core/live_exec_avg_px.py``).
+serializer actually preserves order state byte-for-byte, because the first
+live fill this project had died in exactly that serializer (nautilus 1.220,
+``tests/component/core/test_live_exec_client_factory.py``).
 
 No ``TradingNode`` is constructed — a live IB gateway is not needed to prove
 the restore. Every trader ID is derived from a fresh ``uuid4()`` so no key

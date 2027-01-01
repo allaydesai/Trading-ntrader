@@ -29,15 +29,14 @@ from src.core.live_connection_monitor import ConnectionStatus
 logger = structlog.get_logger(__name__)
 
 
-def ib_client_cache_key(settings: IBKRSettings) -> tuple[str, int, int, bool]:
+def ib_client_cache_key(settings: IBKRSettings) -> tuple[str, int, int]:
     """The adapter's cache key for the live session's client.
 
-    ``get_cached_ib_client`` keys on ``(host, port, client_id,
-    fetch_all_open_orders)`` since nautilus 1.221 (a triple before that). The last
-    is ``False``: the data factory never passes it, and the exec client must share
-    that client's socket, so ``build_trading_node_config`` leaves it at its default.
+    ``get_cached_ib_client`` keys on ``(host, port, client_id)``. The id is the
+    configured one: after repeated "client id in use" refusals the adapter may connect
+    under a nearby id, but the key does not follow it.
     """
-    return (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id, False)
+    return (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id)
 
 
 def cached_ib_client(settings: IBKRSettings) -> Any | None:

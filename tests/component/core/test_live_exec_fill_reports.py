@@ -1,13 +1,12 @@
 """The IB adapter's startup fill reports are switched off (nautilus 1.221 upgrade).
 
 1.221 implements ``generate_fill_reports``, and the request behind it replays the
-day's executions through the adapter's **live** fill handler too. The engine
-guards a position against a repeated trade only within its current open-to-flat
-cycle, so replaying a trade from an earlier cycle moves a real position.
+day's executions through the adapter's **live** fill handler too. Up to 1.221 the
+engine let such a replay move a real position; 1.231 refuses it.
 
-Three groups, the ``test_live_exec_position_reports`` shape: the *canaries* pin
-the two halves of that defect against the real adapter client and a real engine,
-and fail by name when an upgrade fixes either; the *proofs* drive the patch; the
+Three groups, the ``test_live_exec_position_reports`` shape: the *canary* pins the
+half that is left against the real adapter client, and fails by name when an
+upgrade fixes it, beside the half that is fixed; the *proofs* drive the patch; the
 *wiring* pins that the node builder's factory installs it.
 """
 
@@ -94,9 +93,9 @@ class TestTheUpstreamDefect:
             f"a requested execution no longer reaches the live handler: {DELETABLE}"
         )
 
-    def test_a_replayed_trade_from_an_earlier_cycle_moves_the_position(self):
-        """Buy, sell, buy: the position holds only its third trade, so the
-        repeated second one is applied and a held +22 reads flat."""
+    def test_a_replayed_trade_from_an_earlier_cycle_is_refused(self):
+        """Buy, sell, buy: the position holds only its third trade. Up to 1.221 the
+        repeated second one was applied to it, and a held +22 read flat."""
         harness = _Harness()
         try:
             fills = [
@@ -107,9 +106,7 @@ class TestTheUpstreamDefect:
 
             harness.engine._handle_event(fills[1])
 
-            assert harness.net(NVDA) == Decimal(0), (
-                f"the engine now rejects a trade it already applied: {DELETABLE}"
-            )
+            assert harness.net(NVDA) == Decimal(22)
         finally:
             harness.close()
 
@@ -170,18 +167,22 @@ class TestTheSuppression:
 
 class TestWiring:
     def test_the_exec_factory_installs_it(self, monkeypatch):
-        exec_client = SimpleNamespace(_order_avg_prices={}, _client=SimpleNamespace())
+        exec_client = SimpleNamespace(_client=SimpleNamespace())
         installed: list = []
         monkeypatch.setattr(StockFactory, "create", staticmethod(lambda **kwargs: exec_client))
         for name in (
             "install_position_report_suppression",
             "install_unresolved_holding_tolerance",
             "install_bar_resubscribe_watch",
+            "install_contract_lookup_deadline",
+            "install_fill_order_id",
         ):
-            monkeypatch.setattr(live_node_builder, name, lambda client: None)
+            monkeypatch.setattr(live_node_builder, name, lambda *args: None)
         monkeypatch.setattr(live_node_builder, "install_fill_report_suppression", installed.append)
 
-        built = live_node_builder.InteractiveBrokersLiveExecClientFactory.create()
+        built = live_node_builder.InteractiveBrokersLiveExecClientFactory.create(
+            cache=SimpleNamespace(set_specific_venue=lambda venue: None)
+        )
 
         assert built is exec_client
         assert installed == [exec_client]

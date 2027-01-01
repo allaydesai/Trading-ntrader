@@ -2,7 +2,7 @@
 
 The Story 3.3 code review routed "``OrderTriggered`` reaches the observer
 unhandled, and reconciliation generates it" to Epic 4. Measured at Story 4.3
-against the installed 1.220.0 wheel: there is no path by which an IB-connected
+against the 1.220.0 wheel, re-checked on 1.231.0: there is no path by which an IB-connected
 session produces one, so ``OrderEventObserver``'s closed dispatch set (and the
 pinned ``EMITTED_ORDER_EVENTS``) stay unchanged, and ``live_order_path.py``'s
 module docstring says why.
@@ -47,8 +47,9 @@ def test_the_ib_report_parser_never_sets_a_trigger_time():
 def test_reconciliation_emits_it_only_on_those_two_shapes():
     """The premise the three tests above rest on: if reconciliation grows a
     third way to emit ``OrderTriggered``, they no longer prove unreachability."""
-    source = inspect.getsource(LiveExecutionEngine._reconcile_order_report)
+    source = inspect.getsource(LiveExecutionEngine)
 
-    assert source.count("_generate_order_triggered(") == 3
+    assert source.count("self._generate_order_triggered(") == 3
     assert "report.order_status == OrderStatus.TRIGGERED" in source
     assert source.count("report.ts_triggered > 0") == 2
+    assert source.count("create_order_triggered_event(") == 1, "only the helper builds one"

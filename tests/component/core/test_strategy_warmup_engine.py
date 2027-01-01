@@ -8,10 +8,11 @@ inside ``strategy.start()`` — which is what lets these tests assert ordering
 without a loop. A ``LiveDataEngine`` would claim the Nautilus C logging
 subsystem, which the autouse fixture below exists to catch.
 
-Measured against ``nautilus-trader 1.220.0`` before these tests were written
+Measured against ``nautilus-trader 1.220.0``, and again on 1.231.0
 (story Measured facts F1, F4, F5, F9):
 
-- history reaches ``handle_bars`` → registered indicators → ``on_historical_data``,
+- history reaches ``handle_bar(bar, True)`` → registered indicators →
+  ``on_historical_data``,
   **never** ``on_bar``;
 - the in-progress bar a live history ends with (``ts_init`` in the future) is
   trimmed by the engine's ``_check_bounds`` before the strategy sees it;

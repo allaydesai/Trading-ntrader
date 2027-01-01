@@ -69,6 +69,7 @@ from nautilus_trader.test_kit.stubs.execution import TestExecStubs
 from structlog.testing import capture_logs
 
 from src.core import live_startup_reconcile
+from src.core.live_exec_order_reuse import install_no_order_reuse
 from src.core.live_node_builder import build_trading_node_config
 from src.core.live_startup_reconcile import (
     BROKER_WARD_SETTINGS,
@@ -200,7 +201,9 @@ NAUTILUS_DEFAULT_FILTER = {"filter_unclaimed_external_orders": False}
 
 
 class _Harness:
-    def __init__(self, broker: dict | None = None, **engine_config) -> None:
+    def __init__(
+        self, broker: dict | None = None, *, stock_order_reuse: bool = False, **engine_config
+    ) -> None:
         # The session's own value (Story 4.5, D-A) unless a test says otherwise:
         # the `reconcile` phase refuses an engine that imports the broker twice.
         engine_config.setdefault("filter_unclaimed_external_orders", True)
@@ -222,6 +225,8 @@ class _Harness:
         self.client = _IBShapedClient(self.loop, msgbus, self.cache, clock, broker or {})
         self.engine.register_client(self.client)
         self.engine.register_default_client(self.client)
+        if not stock_order_reuse:
+            install_no_order_reuse(self.engine)  # as `build_trading_node` does
         self.portfolio.update_account(TestEventStubs.margin_account_state(account_id=ACCOUNT))
         self.engine.start()
         self.node = SimpleNamespace(
@@ -417,8 +422,7 @@ class TestTheBrokersViewWins:
 
     def test_what_the_frameworks_own_pass_corrected_is_named(self, harness):
         """(c): a fresh cache and a broker holding +10 — Nautilus imports it
-        inside ``node:connect`` (as ``INTERNAL-DIFF`` under the session's
-        filter since Story 4.5; as ``EXTERNAL`` under its own default); the
+        inside ``node:connect`` (owned by ``EXTERNAL``); the
         snapshot taken before that makes it a ``resolution="framework"``
         record instead of silence."""
         h = harness({NVDA.id: (10, 100.0)})
@@ -450,12 +454,12 @@ class TestTheBrokersViewWins:
     def test_a_flat_row_from_the_broker_does_not_launder_the_contradiction(self, harness):
         """nautilus_trader 1.221: IB's quantity-zero row reaches the framework as a
         ``FLAT`` report, so its own pass now nets the phantom with an
-        ``INTERNAL-DIFF -22``. The net then equals the broker's zero while the
+        ``EXTERNAL -22``. The net then equals the broker's zero while the
         strategy still believes its ``+22`` — the start must still be refused."""
         h = harness({NVDA.id: (0, 0.0)})
         h.seed(NVDA, 22)
         assert h.native() is True
-        after_native = {str(STRATEGY): Decimal("22"), "INTERNAL-DIFF": Decimal("-22")}
+        after_native = {str(STRATEGY): Decimal("22"), "EXTERNAL": Decimal("-22")}
         assert h.open_positions() == after_native, "premise: the framework netted it"
 
         with pytest.raises(ReconciliationFailedError) as caught:
@@ -477,19 +481,19 @@ class TestTheBrokersViewWins:
         assert result.reconcile_resolved == () and result.synthetic_positions == 0
         assert h.open_positions() == {str(STRATEGY): Decimal("10")}
 
-    def test_under_nautilus_defaults_the_same_restart_leaves_the_triple(self, harness):
-        """The 1.4A measurement, kept as a pin of the framework's own default:
-        ``EXTERNAL +10 / INTERNAL-DIFF −10`` beside the strategy, net correct."""
+    def test_under_nautilus_defaults_the_same_restart_trades_a_phantom_round_trip(self, harness):
+        """The framework's own default, pinned: the adapter's fabricated order is
+        still imported as ``EXTERNAL +10``. Up to 1.221 its undoing went to another
+        owner and both stayed open (1.4A's triple); since 1.231 it goes to
+        ``EXTERNAL`` too, which leaves a closed position of trades nobody made."""
         h = harness({NVDA.id: (10, 100.0)}, **NAUTILUS_DEFAULT_FILTER)
         h.seed(NVDA, 10)
 
         assert h.native() is True
 
-        assert h.open_positions() == {
-            str(STRATEGY): Decimal("10"),
-            "EXTERNAL": Decimal("10"),
-            "INTERNAL-DIFF": Decimal("-10"),
-        }
+        assert h.open_positions() == {str(STRATEGY): Decimal("10")}
+        (phantom,) = h.cache.positions_closed()
+        assert (str(phantom.strategy_id), phantom.event_count) == ("EXTERNAL", 2)
 
 
 def _remainders(logs) -> list[dict]:
@@ -502,16 +506,16 @@ class TestHoldingsTheAdapterCannotExpressAgainstTheRealEngine:
     over-import — and an unresolvable contract of another symbol is left out."""
 
     def test_f3_the_frameworks_own_pass_over_imports_a_whole_share(self, harness):
-        """Canary (measured 2026-10-07 on 1.220.0; holds on 1.221.0): given the IB adapter's
+        """Canary (measured 2026-10-07 on 1.220.0; holds on 1.231.0): given the IB adapter's
         precision-1 ``22.5`` report against a precision-0 equity, Nautilus's
-        pass inside ``node:connect`` adds ``INTERNAL-DIFF +1`` — the cache then
+        pass inside ``node:connect`` adds ``EXTERNAL +1`` — the cache then
         holds *more* than the broker. Fails by name if an upgrade changes it."""
         h = harness({NVDA.id: (22.5, 100.0)})
         h.seed(NVDA, 22)
 
         assert h.native() is True
 
-        assert h.open_positions() == {str(STRATEGY): Decimal(22), "INTERNAL-DIFF": Decimal(1)}
+        assert h.open_positions() == {str(STRATEGY): Decimal(22), "EXTERNAL": Decimal(1)}
 
     def test_the_phase_corrects_the_over_import_to_whole_shares_and_names_the_half(self, harness):
         h = harness({NVDA.id: (22.5, 100.0)})
@@ -727,7 +731,7 @@ class TestFrameworkCanaries:
 
     def test_f6_a_correction_never_lands_in_a_strategys_own_position(self, harness):
         """D-D's premise: a flat report against strategy ``+22`` leaves the
-        ``+22`` and opens ``INTERNAL-DIFF −22``."""
+        ``+22`` and opens ``EXTERNAL −22``."""
         h = harness()
         h.seed(NVDA, 22)
 
@@ -735,19 +739,19 @@ class TestFrameworkCanaries:
             PositionStatusReport.create_flat(ACCOUNT, NVDA.id, NVDA.size_precision, 0)
         )
 
-        assert h.open_positions() == {str(STRATEGY): Decimal("22"), "INTERNAL-DIFF": Decimal("-22")}
+        assert h.open_positions() == {str(STRATEGY): Decimal("22"), "EXTERNAL": Decimal("-22")}
 
     def test_f3_the_frameworks_pass_leaves_a_phantom_on_a_flat_broker(self, harness):
         """The p7-fill-0901 mechanism, for an instrument IB sends no row for:
-        success reported, phantom untouched, and no position report ever
-        requested for the phantom's instrument."""
+        success reported and phantom untouched. Since 1.231 the pass does ask about
+        the phantom's instrument, and takes "no report" as nothing to correct."""
         h = harness()
         h.seed(NVDA, 22)
 
         assert h.native() is True
 
         assert h.open_positions() == {str(STRATEGY): Decimal("22")}
-        assert h.client.position_calls == [None], "the per-cached-position sweep now fires"
+        assert h.client.position_calls == [None, NVDA.id]
 
     def test_f4_a_broker_position_is_imported_as_an_external_order(self, harness):
         h = harness({NVDA.id: (10, 100.0)}, **NAUTILUS_DEFAULT_FILTER)
@@ -921,16 +925,15 @@ _SHRUNK_REENTRY = textwrap.dedent(
 class TestTheShrunkReEntryAbortCanary:
     """F7, measured Task 1.4S and routed to Story 4.5: a restart after the
     broker's position *shrank* (10 → 4) against the ``EXTERNAL`` order a
-    previous restart imported makes Nautilus's own pass generate an
-    ``OrderUpdated`` below the filled quantity, and the process aborts on a
-    Rust panic — uncatchable, before any phase of ours runs. Pinned in a
-    subprocess because it kills the interpreter. When an upgrade fixes it,
-    this goes red by name and 4.5's routed item can be closed.
+    previous restart imported. Up to 1.221 Nautilus's own pass then generated an
+    ``OrderUpdated`` below the filled quantity and the process aborted on a Rust
+    panic, before any phase of ours ran. 1.231 fixed it. Still in a subprocess,
+    because a regression would kill the interpreter.
     """
 
-    def test_the_second_restart_aborts_the_process(self):
+    def test_the_second_restart_survives(self):
         """Under Nautilus's own default. Story 4.5's session config is the
-        twin in ``test_live_session_resume_engine.py`` (it does not abort)."""
+        twin in ``test_live_session_resume_engine.py``."""
         root = str(Path(__file__).resolve().parents[3])
         result = subprocess.run(
             [sys.executable, "-c", _SHRUNK_REENTRY.format(root=root, filter=False)],
@@ -940,9 +943,5 @@ class TestTheShrunkReEntryAbortCanary:
             timeout=120,
         )
 
-        assert "FIRST_RESTART_OK" in result.stdout, result.stderr[-2000:]
-        assert "SECOND_RESTART_RETURNED" not in result.stdout
-        assert result.returncode != 0
-        # 1.220 worded it "raw outside valid range"; 1.221 names the constructor.
-        assert "Quantity::from_raw" in result.stderr
-        assert "QUANTITY_RAW_MAX" in result.stderr
+        assert "SECOND_RESTART_RETURNED" in result.stdout, result.stderr[-2000:]
+        assert result.returncode == 0

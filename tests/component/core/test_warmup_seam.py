@@ -14,26 +14,31 @@ history callback, so
   now named, one ``warmup.seam_gap`` WARNING per missed bar. It is **not**
   replayed (the PO's ruling): a replayed bar could signal on a stale price.
 
-Measured before these tests were written (Task 1.4): ``Cache.add_bars`` keeps
-only history *newer* than the latest cached bar, so a live bar cached while the
-request was in flight hides the whole history window from ``cache.bar()`` — the
-watermark therefore comes from an instance-level ``handle_bars`` wrapper, which
-sees the history batch before the callback; live bars are cached by
+The cache mixes history with the live bars cached while the request was in flight,
+so ``cache.bar()`` cannot say where the history ended. The watermark comes from the
+history bars themselves, through an instance-level ``handle_bar`` wrapper: since
+nautilus 1.231 each arrives as ``handle_bar(bar, True)`` before the callback. Live
+bars are cached by
 ``DataEngine._handle_bar`` whether or not the strategy has subscribed, so the
 gap is readable from the cache inside the callback.
 """
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 import structlog
 from nautilus_trader.common.component import is_logging_initialized
 from structlog.testing import capture_logs
 
+from src.core.live_order_path import install_order_path
 from src.core.live_session_warmup import (
     COMPLETED_EVENT,
     SEAM_DUPLICATE_EVENT,
     SEAM_GAP_EVENT,
     WarmupWatch,
 )
+from src.core.live_strategy_guard import StrategyGuard
 from tests.component.core.test_strategy_warmup_engine import (
     FLAT,
     MINUTE,
@@ -166,3 +171,24 @@ def test_an_empty_history_filters_nothing(make):
 
     assert _events(logs, SEAM_DUPLICATE_EVENT) == []
     assert _counts(harness) == [1, 1]
+
+
+@pytest.mark.parametrize("make", STRATEGIES)
+def test_the_whole_live_handler_chain_warms_the_indicators(make):
+    """Every wrapper the runner puts on ``handle_bar``, in its order: the guard, the
+    order path's catch-up gate, then the warm-up watch. One that cannot take a
+    history bar (nautilus 1.231: ``handle_bar(bar, True)``) leaves them cold."""
+    log = structlog.get_logger("test")
+    strategy = make()
+    guard = StrategyGuard(log=log, time_source=lambda: datetime(2023, 11, 14, tzinfo=UTC))
+    guard.wrap(strategy, spec_strategy_id="spec")
+    install_order_path(strategy, SimpleNamespace(submission_withheld=False), log)
+    watcher = WarmupWatch(log=log, deadline_seconds=75.0)
+    harness = _Harness(strategy, history=_history(FLAT), watch=watcher)
+
+    harness.start()
+    harness.live(1, 100.0)
+
+    assert _counts(harness) == [SLOW + 1, SLOW + 1]
+    assert harness.seen_at_bar == [True]
+    assert guard.failures == ()

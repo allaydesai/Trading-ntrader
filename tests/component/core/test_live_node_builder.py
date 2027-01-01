@@ -12,6 +12,7 @@ integration tier instead (tests/integration/core/test_live_node_lifecycle.py).
 import ast
 import importlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from ibapi.common import MarketDataTypeEnum  # type: ignore[import-untyped]
@@ -168,8 +169,9 @@ class TestConfigShape:
         assert (data.ibg_host, data.ibg_port) == ("10.0.0.7", 7497)
         assert (exec_.ibg_host, exec_.ibg_port) == ("10.0.0.7", 7497)
         assert data.connection_timeout == 123
-        assert data.request_timeout == 45
+        assert data.request_timeout_secs == 45
         assert exec_.connection_timeout == 123
+        assert exec_.request_timeout_secs == 45
         assert exec_.account_id == "DU0000000"
 
     @pytest.mark.component
@@ -1049,7 +1051,7 @@ class TestRedisCacheWiring:
 
         ``TradingNode(config=...)`` is the call that hangs forever against an
         unreachable Redis (``CacheDatabaseAdapter.__init__`` blocks and
-        ``DatabaseConfig(timeout=...)`` does not bound it). So the preflight
+        ``DatabaseConfig(connection_timeout=...)`` does not bound it). So the preflight
         must raise strictly before that constructor is reached, and asserting
         the exception type alone would not prove it.
         """
@@ -1158,6 +1160,8 @@ class _StubNode:
     """Stands in for a TradingNode so no kernel is constructed in this tier."""
 
     class _Kernel:
+        exec_engine = SimpleNamespace(_find_matching_cached_order=None)
+
         def get_log_guard(self):
             return None
 
@@ -1368,7 +1372,7 @@ class TestEngineGracefulShutdownOnException:
         ["LiveDataEngineConfig", "LiveExecEngineConfig", "LiveRiskEngineConfig"],
     )
     def test_the_nautilus_default_is_still_false(self, config_name):
-        """The canary. All three default ``False`` at 1.221.0, which is why this
+        """The canary. All three default ``False`` at 1.231.0, which is why this
         repo inherited ``os._exit(1)`` for the whole of Epics 1 and 2. If an
         upgrade flips a default, this fails **by name** and the change becomes a
         decision instead of a silent behaviour change — including the reverse
@@ -1430,6 +1434,7 @@ class TestInFlightCheckIsExplicit:
         assert cfg.exec_engine.inflight_check_retries == 5
         assert cfg.exec_engine.reconciliation_startup_delay_secs == 10.0
         assert cfg.exec_engine.open_check_interval_secs is None
+        assert cfg.exec_engine.position_check_interval_secs is None
 
     @pytest.mark.component
     def test_the_nautilus_stock_defaults_still_equal_our_explicit_values(self):
@@ -1495,6 +1500,7 @@ class TestOpenOrderCheckIsDeliberatelyOff:
         cfg = build_trading_node_config(_settings(), trader_id=TRADER_ID)
 
         assert cfg.exec_engine.open_check_interval_secs is None
+        assert cfg.exec_engine.position_check_interval_secs is None
 
     @pytest.mark.component
     def test_the_builder_passes_the_open_check_explicitly(self):
@@ -1511,6 +1517,7 @@ class TestOpenOrderCheckIsDeliberatelyOff:
         (call,) = calls
         passed = {k.arg: k.value for k in call.keywords}
         assert "open_check_interval_secs" in passed
+        assert "position_check_interval_secs" in passed
         value = passed["open_check_interval_secs"]
         assert isinstance(value, ast.Name) and value.id == "EXEC_ENGINE_OPEN_CHECK_INTERVAL_SECS"
 
@@ -1519,9 +1526,9 @@ class TestUnclaimedExternalOrdersAreFiltered:
     """Story 4.5 (D-A) — the IB adapter's fabricated per-position ``FILLED``
     order is dropped by the framework instead of imported as ``EXTERNAL``.
 
-    Without it every mid-position restart leaves the strategy beside
-    ``EXTERNAL +N / INTERNAL-DIFF −N`` (Story 4.2, measured 1.4A), and a later
-    restart after the position shrank aborts the process (1.4S). Nautilus
+    Without it every mid-position restart trades a phantom ``EXTERNAL`` round trip
+    beside the strategy (Story 4.2, measured 1.4A; before 1.231 it stayed open, and
+    a later restart after the position shrank aborted the process, 1.4S). Nautilus
     defaults the switch **off**, so this is a deliberate departure from the
     wheel's default, pinned on both halves like the fields above.
     """
@@ -1592,7 +1599,7 @@ class TestExecClientDefaultRouting:
     def test_the_nautilus_default_is_still_no_default_routing(self):
         """The canary, in the shape this file already uses for
         ``graceful_shutdown_on_exception``. ``RoutingConfig`` defaults
-        ``default=False`` at 1.221.0 (``live/config.py:190-205``), which is why
+        ``default=False`` at 1.231.0 (``live/config.py``), which is why
         the explicit ``True`` is load-bearing rather than decorative. If an
         upgrade flips it, this fails by name and the change becomes a decision.
         """

@@ -2,9 +2,9 @@
 
 **What the adapter does itself.** On every reconnect ``_resubscribe_all`` calls
 each subscription's stored handle, ``partial(subscribe_historical_bars, ...,
-params=)``, which re-issues the history request. Up to nautilus 1.220 that handle
-could not be called (upstream #3002) and this module carried the fix; 1.221 fixed
-it, so nothing here makes the request work any more.
+params=)``, which re-issues the history request. Since nautilus 1.231 it does so
+under a **new** request id, and it also resubscribes when a data farm comes back
+(``2104``/``2106``) without dropping the socket. Nothing here makes the request work.
 
 **What it still does not do** is tell anyone when the feed stays dead. A
 resubscribe that raises is logged and swallowed, and one IB refuses is logged as
@@ -23,7 +23,7 @@ wrapper installed after leaves the stored partial pointing at the stock method),
 so it runs inside ``node.build()``.
 
 **Installed via the exec factory** because the client is shared: data and exec
-use one ``(host, port, client_id, fetch_all_open_orders)`` (``factories.py``), so
+use one ``(host, port, client_id)`` (``factories.py``), so
 the exec client's ``_client`` is the data client's (story D-A). A data-factory
 subclass would break two integration pins for nothing.
 
@@ -33,27 +33,39 @@ history request was re-issued. A resubscribe that raises is logged as
 text: third-party messages can carry the account, NFR26), noted on the client
 for :class:`BarFeedWatch`, and re-raised, so the adapter's own log is unchanged.
 
-**What the replay may skip.** The adapter drops a replayed bar older than
-``_subscription_start_times``, which it moves to the *last* disconnection. When
-the connection drops again before a replay arrives, that is later than bars never
-delivered, and the strategy's indicators would silently miss them. So the wrapper
-puts the first subscription's start back, as the 1.220 handle had it; the adapter's
-``_bar_type_to_last_bar`` guard drops whatever was already delivered.
+**What the replay may skip, and repeat.** The adapter drops a replayed bar older
+than ``_subscription_start_times``, which it moves to the *last* disconnection.
+When the connection drops again before a replay arrives, that is later than bars
+never delivered, and the strategy's indicators would silently miss them. So the
+wrapper puts the first subscription's start back, and the adapter's
+``_bar_type_to_last_bar`` guard drops whatever was already delivered. Since 1.231
+the adapter forgets that guard on every disconnection
+(``_clear_bar_tracking_state``), which would replay the whole session into the
+strategy, so the last bar seen is put back after it.
 
 **A refusal IB sends back** (code review P9, Allay 2026-10-13). IB refuses a
 history request through its error callback, not by a raise: a pacing ``162``,
 a ``504`` not-connected. The adapter retries only ``10189``/``366``/``102`` and
 logs any other code as "Unknown subscription error", leaving the subscription
-dead (``client/error.py:151-174``). So the module also wraps the client's
+dead (``client/error.py``). So the module also wraps the client's
 ``_handle_subscription_error`` (looked up on the instance by
 ``process_error``): an error on a request it saw re-issued, with a code the adapter
-does not answer itself (``10182`` ends in another reconnect) and that is not a
-warning, is a lost feed. It is noted and logged as :data:`RESUBSCRIBE_FAILED_EVENT`
-(``error_type="ib_error"`` and the code), then delegated unchanged. A
-subscription the session unsubscribes is removed before IB's ``162`` cancel
-answer arrives, so teardown never trips it (P24's log, 2026-10-13).
+does not answer itself and that is not a warning, is a lost feed. It is noted and
+logged as :data:`RESUBSCRIBE_FAILED_EVENT` (``error_type="ib_error"`` and the
+code), then delegated unchanged. A subscription the session unsubscribes is
+removed before IB's ``162`` cancel answer arrives, so teardown never trips it
+(P24's log, 2026-10-13).
+
+**A feed the data farm dropped** (``10182``, "failed to request live updates").
+Up to 1.221 the adapter answered it with a full reconnect. 1.231 keeps the socket,
+and the order channel, and waits for the farm's "OK" message; if that message never
+comes, or came first, the feed stays dead without a word. So a ``10182`` on a bar
+subscription starts a clock that re-issuing the request stops. Past
+:data:`FARM_RECOVERY_GRACE_SECONDS`, :class:`BarFeedWatch` runs the adapter's own
+farm recovery: the request is then restored, or refused and the session stops.
 """
 
+import time
 from typing import Any, ClassVar
 
 import structlog
@@ -70,7 +82,9 @@ __all__ = [
     "RESUBSCRIBED_EVENT",
     "RESUBSCRIBE_FAILED_EVENT",
     "BarFeedLostError",
+    "CLEAR_TRACKING_ATTRIBUTE",
     "ERROR_HANDLER_ATTRIBUTE",
+    "FARM_RECOVERY_GRACE_SECONDS",
     "BarFeedWatch",
     "install_bar_resubscribe_watch",
     "watched_reconciler",
@@ -110,8 +124,24 @@ _STOCK_ERROR_ATTRIBUTE = "_ntrader_stock_handle_subscription_error"
 #: The request ids of the bar subscriptions re-issued after a reconnect.
 _REISSUED_ATTRIBUTE = "_ntrader_bar_feed_reissued"
 
-#: Codes the adapter answers itself: retried, or (10182) another reconnect.
-_ADAPTER_ANSWERED_CODES = frozenset({10189, 366, 102, 10182})
+#: The adapter's method that forgets the last bar of every subscription.
+CLEAR_TRACKING_ATTRIBUTE = "_clear_bar_tracking_state"
+
+#: The stock method behind it, kept for the same reason.
+_STOCK_CLEAR_ATTRIBUTE = "_ntrader_stock_clear_bar_tracking_state"
+
+#: Bar subscriptions a data farm dropped, by name, and when (``time.monotonic``).
+_FARM_DROPPED_ATTRIBUTE = "_ntrader_bar_feed_farm_dropped"
+
+#: "Failed to request live updates (disconnected)": the data farm dropped the feed.
+_FARM_DROPPED_CODE = 10182
+
+#: How long the adapter's own recovery, on the farm's "OK", is given first. Longer
+#: than a farm restart: asking while the farm is down would be refused.
+FARM_RECOVERY_GRACE_SECONDS = 600.0
+
+#: Codes the adapter answers itself: retried, or (10182) resubscribed on farm "OK".
+_ADAPTER_ANSWERED_CODES = frozenset({10189, 366, 102, _FARM_DROPPED_CODE})
 
 logger = structlog.get_logger(__name__)
 
@@ -131,14 +161,14 @@ def install_bar_resubscribe_watch(client: Any) -> None:
             subscription is made.
 
     Raises:
-        AttributeError: If the client has no ``subscribe_historical_bars`` or
-            ``_handle_subscription_error`` — the upstream shape this targets has
-            moved. Loud at build time on purpose, the ``live_exec_avg_px``
-            precedent.
+        AttributeError: If the client has no ``subscribe_historical_bars``,
+            ``_handle_subscription_error`` or ``_clear_bar_tracking_state`` — the
+            upstream shape this targets has moved. Loud at build time on purpose.
     """
     stock = getattr(client, _STOCK_ATTRIBUTE, None) or getattr(client, METHOD_ATTRIBUTE)
     failures: list[tuple[str, str]] = getattr(client, FAILURES_ATTRIBUTE, [])
     reissued: set[int] = getattr(client, _REISSUED_ATTRIBUTE, set())
+    dropped: dict[str, float] = getattr(client, _FARM_DROPPED_ATTRIBUTE, {})
 
     async def subscribe_historical_bars(
         bar_type: Any,
@@ -158,10 +188,13 @@ def install_bar_resubscribe_watch(client: Any) -> None:
         if subscription is None or subscription.handle.keywords.get("params") is not params:
             await stock(**call)
             return
-        reissued.add(subscription.req_id)
         try:
             await stock(**call)
-            client._subscription_start_times[subscription.req_id] = params["first_start_ns"]
+            # Looked up again: the adapter replaced it under a new request id.
+            req_id = client._subscriptions.get(name=str(bar_type)).req_id
+            reissued.add(req_id)
+            dropped.pop(str(bar_type), None)
+            client._subscription_start_times[req_id] = params["first_start_ns"]
         except Exception as exc:
             failures.append((str(bar_type), type(exc).__name__))
             logger.error(
@@ -170,15 +203,33 @@ def install_bar_resubscribe_watch(client: Any) -> None:
             raise
         logger.info(RESUBSCRIBED_EVENT, bar_type=str(bar_type))
 
-    _install_refusal_watch(client, failures, reissued)
+    _install_refusal_watch(client, failures, reissued, dropped)
+    _install_last_bar_memory(client)
     setattr(client, _STOCK_ATTRIBUTE, stock)
     setattr(client, FAILURES_ATTRIBUTE, failures)
     setattr(client, _REISSUED_ATTRIBUTE, reissued)
+    setattr(client, _FARM_DROPPED_ATTRIBUTE, dropped)
     setattr(client, METHOD_ATTRIBUTE, subscribe_historical_bars)
 
 
+def _install_last_bar_memory(client: Any) -> None:
+    """Keep the last bar seen across a disconnection, so a replay repeats none."""
+    stock = getattr(client, _STOCK_CLEAR_ATTRIBUTE, None) or getattr(
+        client, CLEAR_TRACKING_ATTRIBUTE
+    )
+
+    async def clear_bar_tracking_state() -> None:
+        seen = dict(client._bar_type_to_last_bar)
+        await stock()
+        for name, bar in seen.items():
+            client._bar_type_to_last_bar.setdefault(name, bar)
+
+    setattr(client, _STOCK_CLEAR_ATTRIBUTE, stock)
+    setattr(client, CLEAR_TRACKING_ATTRIBUTE, clear_bar_tracking_state)
+
+
 def _install_refusal_watch(
-    client: Any, failures: list[tuple[str, str]], reissued: set[int]
+    client: Any, failures: list[tuple[str, str]], reissued: set[int], dropped: dict[str, float]
 ) -> None:
     """Note an IB error on a re-issued bar request as a lost feed (code review P9)."""
     stock = getattr(client, _STOCK_ERROR_ATTRIBUTE, None) or getattr(
@@ -202,10 +253,28 @@ def _install_refusal_watch(
                 error_type="ib_error",
                 error_code=error_code,
             )
+        if error_code == _FARM_DROPPED_CODE and _is_bar_subscription(subscription):
+            dropped.setdefault(str(subscription.name), time.monotonic())
         await stock(req_id, error_code, error_string)
 
     setattr(client, _STOCK_ERROR_ATTRIBUTE, stock)
     setattr(client, ERROR_HANDLER_ATTRIBUTE, handle_subscription_error)
+
+
+def _is_bar_subscription(subscription: Any) -> bool:
+    return "bar_type" in getattr(getattr(subscription, "handle", None), "keywords", {})
+
+
+async def _recover_overdue_feeds(client: Any) -> None:
+    """Run the adapter's farm recovery for a feed whose farm never said "OK"."""
+    dropped: dict[str, float] = getattr(client, _FARM_DROPPED_ATTRIBUTE, {})
+    for name in [name for name in dropped if client._subscriptions.get(name=name) is None]:
+        del dropped[name]  # unsubscribed meanwhile: nothing left to recover
+    if not dropped or time.monotonic() - min(dropped.values()) < FARM_RECOVERY_GRACE_SECONDS:
+        return
+    running = client._data_farm_resubscription_task
+    if client._is_client_ready.is_set() and (running is None or running.done()):
+        await client._resubscribe_after_farm_recovery()
 
 
 class BarFeedWatch:
@@ -235,9 +304,12 @@ class BarFeedWatch:
         Raises:
             BarFeedLostError: A resubscribe failed since the session started.
         """
-        failure = self._first_failure()
-        if failure is not None:
-            bar_type, error_type = failure
+        client = self._client()
+        if client is not None:
+            await _recover_overdue_feeds(client)
+        failures = getattr(client, FAILURES_ATTRIBUTE, None)
+        if failures:
+            bar_type, error_type = failures[0]
             raise BarFeedLostError(
                 f"The bar feed for {bar_type} could not be restored after a reconnect "
                 f"({error_type}). The session stopped rather than stay connected without "
@@ -245,13 +317,11 @@ class BarFeedWatch:
             )
         await self._reconciler.on_tick()
 
-    def _first_failure(self) -> tuple[str, str] | None:
+    def _client(self) -> Any | None:
         try:
-            client = find_ib_exec_client(self._node)._client
+            return find_ib_exec_client(self._node)._client
         except (BrokerStateAdapterError, AttributeError):
             return None  # no IB client: the reconciler names that on its own path
-        failures = getattr(client, FAILURES_ATTRIBUTE, None)
-        return failures[0] if failures else None
 
 
 def watched_reconciler(**kwargs: Any) -> BarFeedWatch:

@@ -292,7 +292,7 @@ class TestRuntimeCorrectionsAreBrokerWard:
         assert h.net(NVDA) == 5
         assert h.portfolio.net_position(NVDA.id) == 5
         (position,) = h.cache.positions_open()
-        assert str(position.strategy_id) == "INTERNAL-DIFF"
+        assert str(position.strategy_id) == "EXTERNAL"
         assert Decimal(str(position.avg_px_open)) == Decimal("101.25")
         (record,) = [e for e in logs if e["event"] == DISCREPANCY_EVENT]
         assert (
@@ -379,7 +379,7 @@ class TestAFractionalRemainderWhileRunning:
         whole-share view, not the exact read, so the session keeps running."""
         h = harness()
         h.seed(NVDA, 22)
-        h.seed(NVDA, 1, StrategyId("INTERNAL-DIFF"))
+        h.seed(NVDA, 1, StrategyId("EXTERNAL"))
         reconciler, clock = _reconciler(h, _state((NVDA.id, "22.5", "100")))
 
         _cycles(h, reconciler, clock, 2)
@@ -427,13 +427,13 @@ class TestAStrandedOrderIsClearedByTheRunningSession:
 
         _cycles(h, reconciler, clock, 3)
         assert h.cache.order(ClientOrderId("O-STRANDED-2")).status_string() == "ACCEPTED"
-        assert h.open_positions() == {"INTERNAL-DIFF": Decimal(10)}
+        assert h.open_positions() == {"EXTERNAL": Decimal(10)}
         _cycles(h, reconciler, clock, 1)
 
         order = h.cache.order(ClientOrderId("O-STRANDED-2"))
         assert order.status_string() == "CANCELED"
         assert order.filled_qty == Quantity.from_int(0)
-        assert h.open_positions() == {"INTERNAL-DIFF": Decimal(10)}
+        assert h.open_positions() == {"EXTERNAL": Decimal(10)}
 
 
 class TestTheOnlyEngineMutationIsTheFrameworksOwnEntryPoint:

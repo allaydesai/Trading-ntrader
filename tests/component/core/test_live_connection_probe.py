@@ -305,9 +305,9 @@ class TestTheAdaptersOwnCacheKey:
 
     Every other test seeds ``IB_CLIENTS`` through ``ib_client_cache_key``, so it
     can only show the readers agree with that function. nautilus 1.221 added
-    ``fetch_all_open_orders`` to the key; with the old triple both readers went
-    blind and every session was refused at the account gate, while those tests
-    stayed green. Here the key is whatever ``get_cached_ib_client`` stores for
+    ``fetch_all_open_orders`` to the key and 1.231 took it out again; with the wrong
+    shape both readers go blind and every session is refused at the account gate,
+    while those tests stay green. Here the key is whatever ``get_cached_ib_client`` stores for
     the config the node is really built from.
     """
 
