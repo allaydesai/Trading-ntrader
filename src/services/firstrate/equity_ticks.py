@@ -98,7 +98,7 @@ def repad_equity(instrument: Equity, precision: int, increment: Price | None = N
                 f"{instrument.id} ticks at {tick}, finer than its bars' {precision} price decimals."
             )
         increment = Price(tick, precision)
-    # Built directly: Equity.from_dict(Equity.to_dict(...)) drops max/min_quantity in 1.221.
+    # Built directly: Equity.from_dict(Equity.to_dict(...)) lost max/min_quantity up to 1.221.
     return Equity(
         instrument_id=instrument.id,
         raw_symbol=instrument.raw_symbol,

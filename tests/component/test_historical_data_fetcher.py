@@ -91,7 +91,7 @@ class TestHistoricalDataFetcherInitialization:
         """Test initialization with default catalog path."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog") as mock_catalog_cls:
+        with patch("src.services.data_fetcher.BarCatalog") as mock_catalog_cls:
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
 
             assert fetcher.client == mock_ibkr_client
@@ -106,7 +106,7 @@ class TestHistoricalDataFetcherInitialization:
         from src.services.data_fetcher import HistoricalDataFetcher
 
         custom_path = "/custom/path/catalog"
-        with patch("src.services.data_fetcher.ParquetDataCatalog") as mock_catalog_cls:
+        with patch("src.services.data_fetcher.BarCatalog") as mock_catalog_cls:
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client, catalog_path=custom_path)
 
             assert fetcher.catalog_path == Path(custom_path)
@@ -124,7 +124,7 @@ class TestFetchBars:
         """Test successful bar fetching."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
 
             # Mock the request_bars method
@@ -169,7 +169,7 @@ class TestFetchBars:
         """Test bar fetching with custom parameters."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_bars = AsyncMock(return_value=sample_bars)
 
@@ -198,7 +198,7 @@ class TestFetchBars:
         """Test bar fetching with empty result."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_bars = AsyncMock(return_value=[])
 
@@ -226,7 +226,7 @@ class TestFetchBars:
 
         mock_ibkr_client.is_connected = False
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
 
             start_date = datetime(2024, 1, 1)
@@ -249,7 +249,7 @@ class TestFetchBars:
         """Test bar fetching handles API errors."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_bars = AsyncMock(side_effect=RuntimeError("API Error"))
 
@@ -278,7 +278,7 @@ class TestFetchTicks:
         """Test successful tick fetching."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_ticks = AsyncMock(return_value=sample_ticks)
 
@@ -310,7 +310,7 @@ class TestFetchTicks:
         """Test tick fetching with multiple tick types."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_ticks = AsyncMock(return_value=sample_ticks)
 
@@ -337,7 +337,7 @@ class TestFetchTicks:
         """Test tick fetching with custom timezone."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_ticks = AsyncMock(return_value=sample_ticks)
 
@@ -363,7 +363,7 @@ class TestFetchTicks:
         """Test tick fetching with empty result."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_ticks = AsyncMock(return_value=[])
 
@@ -390,7 +390,7 @@ class TestFetchTicks:
 
         mock_ibkr_client.is_connected = False
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
 
             start_date = datetime(2024, 1, 1)
@@ -418,7 +418,7 @@ class TestRequestInstruments:
         """Test successful instrument request."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
 
             mock_instrument = MagicMock()
@@ -448,7 +448,7 @@ class TestRequestInstruments:
         """Test instrument request with multiple contracts."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
 
             # Create multiple mock contracts
@@ -470,7 +470,7 @@ class TestRequestInstruments:
         """Test instrument request with empty result."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_instruments = AsyncMock(return_value=[])
 
@@ -489,7 +489,7 @@ class TestRequestInstruments:
 
         mock_ibkr_client.is_connected = False
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
 
             with pytest.raises(RuntimeError) as exc_info:
@@ -505,7 +505,7 @@ class TestRequestInstruments:
         """Test instrument request handles API errors."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_instruments = AsyncMock(
                 side_effect=RuntimeError("Invalid contract")
@@ -528,7 +528,7 @@ class TestRateLimitingIntegration:
         """Test rate limiter is called before fetching bars."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_bars = AsyncMock(return_value=sample_bars)
 
@@ -550,7 +550,7 @@ class TestRateLimitingIntegration:
         """Test rate limiter is called before fetching ticks."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_ticks = AsyncMock(return_value=sample_ticks)
 
@@ -571,7 +571,7 @@ class TestRateLimitingIntegration:
         """Test rate limiter is called before requesting instruments."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_instruments = AsyncMock(return_value=[MagicMock()])
 
@@ -591,7 +591,7 @@ class TestCatalogIntegration:
         """Test catalog writes bars with skip_disjoint_check=True."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_fetcher.BarCatalog", return_value=mock_catalog):
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client)
             mock_ibkr_client.client.request_bars = AsyncMock(return_value=sample_bars)
 
@@ -611,7 +611,7 @@ class TestCatalogIntegration:
         """Test catalog path is created correctly."""
         from src.services.data_fetcher import HistoricalDataFetcher
 
-        with patch("src.services.data_fetcher.ParquetDataCatalog") as mock_catalog_cls:
+        with patch("src.services.data_fetcher.BarCatalog") as mock_catalog_cls:
             custom_path = "/my/custom/path"
             fetcher = HistoricalDataFetcher(client=mock_ibkr_client, catalog_path=custom_path)
 

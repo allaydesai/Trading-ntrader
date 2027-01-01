@@ -6,7 +6,8 @@ from typing import List
 
 from nautilus_trader.adapters.interactive_brokers.common import IBContract
 from nautilus_trader.model.data import Bar, QuoteTick, TradeTick
-from nautilus_trader.persistence.catalog import ParquetDataCatalog
+
+from src.services.bar_catalog import BarCatalog
 
 from .ibkr_client import IBKRHistoricalClient
 
@@ -36,7 +37,7 @@ class HistoricalDataFetcher:
         """
         self.client = client
         self.catalog_path = Path(catalog_path)
-        self.catalog = ParquetDataCatalog(str(self.catalog_path))
+        self.catalog = BarCatalog(str(self.catalog_path))
 
     async def fetch_bars(
         self,

@@ -4,7 +4,7 @@ import asyncio
 from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Dict
+from typing import Any, Dict
 
 import structlog  # noqa: E402
 from ibapi.common import MarketDataTypeEnum  # type: ignore
@@ -15,6 +15,7 @@ from nautilus_trader.adapters.interactive_brokers.historical.client import (
 from nautilus_trader.common import component as _nautilus_component
 from nautilus_trader.model.identifiers import InstrumentId
 
+from src.core.ib_contract_lookup import install_contract_lookup_deadline
 from src.utils.logging import get_nautilus_log_guard, set_nautilus_log_guard
 
 logger = structlog.get_logger(__name__)
@@ -102,6 +103,15 @@ class RateLimiter:
                 # Loop back to re-check after sleeping
 
 
+def _adopt(client: Any) -> None:
+    """Keep a new client's log guard alive and bound how long it looks a contract up."""
+    if hasattr(client, "_log_guard"):
+        set_nautilus_log_guard(client._log_guard)
+    inner = getattr(client, "_client", None)
+    if inner is not None:
+        install_contract_lookup_deadline(inner)
+
+
 class IBKRHistoricalClient:
     """
     Wrapper around Nautilus HistoricInteractiveBrokersClient.
@@ -161,8 +171,7 @@ class IBKRHistoricalClient:
                 market_data_type=self._market_data_type,
                 log_level="INFO",
             )
-        if hasattr(self.client, "_log_guard"):
-            set_nautilus_log_guard(self.client._log_guard)
+        _adopt(self.client)
         self._active_client_id = client_id
 
     async def _stop_inner(self) -> None:
@@ -384,8 +393,8 @@ class IBKRHistoricalClient:
         send resolvable tickers to manual research.
 
         ``None`` means the request resolved neither way: IBKR error 200 ("no security
-        definition") ends the request without an exception, so Nautilus's 10s
-        ``_await_request`` expires and returns its default. A genuine timeout looks
+        definition") never completes the request, so the 10 s deadline of
+        :mod:`src.core.ib_contract_lookup` expires. A genuine timeout looks
         identical; the caller treats both as retryable and downgrades to NOT_FOUND
         after retries.
 
