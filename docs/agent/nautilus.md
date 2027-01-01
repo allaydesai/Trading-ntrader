@@ -140,6 +140,9 @@ The venue must match between instrument, bars, and engine setup.
 - **Bar steps.** A step must divide its unit and be smaller than it: `60-MINUTE` and `45-MINUTE` raise; use `1-HOUR`.
 - **Internal bars.** A first source bar stamped exactly on a window boundary closes a window of its own. 1.221 folded it into the next one. Later bars are the same.
 - **Bracket exit filled in part.** The other exit shrinks to the quantity still open. 1.221 cancelled it, which left the rest without a stop.
+  **If the second exit then also fills only in part**, 1.231 cancels it and the remainder is held with no stop
+  (an upstream defect, backtests only; it needs two bars too thin for the order). Pinned in
+  `tests/integration/core/test_default_fills.py`.
 
 ### Fill and Fee Models
 
