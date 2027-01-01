@@ -18,6 +18,7 @@ from nautilus_trader.model.events import OrderFilled
 from nautilus_trader.model.objects import Money
 
 from src.core.fx_rates import ACCOUNT_CURRENCY, FxRateBook, FxRateFeeder, needs_conversion
+from src.core.metrics import replace_trades
 
 
 class FxRateMissingError(RuntimeError):
@@ -127,14 +128,16 @@ def settle_fx_results(engine: BacktestEngine) -> dict[str, Decimal]:
     """Fail on a missing rate, then give the analyzer every FX trade's P&L in USD.
 
     Nautilus' analyzer keys realised P&L by the position's settlement currency, so a USDJPY
-    trade would be missing from every USD statistic. Each converted trade is added in USD
-    (``add_trade`` replaces by position id, so calling this twice is harmless). Returns
+    trade would be missing from every USD statistic, or (since 1.229) be there at the
+    portfolio's own single-rate conversion without its USD commission. Each converted trade
+    is set in USD (``replace_trades``, so calling this twice is harmless). Returns
     :func:`usd_realised_pnls`; a run with no conversion returns ``{}`` and touches nothing.
     """
     usd_pnls = usd_realised_pnls(engine)
-    analyzer = engine.portfolio.analyzer
-    for position in engine.cache.positions_closed():
-        if position.id.value in usd_pnls:
-            usd = Money(usd_pnl(position, usd_pnls), ACCOUNT_CURRENCY)
-            analyzer.add_trade(position.id, usd)
+    settled = {
+        position.id: Money(usd_pnl(position, usd_pnls), ACCOUNT_CURRENCY)
+        for position in engine.cache.positions_closed()
+        if position.id.value in usd_pnls
+    }
+    replace_trades(engine.portfolio.analyzer, settled)
     return usd_pnls

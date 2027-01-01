@@ -1,7 +1,7 @@
 """Custom fill models for realistic backtest execution.
 
 ``GapAwareFillModel`` corrects three artifacts of the Nautilus ``SimulatedExchange``
-when matching against L1 daily-bar data (verified against nautilus_trader 1.221):
+when matching against L1 daily-bar data (verified against nautilus_trader 1.231):
 
 1. **Stop-market gap fills** — the engine fills a triggered stop-market order at
    its trigger price even when the bar *opens* beyond it (an overnight gap),
@@ -198,13 +198,11 @@ class GapAwareFillModel(_WithholdingFillModel):
     def __init__(
         self,
         prob_fill_on_limit: float = 1.0,
-        prob_fill_on_stop: float = 1.0,
         prob_slippage: float = 0.0,
         random_seed: int | None = None,
     ) -> None:
         super().__init__(
             prob_fill_on_limit=prob_fill_on_limit,
-            prob_fill_on_stop=prob_fill_on_stop,
             prob_slippage=prob_slippage,
             random_seed=random_seed,
         )

@@ -1,24 +1,29 @@
 """Test suite for performance metrics using Nautilus Trader analytics framework."""
 
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import List
 
 import numpy as np
 import pandas as pd
 import pytest
+from nautilus_trader.analysis import Expectancy as StockExpectancy
 from nautilus_trader.analysis import (
-    Expectancy,
     PortfolioAnalyzer,
     PortfolioStatistic,
     ProfitFactor,
     ReturnsAverageLoss,
     ReturnsAverageWin,
     ReturnsVolatility,
+    RiskReturnRatio,
     SharpeRatio,
     SortinoRatio,
     WinRate,
 )
 from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
+from nautilus_trader.model.currencies import JPY, USD
+from nautilus_trader.model.identifiers import PositionId
+from nautilus_trader.model.objects import Money
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 
 from src.core.backtest_venue import new_backtest_engine
@@ -28,7 +33,9 @@ from src.core.metrics import (
     CalendarDayVolatility,
     PerformanceCalculator,
     fresh_analyzer,
+    performance_stats_pnls,
     performance_stats_returns,
+    replace_trades,
 )
 
 
@@ -130,7 +137,7 @@ class TestNautilusStatistics:
 
     def test_expectancy_calculation(self):
         """Test expectancy calculation."""
-        expectancy = Expectancy()
+        expectancy = StockExpectancy()
 
         returns = create_returns_series([0.02, -0.01, 0.03, -0.005, 0.01])
 
@@ -252,6 +259,50 @@ SPARSE = pd.Series(
 )
 
 
+def _account_over(*totals: str) -> SimpleNamespace:
+    """An account whose USD balance was ``totals`` on consecutive days."""
+    day = 86_400_000_000_000
+    events = [
+        SimpleNamespace(
+            ts_event=i * day,
+            balances=[SimpleNamespace(currency=USD, total=Money(total, USD))],
+        )
+        for i, total in enumerate(totals)
+    ]
+    return SimpleNamespace(
+        events=events,
+        starting_balances=lambda: {USD: Money(totals[0], USD)},
+        balances_total=lambda: {USD: Money(totals[-1], USD)},
+    )
+
+
+@pytest.mark.component
+class TestReplaceTrades:
+    """The portfolio records each close itself since nautilus 1.229, and ``add_trade`` appends."""
+
+    def test_the_given_pnl_is_the_only_one_however_often_it_is_set(self):
+        analyzer, first, second = PortfolioAnalyzer(), PositionId("P-1"), PositionId("P-2")
+        analyzer.record_trade(first, Money(1000, JPY), 1)
+        analyzer.record_trade(first, Money("6.71", USD), 1)  # its own conversion, no commission
+        analyzer.record_trade(second, Money("3.00", USD), 2)
+        analyzer.add_trade(first, Money("6.71", USD), 1)
+
+        for _ in range(2):
+            replace_trades(analyzer, {first: Money("2.31", USD)})
+
+        assert analyzer.realized_pnls(USD).to_dict() == {"P-1": 2.31, "P-2": 3.0}
+        assert len(analyzer.realized_pnls(USD)) == 2
+        assert analyzer.realized_pnls(JPY).to_dict() == {"P-1": 1000.0}
+
+    def test_no_trades_changes_nothing(self):
+        analyzer = PortfolioAnalyzer()
+        analyzer.add_trade(PositionId("P-1"), Money("3.00", USD), 1)
+
+        replace_trades(analyzer, {})
+
+        assert analyzer.realized_pnls(USD).to_dict() == {"P-1": 3.0}
+
+
 @pytest.mark.component
 class TestCalendarDayStatistics:
     """Nautilus 1.221 ported the risk statistics to Rust and stopped counting the
@@ -329,6 +380,27 @@ class TestCalendarDayStatistics:
 
         assert stats["Sharpe Ratio (252 days)"] == pytest.approx(0.3022166352363534)
 
+    def test_an_accounts_own_daily_returns_do_not_replace_the_trades(self):
+        """Since nautilus 1.225 the analyzer's primary series is the account's daily returns
+        whenever its events span two days; every stored run measured the trades'."""
+        engine = new_backtest_engine(
+            BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True), run_analysis=False)
+        )
+        try:
+            analyzer = engine.portfolio.analyzer
+            analyzer.calculate_statistics(_account_over("100000", "100100", "100050"), [])
+            for timestamp, value in SPARSE.items():
+                analyzer.add_position_return(timestamp, value)
+            assert not analyzer.returns().equals(analyzer.position_returns())  # the trap
+
+            stats = performance_stats_returns(analyzer)
+            logged = analyzer.get_stats_returns_formatted()
+        finally:
+            engine.dispose()
+
+        assert stats["Sharpe Ratio (252 days)"] == pytest.approx(0.3022166352363534)
+        assert any("Sharpe" in line and "0.3022166" in line for line in logged)
+
     def test_a_fresh_analyzer_shares_no_state_with_its_source(self):
         class _Counting(PortfolioStatistic):
             def __init__(self) -> None:
@@ -359,6 +431,47 @@ class TestCalendarDayStatistics:
 
 
 @pytest.mark.component
+class TestTradeStatistics:
+    """The two per-trade statistics nautilus 1.231 redefined, kept as they were.
+
+    Six trades over six days, three of them on the first, one of them break-even.
+    The values are what the stock 1.221 statistics gave.
+    """
+
+    @pytest.fixture
+    def analyzer(self):
+        analyzer = PortfolioAnalyzer()
+        for stock in (RiskReturnRatio(), StockExpectancy()):
+            analyzer.register_statistic(stock)
+        days = (0, 0.2, 0.4, 2, 3, 7)
+        for n, (day, pnl, ret) in enumerate(
+            zip(days, (10, 20, -10, 0, 30, -20), (0.01, 0.02, -0.01, 0.0, 0.03, -0.02), strict=True)
+        ):
+            analyzer.add_trade(PositionId(f"P-{n}"), Money(pnl, USD))
+            analyzer.add_position_return(
+                pd.Timestamp("2024-01-01", tz="UTC") + pd.Timedelta(days=day), ret
+            )
+        return analyzer
+
+    def test_risk_return_is_measured_per_trade_not_per_day(self, analyzer):
+        stats = performance_stats_returns(analyzer)
+
+        assert stats["Risk Return Ratio"] == pytest.approx(0.26726124191242434)
+
+    def test_expectancy_is_the_mean_over_every_trade(self, analyzer):
+        """Trades times expectancy is the total P&L; the break-even one counts."""
+        stats = performance_stats_pnls(analyzer, USD)
+
+        assert stats["Expectancy"] == pytest.approx(30 / 6)
+
+    def test_the_stock_ones_still_measure_something_else(self, analyzer):
+        """The canary: when both agree with ours, ours can go."""
+        assert analyzer.get_performance_stats_position_returns()[
+            "Risk Return Ratio"
+        ] == pytest.approx(0.33738156, abs=1e-6)
+        assert analyzer.get_performance_stats_pnls(USD)["Expectancy"] == pytest.approx(30 / 5)
+
+
 class TestPerformanceCalculatorIntegration:
     """Test integration with PerformanceCalculator."""
 

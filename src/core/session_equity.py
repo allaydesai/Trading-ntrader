@@ -106,8 +106,8 @@ def _utc(stamp: datetime) -> datetime:
 class _TradeLeg:
     """A closed trade row as the leg a ``Position`` would have been.
 
-    ``PortfolioAnalyzer.calculate_statistics`` reads four members of a position
-    (``id``, ``realized_pnl``, ``ts_closed``, ``realized_return`` — story F2);
+    ``PortfolioAnalyzer.calculate_statistics`` reads five members of a position
+    (``id``, ``realized_pnl``, ``ts_last``, ``ts_closed``, ``realized_return`` — story F2);
     ``LiveHost.settle`` and the extractor read ``strategy_id``, ``is_open`` and
     ``is_closed``. This offers exactly those: a Nautilus upgrade that reads more
     fails with ``AttributeError`` rather than a defaulted value.
@@ -120,6 +120,11 @@ class _TradeLeg:
     ts_closed: int
     is_open: bool = False
     is_closed: bool = True
+
+    @property
+    def ts_last(self) -> int:
+        """A closed leg's last event is its close."""
+        return self.ts_closed
 
     @classmethod
     def from_row(cls, row: SessionTradeRow) -> "_TradeLeg":

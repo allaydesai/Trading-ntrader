@@ -1,6 +1,6 @@
 """Pre-trade margin check for backtests: futures (M3), spot FX (FX M4) and spot crypto (crypto M3).
 
-Nautilus 1.221 computes margin on a margin account but never refuses an order over it: the
+Nautilus 1.231 computes margin on a margin account but never refuses an order over it: the
 risk engine returns early for margin accounts (``risk/engine.pyx``: "TODO: Determine risk
 controls for margin") and the account clamps free balance at zero instead of failing. Left
 alone, a futures or FX backtest has unlimited leverage.

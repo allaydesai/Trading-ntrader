@@ -27,7 +27,6 @@ def make_fill_model(seed: int, kind: str = "default") -> FillModel:
         raise ValueError(f"Unknown fill model {kind!r}; expected one of {sorted(_MODELS)}")
     return _MODELS[kind](
         prob_fill_on_limit=0.95,
-        prob_fill_on_stop=0.95,
         prob_slippage=0.01,
         random_seed=seed,
     )

@@ -39,6 +39,7 @@ def _leg(pnl: str, realized_return: float, *, ts_closed: int):
         realized_return=realized_return,
         is_closed=True,
         is_open=False,
+        ts_last=ts_closed,
         ts_closed=ts_closed,
     )
 
