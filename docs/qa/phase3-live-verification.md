@@ -50,7 +50,7 @@ procedure passed; it is evidence that the tooling exists to run it.
 | | P22 | Holdings the adapter cannot express (a fractional share, an unresolvable contract) are named, not refused; `live reconcile` stays exact | ⏳ 2026-10-12: not arrangeable (no fractional or unresolvable holding; operator only) |
 | | P23 | A persistent runtime reconciliation failure withholds trading after three cycles and is re-granted by a clean cycle; drift stops; the withheld period reaches the sealed record | ✅ 2026-10-12: P23a + P23c passed. Found live: after any reconnect the IB adapter never resubscribes bars (see Result log; fixed by Story 5.9, proved live by P24) |
 | | P24 | Bars resume after a reconnect; the outage's replayed bars reach the indicators but no order | ✅ 2026-10-13: bars resubscribed and resumed, one `bars.catch_up count=2`, no order on an outage bar, orders flow again after the restore. Criterion 4 accepted by PO ruling: the gate's own record never fired because the monitor already withheld |
-| | P25 | A bracket's exits cancel or reduce each other at IBKR, the stop can still be changed, and a restart keeps the position, on nautilus 1.231. **Gate on merging the upgrade into `main`** | ⏳ 2026-12-31 (operator only) |
+| | P25 | A bracket's exits cancel or reduce each other at IBKR, the stop can still be changed, and a restart keeps the position, on nautilus 1.231. **Gate on any live or production use**, not on merging the upgrade | ⏳ 2027-01-01: not run (operator only) |
 | **Seal & compare** | `live seal` | A real traded session sealed and read in `/backtests` and `backtest compare` | ✅ 2026-10-12: `p12-0921` (1 closed trade; `--force` past `no_engine_state`, holdings unknown) and `p23-1012` (`--force`, one open −22 trade recorded) sealed at `--starting-capital 50000`. Both are listed in `/backtests` and their detail pages return 200 (p12 final balance $49,998.33 = 50,000 − 1.67, P12's P&L). `backtest compare` renders both beside a QQQ backtest; no NVDA backtest exists to pair them with |
 
 **Where the gate stands (2026-09-28, updated at the Epic 4 retrospective).** Connectivity, gate
@@ -3066,7 +3066,9 @@ row ⚠️.
 ## Procedure P25: a bracket's exits still protect the position on nautilus 1.231
 
 **Introduced by**: the nautilus-trader 1.221.0 upgrade (PR #125 review), extended for 1.231.0
-**Gate**: must pass before `feat/nautilus-upgrade` is merged into `main`.
+**Gate**: must pass before any live or production use of nautilus 1.231. It does not gate the merge:
+by Allay's decision on 2027-01-01, the upgrade merges into `main` before this procedure is run, and a
+failure is fixed on `main`.
 **Verifies**: what `tests/component/core/test_live_bracket_submission.py` cannot, because it
 happens at IBKR. 1.220 put the two exits in an explicit OCA group; since 1.221 it sends only `parentId`,
 and IBKR forms the group itself (see "Live brackets" in `docs/agent/nautilus.md`). 1.231 also names
@@ -3116,8 +3118,8 @@ As P23. In addition:
    still share one OCA group.
 7. After step 7 the account is flat in the instrument, with no working order for it.
 
-Any stop left working for more than the open position is a **fail**: cancel it by hand, and do not
-merge the upgrade.
+Any stop left working for more than the open position is a **fail**: cancel it by hand, fix it on
+`main`, and do not use the upgrade live or in production until this procedure passes.
 
 ### Result log
 
@@ -3125,3 +3127,4 @@ merge the upgrade.
 | ---- | -------- | ------ | ----- |
 | 2026-12-30 | nautilus 1.221 upgrade | ⏳ **Defined, not run** | No paper Gateway was available. What we send is pinned by the component test above. |
 | 2026-12-31 | nautilus 1.231 upgrade | ⏳ **Extended (step 6), not run** | No paper Gateway was available. |
+| 2027-01-01 | Allay (decision, no run) | ⏳ **Still not run; no longer gates the merge** | Allay decided that the upgrade merges into `main` before P25 is run, because nothing is in production yet. P25 still has to pass before any live or production use. A failure is fixed on `main`. |
