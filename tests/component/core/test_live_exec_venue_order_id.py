@@ -171,6 +171,7 @@ class _Session:
         reference: str = "O-1",
         side: str = "BOT",
         con_id: int = NVDA_CON_ID,
+        drain: bool = True,
     ) -> None:
         execution = Execution()
         execution.orderRef = reference
@@ -184,7 +185,8 @@ class _Session:
             commission_report=SimpleNamespace(commissionAndFees=1.0, currency="USD"),
             contract=SimpleNamespace(conId=con_id),
         )
-        self._drain()
+        if drain:
+            self._drain()
 
     def spread_execution(self, exec_id: str, **origin) -> None:
         """Both legs of 22 spreads, then the order status that prices them."""
@@ -213,6 +215,7 @@ NOT_PROVED_OURS = pytest.mark.parametrize(
         ({"client_id": 11}, True),
         ({"client_id": 0, "order_id": 0}, True),
         ({"client_id": 0, "order_id": 0, "reference": "O-1:7"}, True),
+        ({"client_id": 0, "order_id": 0, "reference": "O-1:999"}, True),
         ({"order_id": 0}, True),
         ({"order_id": 0, "reference": "O-2:7"}, True),
     ],
@@ -224,6 +227,7 @@ NOT_PROVED_OURS = pytest.mark.parametrize(
         "client only",
         "no number",
         "our number, but no client of ours",
+        "another number, and no client of ours",
         "ours, no number",
         "another reference's number",
     ],
@@ -408,6 +412,16 @@ class TestThePatch:
         assert live.order.status_string() == "FILLED"
         raise_on_unplaced_fill(live.harness.engine)
 
+    def test_an_earlier_fill_still_queued_settles_the_permanent_id_too(self, session):
+        """Two executions in one read of the socket: the engine has booked neither yet."""
+        live = session()
+
+        live.execution("E-1", 10, drain=False)
+        live.execution("E-2", 12, order_id=0)
+
+        assert live.order.status_string() == "FILLED"
+        raise_on_unplaced_fill(live.harness.engine)
+
     def test_the_permanent_id_of_an_earlier_fill_is_proof_enough(self, session):
         live = session()
 
@@ -498,6 +512,18 @@ class TestASpreadOrder:
         live.spread_execution("E-1", perm_id=PERM_ID + 1, client_id=11)
 
         assert self._legs(live) == {}
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            raise_on_unplaced_fill(live.harness.engine)
+
+    def test_its_first_leg_settles_the_permanent_id(self, session):
+        """The spread's own fill, which would say so, waits for an order status."""
+        live = session(spread=True)
+        live.open_order(perm_id=0)
+
+        live.execution("E-1.1", 22)
+        live.execution("E-1.2", 22, perm_id=PERM_ID + 1, side="SLD", con_id=AAPL_CON_ID)
+
+        assert self._legs(live) == {NVDA.id: Decimal(22)}
         with pytest.raises(UnplacedFillError, match="O-1"):
             raise_on_unplaced_fill(live.harness.engine)
 

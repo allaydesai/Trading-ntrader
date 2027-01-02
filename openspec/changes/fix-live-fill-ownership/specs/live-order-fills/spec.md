@@ -26,8 +26,8 @@ before IBKR has reported the order, and for each leg of a spread.
 
 ### Requirement: A fill in doubt stops the session before any correction
 A refused execution that may still be this session's SHALL stop the session with exit 1 before a
-reconciliation corrects a position: in the startup reconcile phase, when serving begins, and on
-every tick. One proved to be another order's SHALL NOT stop it. Each refusal SHALL be recorded
+reconciliation corrects a position: after each broker read, at startup and while running, when
+serving begins, and on every tick. One proved to be another order's SHALL NOT stop it. Each refusal SHALL be recorded
 once as `order.fill_refused`.
 
 #### Scenario: refused during the startup reconcile

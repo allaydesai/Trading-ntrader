@@ -38,7 +38,7 @@ fill's ``info``, with the client when that is not this session. Then:
   the runtime reconciler's.
 - Anything else (no number, another client's equal number, or the order's number under a
   second permanent id) proves nothing. It is refused, **and the session stops**, before
-  any reconciliation acts (:func:`raise_on_unplaced_fill`, in the startup phase, when
+  any reconciliation acts (:func:`raise_on_unplaced_fill`, after each broker reading, when
   serving begins and on every tick): if the fill was the order's after all, the reconciler
   would give its shares to a synthetic owner and the strategy would never know.
 
@@ -54,6 +54,9 @@ client: TWS can copy an order with its reference, and reports the copy as client
   none, so a fill proves nothing until IBKR reports the order.
 - *A spread.* The adapter books each leg by itself, without an order for the engine to
   compare it with.
+
+The engine may not have booked an earlier fill yet, so the permanent id it settled is
+remembered there too.
 
 **How this module should die.** ``TestTheUpstreamDefect``
 (``tests/component/core/test_live_exec_venue_order_id.py``) fails by name when the
@@ -82,6 +85,7 @@ __all__ = [
     "PROCESS_ATTRIBUTE",
     "UNPLACED_ATTRIBUTE",
     "UnplacedFillError",
+    "checked_read",
     "install_execution_order_number",
     "install_fill_order_id",
     "raise_on_unplaced_fill",
@@ -184,6 +188,20 @@ def raise_on_unplaced_fill(engine: Any) -> None:
         )
 
 
+def checked_read(read_state: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    """``read_state``, raising instead of answering when a fill is in doubt by then.
+
+    A reconciliation acts on the answer at once, and a fill can be refused during the wait.
+    """
+
+    async def read(node: Any, *, log: Any) -> Any:
+        state = await read_state(node, log=log)
+        raise_on_unplaced_fill(node.kernel.exec_engine)
+        return state
+
+    return read
+
+
 async def serve_checked(node: Any, serve: Callable[[], Awaitable[None]]) -> None:
     """``serve``, unless a fill was refused while the strategies started.
 
@@ -210,16 +228,21 @@ def install_execution_order_number(client: Any) -> None:
     generate_fill = getattr(client, FILL_ATTRIBUTE)
     placed = _note_placed_numbers(client._client)
     numbers: dict[str, str] = {}
+    settled: dict[str, set[str]] = {}
     unplaced: list[str] = []
 
     def on_exec_details(*, order_ref: str, execution: Any, **kwargs: Any) -> None:
         number = _order_number(execution, order_ref, client._client._client_id)
         order = client._cache.order(ClientOrderId(order_ref)) if order_ref else None
         if order is not None and _is_judged_on_arrival(order):
-            owner = _owner_on_arrival(order, placed.get(order_ref), execution, number)
+            filled = get_venue_order_id(execution.orderId, execution.permId).value
+            known = settled.setdefault(order_ref, set()) | _permanent_ids(order)
+            owner = _owner(filled, number, _own_number(order) or placed.get(order_ref), known)
             if owner is not _Owner.THIS_ORDER:
                 _note_refusal(unplaced, order, execution.execId, owner)
                 return
+            if execution.permId:
+                settled[order_ref].add(filled)
         numbers[execution.execId] = number
         try:
             take_execution(order_ref=order_ref, execution=execution, **kwargs)
@@ -252,11 +275,12 @@ def _note_placed_numbers(ib_client: Any) -> dict[str, str]:
 
 def _order_number(execution: Any, order_ref: str, client_id: int) -> str:
     """The execution's order number, with the client when that is not this session."""
-    number = str(execution.orderId)
+    if execution.clientId != client_id:
+        return f"{execution.clientId}:{execution.orderId}"
     name, _, written = execution.orderRef.rpartition(":")
-    if number == "0" and name == order_ref and written.isdigit():
-        number = written
-    return number if execution.clientId == client_id else f"{execution.clientId}:{number}"
+    if execution.orderId == 0 and name == order_ref and written.isdigit():
+        return written
+    return str(execution.orderId)
 
 
 def _is_numbered(order: Order, fill: OrderFilled) -> bool:
@@ -271,12 +295,10 @@ def _is_judged_on_arrival(order: Order) -> bool:
     return order.venue_order_id is None or is_generic_spread_id(order.instrument_id)
 
 
-def _owner_on_arrival(order: Order, placed: str | None, execution: Any, number: str) -> _Owner:
-    """Whose ``execution`` is, before the adapter has made a fill of it."""
+def _own_number(order: Order) -> str | None:
+    """The number ``order`` is still named by, if it is."""
     held = order.venue_order_id
-    own = held.value if held is not None and held.value.isdigit() else placed
-    filled = get_venue_order_id(execution.orderId, execution.permId).value
-    return _owner(filled, number, own, _permanent_ids(order))
+    return held.value if held is not None and held.value.isdigit() else None
 
 
 def _permanent_ids(order: Order) -> set[str]:

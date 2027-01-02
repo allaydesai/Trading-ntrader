@@ -82,7 +82,9 @@ every feed together: 26 feeds are 52 messages. So every cancel and request made 
 counted, and no second holds more than :data:`RESUBSCRIBE_MESSAGES_PER_SECOND` of them. The
 adapter's recovery runs in a task of its own, and waits its turn there. Ours runs in the
 tick, which must reach the reconciler: it asks for what fits and leaves the rest to the
-next tick. A feed whose turn comes after it was unsubscribed, or after the connection was
+next tick. The adapter also answers ``10189``, ``366`` and ``102`` itself, by cancelling the
+feed and asking again on the spot, so that retry is made here instead, in a task that waits.
+A feed whose turn comes after it was unsubscribed, or after the connection was
 lost, is skipped: the reconnect asks for every feed again.
 
 **5-second bars** are another IBKR request (``reqRealTimeBars``), which the adapter repeats
@@ -101,7 +103,7 @@ import structlog
 from src.core.exit_outcome import LiveCheckOutcome
 from src.core.live_broker_state import BrokerStateAdapterError, find_ib_exec_client
 from src.core.live_catch_up_gate import CATCH_UP_EVENT, CATCH_UP_ORDER_WITHHELD_EVENT
-from src.core.live_exec_venue_order_id import raise_on_unplaced_fill
+from src.core.live_exec_venue_order_id import checked_read, raise_on_unplaced_fill
 from src.core.live_runtime_reconcile import RuntimeReconciler
 
 __all__ = [
@@ -196,8 +198,11 @@ FARM_SETTLE_SECONDS = 60.0
 #: the whole connection, which orders and every other request share.
 RESUBSCRIBE_MESSAGES_PER_SECOND = 20
 
-#: Codes the adapter answers itself: retried, or (10182) resubscribed on farm "OK".
-_ADAPTER_ANSWERED_CODES = frozenset({10189, 366, 102, _FARM_DROPPED_CODE})
+#: Codes the adapter retries at once. On a bar subscription the retry is made here.
+_RETRIED_CODES = frozenset({10189, 366, 102})
+
+#: Codes that are answered: retried, or (10182) resubscribed on farm "OK".
+_ADAPTER_ANSWERED_CODES = _RETRIED_CODES | {_FARM_DROPPED_CODE}
 
 #: Codes on a re-issued request that do not mean the feed was refused.
 _NO_REFUSAL_CODES = _ADAPTER_ANSWERED_CODES | {_NOTHING_TO_CANCEL_CODE}
@@ -322,10 +327,18 @@ def _is_still_due(client: Any, subscription: Any, params: dict[str, Any]) -> boo
 
 def _cancel_if_streaming(client: Any, subscription: Any) -> None:
     """Cancel the request about to be replaced, if it is on this same socket."""
+    if _is_in_an_outage(client, subscription):
+        _cancel(client, subscription)
+
+
+def _is_in_an_outage(client: Any, subscription: Any) -> bool:
     dropped = getattr(client, _FARM_DROPPED_ATTRIBUTE)
-    if client._data_farm_degraded_since_ns is not None or str(subscription.name) in dropped:
-        getattr(client, _PACE_ATTRIBUTE).note()
-        subscription.cancel()
+    return client._data_farm_degraded_since_ns is not None or str(subscription.name) in dropped
+
+
+def _cancel(client: Any, subscription: Any) -> None:
+    getattr(client, _PACE_ATTRIBUTE).note()
+    subscription.cancel()
 
 
 def _note_reissue(client: Any, name: str, req_id: int) -> None:
@@ -373,7 +386,7 @@ def _install_realtime_watch(client: Any, pace: _Pace) -> None:
 
 def _wait_off_the_loop(pace: _Pace) -> None:
     """The adapter's recovery repeats this request in a worker thread, where it may wait.
-    On the event loop, a single feed's retry or our own tick, nothing may."""
+    On the event loop nothing may: our retry and our tick have made sure of room."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -427,6 +440,9 @@ def _install_refusal_watch(
                 error_type="ib_error",
                 error_code=error_code,
             )
+        if error_code in _RETRIED_CODES and _is_bar_subscription(client, subscription):
+            client._create_task(_retry(client, subscription))
+            return
         await stock(req_id, error_code, error_string)
 
     setattr(client, _STOCK_ERROR_ATTRIBUTE, stock)
@@ -505,6 +521,18 @@ async def _recover_overdue_feeds(client: Any) -> None:
         await _ask_again(client, client._subscriptions.get(name=name))
 
 
+async def _retry(client: Any, subscription: Any) -> None:
+    """Cancel one feed and ask for it again, as the adapter would, when its turn comes."""
+    pace: _Pace = getattr(client, _PACE_ATTRIBUTE)
+    while (delay := pace.delay()) > 0:
+        await asyncio.sleep(delay)
+    if client._subscriptions.get(req_id=subscription.req_id) is None or not _is_connected(client):
+        return  # unsubscribed or asked for again meanwhile, or the reconnect will
+    if not _is_in_an_outage(client, subscription):  # the request itself does, in one
+        _cancel(client, subscription)
+    await _ask_again(client, subscription)
+
+
 async def _ask_again(client: Any, subscription: Any) -> None:
     """Re-issue one feed's request. A failure is noted, for the caller to stop on."""
     try:
@@ -558,6 +586,7 @@ class BarFeedWatch:
                 "prices; restart it."
             )
         await self._reconciler.on_tick()
+        raise_on_unplaced_fill(self._node.kernel.exec_engine)  # one refused during its read
 
     def _client(self) -> Any | None:
         try:
@@ -572,4 +601,5 @@ def watched_reconciler(**kwargs: Any) -> BarFeedWatch:
     A factory rather than a wrap at the call site, so the runner, at its size
     ceiling (story F13), changes by one name and gains no line.
     """
+    kwargs["read_state"] = checked_read(kwargs["read_state"])
     return BarFeedWatch(RuntimeReconciler(**kwargs), kwargs["node"])

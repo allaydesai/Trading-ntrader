@@ -24,7 +24,11 @@ from structlog.testing import capture_logs
 
 from src.core import live_runtime_reconcile
 from src.core.exit_outcome import EXIT_CODES
-from src.core.live_bar_resubscribe import FAILURES_ATTRIBUTE, BarFeedLostError
+from src.core.live_bar_resubscribe import (
+    FAILURES_ATTRIBUTE,
+    BarFeedLostError,
+    watched_reconciler,
+)
 from src.core.live_broker_state import (
     BrokerStateAdapterError,
     BrokerStateFailure,
@@ -607,8 +611,7 @@ class TestALostBarFeedStopsTheSession:
 
 class TestAFillInDoubtStopsTheSession:
     """A fill refused because it may or may not be ours leaves the broker holding shares
-    the cache does not have, and the startup reconcile would give them to a synthetic owner.
-    A running session's corrects nothing it has not seen for two ticks, and each checks."""
+    the cache does not have, and a reconciliation would give them to a synthetic owner."""
 
     @staticmethod
     def _node() -> TestLiveNode:
@@ -660,3 +663,29 @@ class TestAFillInDoubtStopsTheSession:
             _runner(node, settings=settings, sleeper=_sleep).run()
 
         assert slept == []
+
+    def test_one_refused_during_a_running_sessions_broker_read(self, monkeypatch):
+        """The tick checked before that read, and a difference already seen once is
+        corrected as soon as the read confirms it."""
+        monkeypatch.setattr(live_runtime_reconcile, "DEBOUNCE_SECONDS", 0.0)
+        monkeypatch.setattr(live_runtime_reconcile, "RUNTIME_RECONCILE_EVERY_TICKS", 1)
+        node, monitor = self._node(), ConnectionMonitor(session_id="a-session")
+        monitor.confirm_state_reestablished(UP)
+
+        async def _broker(node_arg, *, log):
+            self._refuse_a_fill(node)
+            return _state((NVDA, "22"))
+
+        watch = watched_reconciler(
+            node=node,
+            monitor=monitor,
+            log=structlog.get_logger("test"),
+            connection_reader=lambda s: UP,
+            settings=object(),
+            read_state=_broker,
+        )
+
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            asyncio.run(watch.on_tick())
+
+        assert node.kernel.exec_engine.reconcile_reports == []

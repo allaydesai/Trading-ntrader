@@ -12,12 +12,15 @@
       a fill refused during the startup reconcile corrects nothing; one refused while the
       strategies start stops the session before the first interval.
 - [x] 2.2 Check in `reconcile_at_startup` and in the runner's `_serve` (size budget unchanged).
+- [x] 2.3 Component (failing first): a fill refused during a runtime broker read stops the session
+      before the reconciler corrects anything.
 
 ## 3. How fast feeds come back
 - [x] 3.1 Component (failing first), `tests/component/core/test_live_bar_resubscribe.py`: 26 feeds
       dropped at once, on a fake clock, through our recovery and the adapter's: the rate stays
       bounded, every feed recovers, no tick waits.
 - [x] 3.2 One pace for every cancel and request in `src/core/live_bar_resubscribe.py`.
+- [x] 3.3 Component (failing first): the adapter's retries of `102`/`366`/`10189` share it.
 
 ## 4. Docs
 - [x] 4.1 `docs/agent/nautilus.md`, `docs/agent/guard-lists.md`.

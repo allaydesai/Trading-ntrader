@@ -14,6 +14,10 @@ heartbeat tick SHALL NOT wait for the limit.
 - **WHEN** the adapter asks for all 26 feeds again
 - **THEN** no second holds more than 20 messages, and each feed's old request is cancelled
 
+#### Scenario: the adapter's retry codes
+- **WHEN** IBKR answers each of 26 feeds with `102`, `366` or `10189`
+- **THEN** each old request is cancelled and asked for again once, within the same limit
+
 #### Scenario: the connection is lost meanwhile
 - **WHEN** the connection drops while feeds wait their turn
 - **THEN** the rest are left to the reconnect, and the session does not stop for them

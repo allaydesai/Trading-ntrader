@@ -1226,3 +1226,42 @@ class TestManyFeedsDroppedAtOnce:
         down.on_wait = lambda: None
         down.ib.resubscribe_all()
         assert set(down.req_ids()) <= set(down.of("request"))
+
+    @pytest.mark.parametrize("code", [102, 366, 10189])
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_the_adapters_own_retries_take_their_turn(self, outage, realtime, code):
+        """It answers these codes itself, with a cancel and a request for each feed at once."""
+        down = outage(realtime=realtime)
+        old = down.req_ids()
+
+        for bar_type in down.bar_types:
+            down.ib.ib_error(code, bar_type=bar_type)
+        for _ in range(20):
+            down.ib.turn()
+
+        assert down.busiest_second() <= RESUBSCRIBE_MESSAGES_PER_SECOND
+        assert sorted(down.of("cancel")) == sorted(old), "each old request, once"
+        assert sorted(down.of("request")) == sorted(down.req_ids())
+        assert getattr(down.ib.client, FAILURES_ATTRIBUTE) == []
+
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_a_retry_with_no_outage_still_cancels_the_old_request(self, outage, realtime):
+        down = outage(feeds=1, realtime=realtime)
+        getattr(down.ib.client, live_bar_resubscribe._FARM_DROPPED_ATTRIBUTE).clear()
+        down.ib.client._data_farm_degraded_since_ns = None
+        old = down.req_ids()
+
+        down.ib.ib_error(102, bar_type=down.bar_types[0])
+        down.ib.turn()
+
+        assert (down.of("cancel"), down.of("request")) == (old, down.req_ids())
+
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_a_retry_for_a_lost_connection_sends_nothing(self, outage, realtime):
+        down = outage(feeds=1, realtime=realtime)
+        down.ib.client._eclient.isConnected = lambda: False
+
+        down.ib.ib_error(102, bar_type=down.bar_types[0])
+        down.ib.turn()
+
+        assert down.sent == []

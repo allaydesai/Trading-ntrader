@@ -21,8 +21,8 @@ reproduced against the installed adapter first.
 - `live_exec_venue_order_id.py`: an execution for an order without an id, or for a spread, is
   judged when it arrives, against the number this session placed the order under. The number in
   the reference stands in for a missing one, for this client only.
-- The startup `reconcile` phase checks for a refused fill right after the broker read, and
-  serving does not begin with one outstanding.
+- A refused fill is checked for right after every broker read a reconciliation acts on, at
+  startup and while running, and serving does not begin with one outstanding.
 - The refusal record is named `order.fill_refused` (was `orders.fill_refused`).
 - `live_bar_resubscribe.py`: one limit, 20 messages a second, over every cancel and request of
   a feed being restored. The tick never waits for it.
