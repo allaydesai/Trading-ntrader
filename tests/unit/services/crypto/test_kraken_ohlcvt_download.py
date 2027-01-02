@@ -12,10 +12,12 @@ import io
 import json
 import zipfile
 from pathlib import Path
+from urllib.error import URLError
 
 import pytest
 
 from src.services.crypto.kraken_ohlcvt_download import (
+    HttpRangeFetcher,
     SplitArchive,
     extract_pairs,
     wanted_members,
@@ -255,3 +257,22 @@ def test_atomically_published_files_keep_the_umask_mode(remote, tmp_path):
     os.umask(umask)
     for name in ("MANIFEST.json", "SHA256SUMS"):
         assert stat.S_IMODE((tmp_path / name).stat().st_mode) == 0o666 & ~umask
+
+
+@pytest.mark.parametrize("scheme", ["file", "http"])
+def test_the_http_fetcher_opens_nothing_but_https(scheme, tmp_path):
+    """A redirect is opened the same way, so it cannot leave https either."""
+    target = tmp_path / "local.zip"
+    target.write_bytes(b"not for reading")
+    url = target.as_uri() if scheme == "file" else "http://127.0.0.1:9/archive.zip"
+
+    with pytest.raises(URLError, match=f"unknown url type: {scheme}"):
+        HttpRangeFetcher(timeout=1).size(url)
+
+
+def test_an_http_proxy_setting_does_not_reopen_plain_http(monkeypatch):
+    """``ProxyHandler`` would take http: itself and forward it to an https proxy."""
+    monkeypatch.setenv("http_proxy", "https://127.0.0.1:9")
+
+    with pytest.raises(URLError, match="unknown url type: http"):
+        HttpRangeFetcher(timeout=1).size("http://127.0.0.1:9/archive.zip")

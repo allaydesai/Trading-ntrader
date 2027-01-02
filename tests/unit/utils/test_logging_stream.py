@@ -1,23 +1,20 @@
 """configure_logging can target a stream other than stdout (the MCP server uses stderr)."""
 
 import io
-import logging
 
 import pytest
 import structlog
 
 from src.utils.logging import configure_logging
+from tests.logging_state import restored_logging
 
 pytestmark = pytest.mark.unit
 
 
 @pytest.fixture
 def restore_logging():
-    root = logging.getLogger()
-    handlers, level = root.handlers[:], root.level
-    yield
-    root.handlers, root.level = handlers, level
-    structlog.reset_defaults()
+    with restored_logging():
+        yield
 
 
 def test_console_output_goes_to_the_given_stream(restore_logging, capsys, tmp_path, monkeypatch):
