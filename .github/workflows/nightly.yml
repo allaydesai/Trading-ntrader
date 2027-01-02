@@ -52,6 +52,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: true # red here means "still flaky", never blocks anything
+    services:
+      # `pytest tests` collects tests/integration/db, which refuses to run in CI without Postgres.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ntrader_dev_2025
+          POSTGRES_PASSWORD: ntrader_dev_2025
+          POSTGRES_DB: trading_ntrader_dev
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+        ports: ["5432:5432"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -60,6 +71,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen --dev
+      - run: uv run alembic upgrade head
       # Five passes under xdist load: a quarantined test that passes all of them
       # for a week is a candidate to un-quarantine.
       - run: |
