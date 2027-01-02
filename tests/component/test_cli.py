@@ -7,6 +7,7 @@ import pytest
 from click.testing import CliRunner
 
 from src.cli.main import cli
+from tests.logging_state import restored_logging
 
 
 @pytest.mark.component
@@ -83,7 +84,8 @@ def test_cli_settings_import():
     """Test that settings are imported and accessible."""
     import importlib
 
-    with patch("src.cli.main.get_settings") as mock_get_settings:
+    # The reload runs configure_logging again, for the whole worker unless it is undone.
+    with restored_logging(), patch("src.cli.main.get_settings") as mock_get_settings:
         mock_settings = Mock()
         mock_settings.app_version = "test-version"
         mock_settings.app_name = "test-name"

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.logging_state import structlog_list_kept
 from tests.quarantine import check_quarantine
 from tests.quarantine import register as register_quarantine
 
@@ -56,6 +57,13 @@ def cleanup():
     """
     yield  # Test runs here
     gc.collect()  # Force cleanup
+
+
+@pytest.fixture(autouse=True)
+def _structlog_list_kept():
+    """Fail a test that would make ``capture_logs`` miss events in later tests."""
+    with structlog_list_kept():
+        yield
 
 
 def pytest_configure(config):
