@@ -86,6 +86,8 @@ def _stand_in() -> SimpleNamespace:
             _schedule_bar_completion_timeout=None,
             get_contract_details=None,
             _client_id_reuse_limit=3,
+            _client_id=5,
+            _configured_client_id=5,
             process_open_order=None,
             _eclient=SimpleNamespace(reqRealTimeBars=None),
         ),

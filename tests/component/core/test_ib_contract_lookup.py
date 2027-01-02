@@ -156,7 +156,12 @@ class TestEverythingElseIsUnchanged:
         assert CONTRACT_LOOKUP_SECONDS < DEFAULT_BROKER_STATE_TIMEOUT_SECONDS
 
     def test_the_historical_client_gets_it_too(self, monkeypatch):
-        inner = SimpleNamespace(get_contract_details=None, _client_id_reuse_limit=3)
+        inner = SimpleNamespace(
+            get_contract_details=None,
+            _client_id_reuse_limit=3,
+            _client_id=5,
+            _configured_client_id=5,
+        )
         built = SimpleNamespace(_client=inner)
         monkeypatch.setattr(ibkr_client, "HistoricInteractiveBrokersClient", lambda **kwargs: built)
 
