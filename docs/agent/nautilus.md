@@ -1035,11 +1035,13 @@ logged and swallowed, and a refusal from IB is logged as "Unknown subscription e
   socket and leaves the old requests streaming, against IBKR's limit; the wrapper cancels them.
 - **Feeds are restored at a bounded rate.** IBKR takes 50 messages a second per connection, and an
   outage drops every feed together: 26 feeds are 52 messages, a cancel and a request each. The wrapper
-  counts both and sends at most 20 a second (`RESUBSCRIBE_MESSAGES_PER_SECOND`). The adapter's own
-  recovery, on a farm's "OK" or a reconnect, waits its turn in its own task. The watch's runs in the
+  counts both, takes their room together, and sends at most 20 a second
+  (`RESUBSCRIBE_MESSAGES_PER_SECOND`). The adapter's own recovery, on a farm's "OK" or a reconnect, waits its turn in its own task. The watch's runs in the
   tick and never waits: it asks for what fits, and the next tick for the rest. The adapter's instant
   retry of `10189`/`366`/`102` is made by the watch instead, in a task that waits. A feed unsubscribed
-  meanwhile is skipped. So is every feed once the connection is lost: the reconnect asks for all.
+  meanwhile is skipped. So is every feed once the connection is lost: the reconnect asks for all. After
+  a `1100` with the Gateway's socket still up, they wait: a `1102` can come before the adapter's watchdog
+  looks, and then there is no reconnect.
 - **The bar being built is held back.** The adapter publishes it 61 s after an update, outage or not,
   and loses track of that timer after a second update. On a `10182` or a disconnection the watch stops
   every timer of the feed, so no strategy trades on part of a minute; the replay brings the whole bar.
@@ -1072,8 +1074,8 @@ kept in the saved fill's `info` (`permanent_order_id`), so this holds after a re
 is checked as well: the same module puts the execution's order number in the fill's `info` (`order_number`,
 exec factory), with the client id when it is another client's, and a fill whose number is not the order's is refused. The adapter finds orders by
 reference first, so a reused reference would otherwise book another broker order's execution. When
-IBKR sends `0` for the number, the one the adapter wrote in the reference (`O-1:7`) is used. When the
-number proves nothing (none at all, or an equal one that is not this client's), the fill is refused and
+IBKR sends `0` for the number, the one the adapter wrote in the reference (`O-1:7`) is used, by the
+adapter too. When the number proves nothing (none at all, or an equal one that is not this client's), the fill is refused and
 the session stops (`UnplacedFillError`, exit 1), before a reconciliation could give the shares to a
 synthetic owner: after every broker read, when serving begins, and on every tick. A permanent
 id settled by an earlier fill is proof enough by itself. Every refusal is logged as `order.fill_refused`.
@@ -1083,7 +1085,8 @@ answered yet** has no id, and the adapter would accept it under the execution's 
 which the order's own fills are dropped. Its number is the one this session placed it under (noted in
 `place_order`), so a genuine fill ahead of `openOrder` is booked; for an order an earlier run placed
 there is none, and the session stops. **A spread** takes another adapter path: each leg is booked with no
-order to compare it with, and the spread's own fill is made later, without the number. The permanent id
+order to compare it with, and the spread's own fill is made later, without the number. One from an
+earlier run has no known number, but an execution under another permanent id is another order's. The permanent id
 an execution settles is remembered at once, since the engine books the fill only later.
 
 **A moved exit still names its entry after a restart** (`src/core/live_exec_parent_order_id.py`,

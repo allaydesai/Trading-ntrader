@@ -34,8 +34,9 @@ fill's ``info``, with the client when that is not this session. Then:
   the engine infers one from IBKR's report of the order, and a spread's own fill is
   made later from executions already judged.
 - A permanent id an earlier fill settled: booked, whatever the number.
-- Another number: another order's. Refused, and the position it leaves at the broker is
-  the runtime reconciler's.
+- Another number, or another permanent id when the order's number is not known (a spread
+  from an earlier run): another order's. Refused, and the position it leaves at the broker
+  is the runtime reconciler's.
 - Anything else (no number, another client's equal number, or the order's number under a
   second permanent id) proves nothing. It is refused, **and the session stops**, before
   any reconciliation acts (:func:`raise_on_unplaced_fill`, after each broker reading, when
@@ -44,7 +45,8 @@ fill's ``info``, with the client when that is not this session. Then:
 
 IBKR sends ``0`` when it knows no number. The adapter also writes the number in the order's
 reference when it places it (``O-1:7``), so that one is used instead, and only for this
-client: TWS can copy an order with its reference, and reports the copy as client ``0``.
+client: TWS can copy an order with its reference, and reports the copy as client ``0``. The
+adapter is given it too: with no permanent id either, it would name the order ``0``.
 
 **Two cases are judged on arrival**, in the client, before the adapter does anything:
 
@@ -63,6 +65,7 @@ remembered there too.
 fill is booked without the patch.
 """
 
+import copy
 from collections.abc import Awaitable, Callable
 from enum import Enum, auto
 from typing import Any, ClassVar
@@ -233,6 +236,9 @@ def install_execution_order_number(client: Any) -> None:
 
     def on_exec_details(*, order_ref: str, execution: Any, **kwargs: Any) -> None:
         number = _order_number(execution, order_ref, client._client._client_id)
+        if execution.orderId == 0 and number.isdigit():
+            execution = copy.copy(execution)  # the shared client keeps the original
+            execution.orderId = int(number)
         order = client._cache.order(ClientOrderId(order_ref)) if order_ref else None
         if order is not None and _is_judged_on_arrival(order):
             filled = get_venue_order_id(execution.orderId, execution.permId).value
@@ -326,7 +332,8 @@ def _owner(filled: str, number: str, own: str | None, known: set[str]) -> _Owner
     if filled in known:
         return _Owner.THIS_ORDER
     if own is None:
-        return _Owner.UNKNOWN
+        other = bool(known) and filled.startswith(_PERMANENT_PREFIX)
+        return _Owner.ANOTHER_ORDER if other else _Owner.UNKNOWN
     if number.rpartition(":")[2] not in (own, "0"):
         return _Owner.ANOTHER_ORDER
     return _Owner.THIS_ORDER if number == own and not known else _Owner.UNKNOWN

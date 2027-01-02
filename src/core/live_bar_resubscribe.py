@@ -79,13 +79,16 @@ cancels the request it replaces while a farm outage is outstanding.
 
 **Not all at once.** IBKR takes 50 messages a second on one connection, and an outage drops
 every feed together: 26 feeds are 52 messages. So every cancel and request made here is
-counted, and no second holds more than :data:`RESUBSCRIBE_MESSAGES_PER_SECOND` of them. The
+counted, and no second holds more than :data:`RESUBSCRIBE_MESSAGES_PER_SECOND` of them. Room
+is taken for a feed's cancel and request together, before either goes out. The
 adapter's recovery runs in a task of its own, and waits its turn there. Ours runs in the
 tick, which must reach the reconciler: it asks for what fits and leaves the rest to the
 next tick. The adapter also answers ``10189``, ``366`` and ``102`` itself, by cancelling the
 feed and asking again on the spot, so that retry is made here instead, in a task that waits.
 A feed whose turn comes after it was unsubscribed, or after the connection was
-lost, is skipped: the reconnect asks for every feed again.
+lost, is skipped: the reconnect asks for every feed again. While IBKR is unreachable behind
+a working socket (``1100``) nothing is sent and nothing skipped: the adapter reconnects only
+if its watchdog, which looks once a second, still finds it so.
 
 **5-second bars** are another IBKR request (``reqRealTimeBars``), which the adapter repeats
 under the same request id. It is wrapped on the socket client in the same way: the first
@@ -93,8 +96,10 @@ call for an id is the subscription, every later one a resubscribe.
 """
 
 import asyncio
+import threading
 import time
 from collections import deque
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -174,7 +179,7 @@ _TIMERS_ATTRIBUTE = "_ntrader_bar_feed_timers"
 #: Bar subscriptions a data farm dropped, by name, as :class:`_FarmDrop`.
 _FARM_DROPPED_ATTRIBUTE = "_ntrader_bar_feed_farm_dropped"
 
-#: When the last cancels and requests were sent, as :class:`_Pace`.
+#: The room the last cancels and requests took, as :class:`_Pace`.
 _PACE_ATTRIBUTE = "_ntrader_bar_feed_pace"
 
 #: The stock 5-second request, and the request ids it was already called with.
@@ -197,6 +202,12 @@ FARM_SETTLE_SECONDS = 60.0
 #: How many cancels and requests, together, one second may hold. IBKR's limit is 50 for
 #: the whole connection, which orders and every other request share.
 RESUBSCRIBE_MESSAGES_PER_SECOND = 20
+
+#: How often to look whether IBKR is reachable again, in seconds: as the adapter does.
+_UNREACHABLE_RECHECK_SECONDS = 1.0
+
+#: Set while a request is repeated that already has its room, so that it does not wait.
+_HAS_ROOM: ContextVar[bool] = ContextVar("_HAS_ROOM", default=False)
 
 #: Codes the adapter retries at once. On a bar subscription the retry is made here.
 _RETRIED_CODES = frozenset({10189, 366, 102})
@@ -233,19 +244,21 @@ class _FarmDrop:
 
 
 class _Pace:
-    """When the latest cancels and requests went out, in ``time.monotonic`` seconds."""
+    """When the latest feeds were asked for, in ``time.monotonic`` seconds: a cancel and a
+    request each. The adapter's recovery also runs in a worker thread."""
 
     def __init__(self) -> None:
-        self._sent: deque[float] = deque(maxlen=RESUBSCRIBE_MESSAGES_PER_SECOND - 1)
+        self._taken: deque[float] = deque(maxlen=RESUBSCRIBE_MESSAGES_PER_SECOND // 2)
+        self._lock = threading.Lock()
 
-    def note(self) -> None:
-        self._sent.append(time.monotonic())
-
-    def delay(self) -> float:
-        """Seconds until one more feed's cancel and request both fit."""
-        if len(self._sent) < RESUBSCRIBE_MESSAGES_PER_SECOND - 1:
+    def take(self) -> float:
+        """Take the room for one feed, or return the seconds until there is some."""
+        with self._lock:
+            now = time.monotonic()
+            if len(self._taken) == self._taken.maxlen and now - self._taken[0] < 1.0:
+                return self._taken[0] + 1.0 - now
+            self._taken.append(now)
             return 0.0
-        return max(0.0, self._sent[0] + 1.0 - time.monotonic())
 
 
 def install_bar_resubscribe_watch(client: Any) -> None:
@@ -284,14 +297,13 @@ def install_bar_resubscribe_watch(client: Any) -> None:
         if "first_start_ns" not in params:  # the stock method adds it to what it stores
             await stock(**call)
             return
-        while (delay := pace.delay()) > 0:
+        while (delay := _delay(client)) > 0:
             await asyncio.sleep(delay)
         subscription = client._subscriptions.get(name=str(bar_type))
         if not _is_still_due(client, subscription, params):
             return
         try:
             _cancel_if_streaming(client, subscription)
-            pace.note()
             await stock(**call)
             # Looked up again: the adapter replaced it under a new request id.
             req_id = client._subscriptions.get(name=str(bar_type)).req_id
@@ -311,11 +323,24 @@ def install_bar_resubscribe_watch(client: Any) -> None:
     _install_refusal_watch(client, failures, reissued, dropped)
     _install_timer_memory(client)
     _install_last_bar_memory(client)
-    _install_realtime_watch(client, pace)
+    _install_realtime_watch(client)
 
 
 def _is_connected(client: Any) -> bool:
+    return _has_socket(client) and client._is_ib_connected.is_set()
+
+
+def _has_socket(client: Any) -> bool:
     return client._is_client_ready.is_set() and client._eclient.isConnected()
+
+
+def _delay(client: Any) -> float:
+    """Take one feed's turn to be asked for, or return the seconds until the next try."""
+    if _HAS_ROOM.get() or not _has_socket(client):
+        return 0.0  # its turn already, or nothing will be sent
+    if not client._is_ib_connected.is_set():
+        return _UNREACHABLE_RECHECK_SECONDS
+    return getattr(client, _PACE_ATTRIBUTE).take()
 
 
 def _is_still_due(client: Any, subscription: Any, params: dict[str, Any]) -> bool:
@@ -328,17 +353,12 @@ def _is_still_due(client: Any, subscription: Any, params: dict[str, Any]) -> boo
 def _cancel_if_streaming(client: Any, subscription: Any) -> None:
     """Cancel the request about to be replaced, if it is on this same socket."""
     if _is_in_an_outage(client, subscription):
-        _cancel(client, subscription)
+        subscription.cancel()
 
 
 def _is_in_an_outage(client: Any, subscription: Any) -> bool:
     dropped = getattr(client, _FARM_DROPPED_ATTRIBUTE)
     return client._data_farm_degraded_since_ns is not None or str(subscription.name) in dropped
-
-
-def _cancel(client: Any, subscription: Any) -> None:
-    getattr(client, _PACE_ATTRIBUTE).note()
-    subscription.cancel()
 
 
 def _note_reissue(client: Any, name: str, req_id: int) -> None:
@@ -357,7 +377,7 @@ def _note_failure(client: Any, name: str, exc: Exception) -> None:
     logger.error(RESUBSCRIBE_FAILED_EVENT, bar_type=name, error_type=type(exc).__name__)
 
 
-def _install_realtime_watch(client: Any, pace: _Pace) -> None:
+def _install_realtime_watch(client: Any) -> None:
     """Wrap the socket's 5-second bar request, which the adapter's handle calls itself."""
     first: tuple[Any, set[int]] = (client._eclient.reqRealTimeBars, set())
     stock, asked = getattr(client, _STOCK_REALTIME_ATTRIBUTE, None) or first
@@ -367,13 +387,13 @@ def _install_realtime_watch(client: Any, pace: _Pace) -> None:
             asked.add(req_id)
             stock(req_id, *args)
             return
-        _wait_off_the_loop(pace)
+        while (delay := _delay(client)) > 0:  # in the adapter's worker thread: ours has room
+            time.sleep(delay)
         subscription = client._subscriptions.get(req_id=req_id)
         if subscription is None or not _is_connected(client):
             return
         try:
             _cancel_if_streaming(client, subscription)
-            pace.note()
             stock(req_id, *args)
         except Exception as exc:
             _note_failure(client, str(subscription.name), exc)
@@ -382,16 +402,6 @@ def _install_realtime_watch(client: Any, pace: _Pace) -> None:
 
     setattr(client, _STOCK_REALTIME_ATTRIBUTE, (stock, asked))
     client._eclient.reqRealTimeBars = req_real_time_bars
-
-
-def _wait_off_the_loop(pace: _Pace) -> None:
-    """The adapter's recovery repeats this request in a worker thread, where it may wait.
-    On the event loop nothing may: our retry and our tick have made sure of room."""
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        while (delay := pace.delay()) > 0:
-            time.sleep(delay)
 
 
 def _install_last_bar_memory(client: Any) -> None:
@@ -513,9 +523,8 @@ async def _recover_overdue_feeds(client: Any) -> None:
     running = client._data_farm_resubscription_task
     if running is not None and not running.done():
         return
-    pace: _Pace = getattr(client, _PACE_ATTRIBUTE)
     for name in overdue:
-        if pace.delay() > 0:
+        if _delay(client) > 0:
             return
         dropped[name].asked_by_us = True
         await _ask_again(client, client._subscriptions.get(name=name))
@@ -523,18 +532,18 @@ async def _recover_overdue_feeds(client: Any) -> None:
 
 async def _retry(client: Any, subscription: Any) -> None:
     """Cancel one feed and ask for it again, as the adapter would, when its turn comes."""
-    pace: _Pace = getattr(client, _PACE_ATTRIBUTE)
-    while (delay := pace.delay()) > 0:
+    while (delay := _delay(client)) > 0:
         await asyncio.sleep(delay)
     if client._subscriptions.get(req_id=subscription.req_id) is None or not _is_connected(client):
         return  # unsubscribed or asked for again meanwhile, or the reconnect will
     if not _is_in_an_outage(client, subscription):  # the request itself does, in one
-        _cancel(client, subscription)
+        subscription.cancel()
     await _ask_again(client, subscription)
 
 
 async def _ask_again(client: Any, subscription: Any) -> None:
-    """Re-issue one feed's request. A failure is noted, for the caller to stop on."""
+    """Re-issue one feed's request, whose turn it is. A failure is noted, to stop on."""
+    turn = _HAS_ROOM.set(True)
     try:
         if _is_realtime(client, subscription):
             subscription.handle()
@@ -542,6 +551,8 @@ async def _ask_again(client: Any, subscription: Any) -> None:
             await subscription.handle()
     except Exception:  # noqa: BLE001, S110 - the wrapper noted and logged it
         pass
+    finally:
+        _HAS_ROOM.reset(turn)
 
 
 class BarFeedWatch:

@@ -17,6 +17,7 @@ the shared client.
 import ast
 import asyncio
 import inspect
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -105,6 +106,7 @@ class _Client:
         self.realtime: list[int] = []
         self.cancelled: list[int] = []
         self.client._is_client_ready.set()
+        self.client._is_ib_connected.set()
         self.client._eclient = SimpleNamespace(
             isConnected=lambda: True,
             reqHistoricalData=lambda **kwargs: self.requests.append(kwargs),
@@ -1105,6 +1107,7 @@ class _Outage:
         self.watch = BarFeedWatch(self.inner, _node_with_ib_client(ib.client))
 
     def _send(self, kind: str, req_id: int) -> None:
+        assert self.ib.client._is_ib_connected.is_set(), "sent while IBKR was unreachable"
         self.sent.append((self.now, kind, req_id))
 
     def _wait(self, seconds: float) -> None:
@@ -1265,3 +1268,89 @@ class TestManyFeedsDroppedAtOnce:
         down.ib.turn()
 
         assert down.sent == []
+
+    def test_room_is_taken_for_a_feeds_two_messages_at_once(self, monkeypatch):
+        """The adapter repeats 5-second requests in a worker thread while a retry runs on
+        the loop: a cancel sent there must already count its request."""
+        monkeypatch.setattr(live_bar_resubscribe.time, "monotonic", lambda: 1000.0)
+        pace = live_bar_resubscribe._Pace()
+
+        with ThreadPoolExecutor(max_workers=4) as threads:
+            waits = list(threads.map(lambda _: pace.take(), range(40)))
+
+        assert waits.count(0.0) * 2 == RESUBSCRIBE_MESSAGES_PER_SECOND
+        assert set(waits) == {0.0, 1.0}
+
+    def test_a_retry_does_not_wait_between_its_cancel_and_its_request(self, outage):
+        """IBKR answers the cancel with ``162``; on a request still registered, and asked
+        for again before, that reads as a lost feed."""
+        down = outage()
+        down.farm_ok()
+        down.now += 60.0
+        down.sent.clear()
+        down.waited.clear()
+        getattr(down.ib.client, live_bar_resubscribe._FARM_DROPPED_ATTRIBUTE).clear()
+        registered = down.ib.client._subscriptions
+        half_done: list[int] = []
+        down.on_wait = lambda: half_done.extend(
+            req_id for req_id in down.of("cancel") if registered.get(req_id=req_id)
+        )
+
+        for bar_type in down.bar_types:
+            down.ib.ib_error(102, bar_type=bar_type)
+        for _ in range(20):
+            down.ib.turn()
+
+        assert down.waited and half_done == []
+        assert sorted(down.of("request")) == sorted(down.req_ids())
+        assert down.busiest_second() <= RESUBSCRIBE_MESSAGES_PER_SECOND
+
+    def _lose_ibkr(self, down, *, for_waits: int | None) -> None:
+        """A ``1100``: IBKR is unreachable while the socket to the Gateway stays up. Either
+        a ``1102`` ends it, or the adapter's watchdog degrades the client."""
+        client, waits = down.ib.client, []
+
+        def _on_wait() -> None:
+            waits.append(down.now)
+            if len(waits) == 1:
+                client._is_ib_connected.clear()
+            elif for_waits is None:
+                client._is_client_ready.clear()
+            elif len(waits) == 1 + for_waits:
+                client._is_ib_connected.set()
+
+        down.on_wait = _on_wait
+
+    @pytest.mark.parametrize("retried", [False, True], ids=["farm ok", "retry"])
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    @pytest.mark.parametrize("back", [True, False], ids=["1102", "reconnect"])
+    def test_ibkr_unreachable_meanwhile_sends_nothing_and_loses_no_feed(
+        self, outage, retried, realtime, back
+    ):
+        """If it comes back before the watchdog looks, no reconnect asks for the rest."""
+        down = outage(realtime=realtime)
+        self._lose_ibkr(down, for_waits=1 if back else None)
+
+        if retried:
+            for bar_type in down.bar_types:
+                down.ib.ib_error(102, bar_type=bar_type)
+            for _ in range(40):
+                down.ib.turn()
+        else:
+            down.farm_ok()
+
+        asked = len(set(down.req_ids()) & set(down.of("request")))
+        assert asked == len(down.bar_types) if back else 0 < asked < len(down.bar_types)
+        assert getattr(down.ib.client, FAILURES_ATTRIBUTE) == []
+
+    def test_a_tick_while_ibkr_is_unreachable_asks_later(self, outage):
+        down = outage(feeds=3)
+        down.now += FARM_RECOVERY_GRACE_SECONDS
+        down.ib.client._is_ib_connected.clear()
+
+        down.tick()
+        assert (down.sent, down.waited, down.inner.ticks) == ([], [], 1)
+
+        down.ib.client._is_ib_connected.set()
+        down.tick()
+        assert sorted(down.of("request")) == sorted(down.req_ids())

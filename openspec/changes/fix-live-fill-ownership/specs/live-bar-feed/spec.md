@@ -21,3 +21,7 @@ heartbeat tick SHALL NOT wait for the limit.
 #### Scenario: the connection is lost meanwhile
 - **WHEN** the connection drops while feeds wait their turn
 - **THEN** the rest are left to the reconnect, and the session does not stop for them
+
+#### Scenario: IBKR is unreachable behind a working socket
+- **WHEN** a `1100` arrives while feeds wait their turn, and a `1102` before the adapter reconnects
+- **THEN** nothing is sent in between, and every feed is asked for afterwards

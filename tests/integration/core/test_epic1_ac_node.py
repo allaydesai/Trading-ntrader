@@ -471,6 +471,8 @@ _STDLIB_AND_FIRST_PARTY = frozenset(
         # would not tick through exactly the staleness window it exists to
         # cover.
         "threading",
+        "contextvars",
+        "copy",
         "dataclasses",
         "datetime",
         "enum",

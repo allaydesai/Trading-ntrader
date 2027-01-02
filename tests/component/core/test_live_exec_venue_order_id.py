@@ -412,6 +412,21 @@ class TestThePatch:
         assert live.order.status_string() == "FILLED"
         raise_on_unplaced_fill(live.harness.engine)
 
+    @pytest.mark.parametrize("opened", [True, False], ids=["accepted", "no id yet"])
+    def test_it_also_names_a_fill_that_has_no_id_at_all(self, session, opened):
+        """Under ``0`` the adapter would name the order, or the fill, after no order."""
+        live = session()
+        if opened:
+            live.open_order(perm_id=0)
+
+        live.execution("E-1", 10, perm_id=0, order_id=0, reference=f"O-1:{ORDER_ID}")
+        assert live.order.venue_order_id == VenueOrderId(str(ORDER_ID))
+        assert live.order.filled_qty == Quantity.from_int(10)
+
+        live.execution("E-2", 12)
+        assert live.order.status_string() == "FILLED"
+        raise_on_unplaced_fill(live.harness.engine)
+
     def test_an_earlier_fill_still_queued_settles_the_permanent_id_too(self, session):
         """Two executions in one read of the socket: the engine has booked neither yet."""
         live = session()
@@ -513,6 +528,23 @@ class TestASpreadOrder:
 
         assert self._legs(live) == {}
         with pytest.raises(UnplacedFillError, match="O-1"):
+            raise_on_unplaced_fill(live.harness.engine)
+
+    @pytest.mark.parametrize(("perm_id", "stops"), [(PERM_ID + 1, False), (0, True)])
+    def test_one_from_an_earlier_run_is_told_apart_by_its_permanent_id(
+        self, session, perm_id, stops
+    ):
+        """Its number is not known here, but two permanent ids are two orders."""
+        live = session(placed=False, spread=True)
+        live.open_order(perm_id=PERM_ID)
+
+        live.spread_execution("E-1", perm_id=perm_id, order_id=999)
+
+        assert self._legs(live) == {}
+        if stops:
+            with pytest.raises(UnplacedFillError, match="O-1"):
+                raise_on_unplaced_fill(live.harness.engine)
+        else:
             raise_on_unplaced_fill(live.harness.engine)
 
     def test_its_first_leg_settles_the_permanent_id(self, session):

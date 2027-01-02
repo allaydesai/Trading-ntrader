@@ -18,17 +18,21 @@ before IBKR has reported the order, and for each leg of a spread.
 
 #### Scenario: no order number, but our reference
 - **WHEN** a first execution from this client has order number 0 and the reference `O-1:7`
-- **THEN** it is booked and the session goes on
+- **THEN** it is booked and the session goes on, with a permanent id or without one
 
 #### Scenario: another order's spread execution
 - **WHEN** a spread's leg execution carries another order's number
 - **THEN** neither the leg nor the spread is booked
 
+#### Scenario: a spread placed by an earlier run
+- **WHEN** its order number is not known, its permanent id is, and a leg carries another one
+- **THEN** the leg is not booked and the session goes on
+
 ### Requirement: A fill in doubt stops the session before any correction
 A refused execution that may still be this session's SHALL stop the session with exit 1 before a
 reconciliation corrects a position: after each broker read, at startup and while running, when
-serving begins, and on every tick. One proved to be another order's SHALL NOT stop it. Each refusal SHALL be recorded
-once as `order.fill_refused`.
+serving begins, and on every tick. One proved to be another order's SHALL NOT stop it. Each refusal
+SHALL be recorded once as `order.fill_refused`.
 
 #### Scenario: refused during the startup reconcile
 - **WHEN** a fill is refused in doubt while the startup phase reads the broker
