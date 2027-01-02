@@ -1067,7 +1067,8 @@ reference first, so a reused reference would otherwise book another broker order
 **A moved exit still names its entry after a restart** (`src/core/live_exec_parent_order_id.py`,
 same factory). IBKR wants the entry's session number in `parentId`; 1.231 has only its permanent id
 in the cache and sends `0` when it cannot find the number, which drops the link between the exits.
-The patch learns the number from the working exits IBKR reports.
+The patch learns the number from the working exits IBKR reports, once the exit's own id matches the
+cached one: another order may reuse its reference.
 
 **An unknown contract is "not found" after 10 s** (`src/core/ib_contract_lookup.py`, live node and
 historical client). 1.231 waits the client's whole `request_timeout_secs` (60 s) and then raises.

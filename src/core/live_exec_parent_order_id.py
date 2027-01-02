@@ -12,6 +12,8 @@ link that stops it from outliving its position. Up to 1.221 the order's own id w
 
 IBKR reports the number with every working exit, at startup and on each change. So it is
 noted there, under the entry the exit belongs to in the cache, where the adapter looks.
+The exit is found by its reference, which another order may reuse, so its own id has to
+be the cached exit's too.
 
 **How this module should die.** ``TestTheUpstreamDefect``
 (``tests/component/core/test_live_exec_parent_order_id.py``) fails by name when the
@@ -20,6 +22,7 @@ number is sent without the patch.
 
 from typing import Any
 
+from nautilus_trader.adapters.interactive_brokers.client.common import get_venue_order_id
 from nautilus_trader.model.identifiers import ClientOrderId, VenueOrderId
 
 __all__ = ["OPEN_ORDER_ATTRIBUTE", "install_parent_order_id"]
@@ -56,8 +59,20 @@ def _note_parent(client: Any, cache: Any, order: Any) -> None:
     number = VenueOrderId(str(order.parentId))
     if child is None or child.parent_order_id is None or number in client._order_id_to_order_ref:
         return
+    if not _is_the_same_order(client, child.venue_order_id, order):
+        return
     client._set_order_id_ref(
         venue_order_id=number,
         account_id=order.account,
         order_id=child.parent_order_id.value,
     )
+
+
+def _is_the_same_order(client: Any, held: VenueOrderId | None, order: Any) -> bool:
+    """Whether IBKR's ``order`` is the one cached under ``held``.
+
+    A permanent id is IBKR's own and unique. A number is only the client's that gave it.
+    """
+    if held == VenueOrderId(str(order.orderId)):
+        return order.clientId == client._client_id
+    return order.permId != 0 and held == get_venue_order_id(order.orderId, order.permId)

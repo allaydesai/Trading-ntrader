@@ -36,7 +36,7 @@ ENTRY_NUMBER, STOP_NUMBER, TARGET_NUMBER = 101, 102, 103
 class _Restarted:
     """A session that finds a filled entry in its cache and two working exits at IBKR."""
 
-    def __init__(self, *, patched: bool) -> None:
+    def __init__(self, *, patched: bool, by_number: bool = False) -> None:
         self.exec = _stack().exec_client
         self.ib, self.cache = self.exec._client, self.exec._cache
         self.exec.instrument_provider.contract_details[NVDA.id] = SimpleNamespace(
@@ -56,7 +56,8 @@ class _Restarted:
         )
         self.entry, self.stop, self.target = bracket.orders
         for number, order in enumerate(bracket.orders, start=ENTRY_NUMBER):
-            self._accept(order, VenueOrderId(f"PERM-{number + 9000}"))
+            held = str(number) if by_number else f"PERM-{number + 9000}"
+            self._accept(order, VenueOrderId(held))
         self.entry.apply(
             TestEventStubs.order_filled(
                 self.entry, NVDA, venue_order_id=self.entry.venue_order_id, last_px=Price(100, 2)
@@ -70,10 +71,13 @@ class _Restarted:
         order.apply(TestEventStubs.order_accepted(order, venue_order_id=venue_order_id))
         self.cache.update_order(order)
 
-    async def reports(self, order, number: int, *, parent: int = ENTRY_NUMBER) -> None:
+    async def reports(
+        self, order, number: int, *, parent: int = ENTRY_NUMBER, client_id: int | None = None
+    ) -> None:
         """IBKR's ``openOrder``, as the adapter's reader dispatches it."""
         row = IBOrder()
         row.orderId, row.permId, row.parentId = number, number + 9000, parent
+        row.clientId = self.ib._client_id if client_id is None else client_id
         row.account, row.orderRef = ACCOUNT, f"{order.client_order_id.value}:1"
         await self.ib.process_open_order(
             order_id=number,
@@ -128,6 +132,23 @@ class TestThePatch:
         await session.reports(session.target, TARGET_NUMBER)
 
         assert (await session.move_stop()).parentId == ENTRY_NUMBER
+
+    @pytest.mark.parametrize("by_number", [False, True], ids=["permanent id", "number"])
+    async def test_another_order_with_the_exits_reference_teaches_nothing(self, by_number):
+        """A reused reference finds the exit in the cache; the order's own id says it is not."""
+        session = _Restarted(patched=True, by_number=by_number)
+        await session.reports(session.target, 555, parent=554)
+        assert VenueOrderId("554") not in session.ib._order_id_to_order_ref
+
+        await session.reports(session.stop, STOP_NUMBER)
+        assert (await session.move_stop()).parentId == ENTRY_NUMBER
+
+    async def test_a_number_counts_only_with_the_client_that_gave_it(self):
+        session = _Restarted(patched=True, by_number=True)
+
+        await session.reports(session.stop, STOP_NUMBER, parent=554, client_id=99)
+
+        assert VenueOrderId("554") not in session.ib._order_id_to_order_ref
 
     async def test_an_order_without_a_parent_or_unknown_here_notes_nothing(self):
         session = _Restarted(patched=True)
