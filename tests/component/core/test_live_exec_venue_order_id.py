@@ -13,6 +13,7 @@ import msgspec
 import pytest
 from ibapi.execution import Execution
 from ibapi.order import Order as IBOrder
+from nautilus_trader.adapters.interactive_brokers.client import InteractiveBrokersClient
 from nautilus_trader.adapters.interactive_brokers.client.common import get_venue_order_id
 from nautilus_trader.adapters.interactive_brokers.execution import (
     InteractiveBrokersExecutionClient as IBExecClient,
@@ -22,21 +23,27 @@ from nautilus_trader.adapters.interactive_brokers.factories import (
 )
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.events import OrderFilled
-from nautilus_trader.model.identifiers import ClientOrderId, VenueOrderId
+from nautilus_trader.model.identifiers import ClientOrderId, VenueOrderId, new_generic_spread_id
+from nautilus_trader.model.instruments import OptionSpread
 from nautilus_trader.model.objects import Quantity
 from nautilus_trader.serialization.serializer import MsgSpecSerializer
+from nautilus_trader.test_kit.providers import TestInstrumentProvider
 from nautilus_trader.test_kit.stubs.events import TestEventStubs
 from nautilus_trader.test_kit.stubs.execution import TestExecStubs
+from structlog.testing import capture_logs
 
 from src.core import live_node_builder
 from src.core.live_exec_venue_order_id import (
+    FILL_REFUSED_EVENT,
     PROCESS_ATTRIBUTE,
     UnplacedFillError,
     install_execution_order_number,
     install_fill_order_id,
     raise_on_unplaced_fill,
+    serve_checked,
 )
 from tests.component.core.test_live_startup_reconcile_engine import (
+    AAPL,
     ACCOUNT,
     NVDA,
     STRATEGY,
@@ -57,28 +64,64 @@ _ADAPTER_METHODS = (
     "_parse_ib_order_pricing_fields",
     "_find_order_for_execution",
     "_update_position_tracking_from_execution",
+    "_handle_spread_execution",
+    "_flush_pending_combo_fills",
+    "_generate_combo_fill",
+    "_calculate_combo_quantity",
+    "_generate_leg_fill",
+    "_get_leg_instrument_id_and_ratio",
+    "_on_order_status",
+    "_update_order_avg_price",
 )
+
+#: Long NVDA, short AAPL: one order, two legs, each with its own execution.
+SPREAD_ID = new_generic_spread_id([(NVDA.id, 1), (AAPL.id, -1)])
+NVDA_CON_ID, AAPL_CON_ID = 1, 2
+
+
+def _ib_client() -> SimpleNamespace:
+    """The shared client as far as placing an order goes: its own method, on a spy socket."""
+    client = SimpleNamespace(
+        _client_id=CLIENT_ID,
+        _order_id_to_order_ref={},
+        _eclient=SimpleNamespace(placeOrder=lambda *args: None),
+    )
+    client.place_order = MethodType(InteractiveBrokersClient.place_order, client)
+    return client
+
+
+def _spread() -> OptionSpread:
+    fields = {**OptionSpread.to_dict(TestInstrumentProvider.option_spread())}
+    fields |= {"id": SPREAD_ID.value, "raw_symbol": SPREAD_ID.symbol.value}
+    return OptionSpread.from_dict(fields)
 
 
 class _Session:
     """One submitted 22-share market BUY and the adapter handlers that answer it."""
 
-    def __init__(self, *, patched: bool) -> None:
+    def __init__(self, *, patched: bool, placed: bool = True, spread: bool = False) -> None:
         self.harness = _Harness()
         client = self.harness.client
         for name in _ADAPTER_METHODS:
             setattr(client, name, MethodType(getattr(IBExecClient, name), client))
         client._order_avg_prices, client._known_positions = {}, {}
-        client._client = SimpleNamespace(_client_id=CLIENT_ID)
+        client._spread_fill_tracking, client._order_fill_progress = {}, {}
+        client._pending_combo_fills, client._pending_combo_fill_avgs = {}, {}
+        client._order_filled_qty = {}
+        client._client = _ib_client()
+        instrument = _spread() if spread else NVDA
+        self.harness.cache.add_instrument(instrument)
         client.instrument_provider = SimpleNamespace(
-            find=lambda instrument_id: NVDA, get_price_magnifier=lambda instrument_id: 1
+            find=lambda instrument_id: instrument,
+            get_price_magnifier=lambda instrument_id: 1,
+            contract_id_to_instrument_id={NVDA_CON_ID: NVDA.id, AAPL_CON_ID: AAPL.id},
         )
         if patched:
             install_fill_order_id(self.harness.engine, self.harness.cache)
             install_execution_order_number(client)
         self.harness.loop.run_until_complete(asyncio.sleep(0))  # start the engine's queues
         self.order = TestExecStubs.market_order(
-            instrument=NVDA,
+            instrument=instrument,
             order_side=OrderSide.BUY,
             quantity=Quantity.from_int(22),
             trader_id=TRADER,
@@ -86,9 +129,18 @@ class _Session:
             client_order_id=ClientOrderId("O-1"),
         )
         self.harness.cache.add_order(self.order, None)
+        if placed:
+            self._place()
         self.harness.engine._handle_event(
             TestEventStubs.order_submitted(self.order, account_id=ACCOUNT)
         )
+
+    def _place(self) -> None:
+        """Hand the order to the client, as the adapter's ``_submit_order`` does."""
+        ib_order = IBOrder()
+        ib_order.orderRef, ib_order.orderId, ib_order.account = "O-1", ORDER_ID, "DU0000000"
+        ib_order.contract = None
+        self.harness.client._client.place_order(ib_order)
 
     def restore(self, events: list) -> None:
         """Bring the cached order to where ``events`` left it, without the patch's help."""
@@ -115,27 +167,75 @@ class _Session:
         perm_id: int = PERM_ID,
         order_id: int = ORDER_ID,
         client_id: int = CLIENT_ID,
+        *,
+        reference: str = "O-1",
+        side: str = "BOT",
+        con_id: int = NVDA_CON_ID,
     ) -> None:
         execution = Execution()
+        execution.orderRef = reference
         execution.clientId = client_id
         execution.execId, execution.orderId, execution.permId = exec_id, order_id, perm_id
-        execution.side, execution.shares, execution.price = "BOT", Decimal(shares), 100.0
+        execution.side, execution.shares, execution.price = side, Decimal(shares), 100.0
         execution.time = "20261231 10:00:00 America/New_York"
         self.harness.client._on_exec_details(
             order_ref="O-1",
             execution=execution,
             commission_report=SimpleNamespace(commissionAndFees=1.0, currency="USD"),
-            contract=SimpleNamespace(conId=1),
+            contract=SimpleNamespace(conId=con_id),
         )
         self._drain()
+
+    def spread_execution(self, exec_id: str, **origin) -> None:
+        """Both legs of 22 spreads, then the order status that prices them."""
+        self.execution(f"{exec_id}.1", 22, **origin)
+        self.execution(f"{exec_id}.2", 22, side="SLD", con_id=AAPL_CON_ID, **origin)
+
+    def order_status(self, filled: int) -> None:
+        self.harness.client._on_order_status(
+            order_ref="O-1",
+            order_status="Submitted",
+            avg_fill_price=1.5,
+            filled=Decimal(filled),
+            remaining=Decimal(22 - filled),
+        )
+        self._drain()
+
+
+#: Where an execution under our reference may come from, and whether the session stops.
+NOT_PROVED_OURS = pytest.mark.parametrize(
+    ("origin", "stops"),
+    [
+        ({"order_id": 999}, False),
+        ({"order_id": -999}, False),
+        ({"client_id": 11, "order_id": 999}, False),
+        ({"order_id": 0, "reference": "O-1:999"}, False),
+        ({"client_id": 11}, True),
+        ({"client_id": 0, "order_id": 0}, True),
+        ({"client_id": 0, "order_id": 0, "reference": "O-1:7"}, True),
+        ({"order_id": 0}, True),
+        ({"order_id": 0, "reference": "O-2:7"}, True),
+    ],
+    ids=[
+        "number",
+        "bound",
+        "client and number",
+        "number in the reference",
+        "client only",
+        "no number",
+        "our number, but no client of ours",
+        "ours, no number",
+        "another reference's number",
+    ],
+)
 
 
 @pytest.fixture
 def session():
     made: list[_Session] = []
 
-    def _make(*, patched: bool = True) -> _Session:
-        made.append(_Session(patched=patched))
+    def _make(*, patched: bool = True, **kwargs) -> _Session:
+        made.append(_Session(patched=patched, **kwargs))
         return made[-1]
 
     yield _make
@@ -244,18 +344,7 @@ class TestThePatch:
         assert restarted.order.status_string() == "FILLED"
 
     @pytest.mark.parametrize("drain", [True, False], ids=["accepted", "still queued"])
-    @pytest.mark.parametrize(
-        ("origin", "stops"),
-        [
-            ({"order_id": 999}, False),
-            ({"order_id": -999}, False),
-            ({"client_id": 11, "order_id": 999}, False),
-            ({"client_id": 11}, True),
-            ({"client_id": 0, "order_id": 0}, True),
-            ({"order_id": 0}, True),
-        ],
-        ids=["number", "bound", "client and number", "client only", "no number", "ours, no number"],
-    )
+    @NOT_PROVED_OURS
     def test_a_first_fill_not_proved_ours_is_refused(self, session, origin, stops, drain):
         """The adapter finds an order by its reference first, so a reused reference brings
         in another order's execution. Only another number proves it is another order's:
@@ -275,6 +364,49 @@ class TestThePatch:
         live.execution("E-2", 22)
         assert live.order.status_string() == "FILLED"
         assert live.harness.open_positions() == {str(STRATEGY): Decimal(22)}
+
+    @NOT_PROVED_OURS
+    def test_nor_is_it_before_ibkr_has_answered_the_order(self, session, origin, stops):
+        """The order has no id yet, and the adapter would accept it under the other
+        order's permanent one: our own fill would then be dropped."""
+        live = session()
+
+        live.execution("E-1", 22, perm_id=PERM_ID + 1, **origin)
+        assert live.order.status_string() == "SUBMITTED"
+        assert live.order.venue_order_id is None
+        assert live.harness.open_positions() == {}
+        if stops:
+            with pytest.raises(UnplacedFillError, match="O-1"):
+                raise_on_unplaced_fill(live.harness.engine)
+        else:
+            raise_on_unplaced_fill(live.harness.engine)
+
+        live.execution("E-2", 22)
+        assert live.order.status_string() == "FILLED"
+        assert live.order.venue_order_id == PERMANENT
+        assert live.harness.open_positions() == {str(STRATEGY): Decimal(22)}
+
+    def test_an_order_this_session_did_not_place_proves_nothing_before_it_has_an_id(self, session):
+        """Cached by a run that died before IBKR answered: its number died with it."""
+        live = session(placed=False)
+
+        live.execution("E-1", 22)
+
+        assert live.order.status_string() == "SUBMITTED"
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            raise_on_unplaced_fill(live.harness.engine)
+
+    @pytest.mark.parametrize("opened", [True, False], ids=["accepted", "no id yet"])
+    def test_our_number_in_the_reference_stands_in_for_a_missing_one(self, session, opened):
+        """The adapter writes it there when it places the order (``O-1:7``)."""
+        live = session()
+        if opened:
+            live.open_order(perm_id=0)
+
+        live.execution("E-1", 22, order_id=0, reference=f"O-1:{ORDER_ID}")
+
+        assert live.order.status_string() == "FILLED"
+        raise_on_unplaced_fill(live.harness.engine)
 
     def test_the_permanent_id_of_an_earlier_fill_is_proof_enough(self, session):
         live = session()
@@ -310,6 +442,119 @@ class TestThePatch:
         assert not [event for event in live.order.events if isinstance(event, OrderFilled)]
 
 
+class TestASpreadOrder:
+    """Its executions take another path: each leg is booked by itself, with no order behind
+    it, and the spread's own fill only once an order status has priced it."""
+
+    LEGS = {NVDA.id: Decimal(22), AAPL.id: Decimal(-22)}
+
+    def _legs(self, live: _Session) -> dict:
+        positions = live.harness.cache.positions_open()
+        return {
+            p.instrument_id: p.signed_decimal_qty()
+            for p in positions
+            if p.instrument_id in self.LEGS
+        }
+
+    def test_stock_books_another_orders_legs(self, session):
+        """The canary: stock has no check at all here."""
+        stock = session(patched=False, spread=True)
+        stock.open_order(perm_id=0)
+
+        stock.spread_execution("E-1", perm_id=PERM_ID + 1, order_id=999)
+
+        assert self._legs(stock) == self.LEGS
+
+    @pytest.mark.parametrize("perm_id", [None, 0, PERM_ID], ids=["no id", "number", "permanent"])
+    def test_another_orders_execution_is_refused_whole(self, session, perm_id):
+        live = session(spread=True)
+        if perm_id is not None:
+            live.open_order(perm_id=perm_id)
+
+        live.spread_execution("E-1", perm_id=PERM_ID + 1, order_id=999)
+        live.order_status(filled=22)
+
+        assert self._legs(live) == {}
+        assert live.order.filled_qty == Quantity.from_int(0)
+        raise_on_unplaced_fill(live.harness.engine)
+
+    @pytest.mark.parametrize("perm_id", [None, 0, PERM_ID], ids=["no id", "number", "permanent"])
+    def test_its_own_is_booked_leg_by_leg_and_then_whole(self, session, perm_id):
+        live = session(spread=True)
+        if perm_id is not None:
+            live.open_order(perm_id=perm_id)
+
+        live.spread_execution("E-1")
+        live.order_status(filled=22)
+
+        assert self._legs(live) == self.LEGS
+        assert live.order.status_string() == "FILLED"
+        raise_on_unplaced_fill(live.harness.engine)
+
+    def test_one_that_proves_nothing_stops_the_session(self, session):
+        live = session(spread=True)
+        live.open_order(perm_id=0)
+
+        live.spread_execution("E-1", perm_id=PERM_ID + 1, client_id=11)
+
+        assert self._legs(live) == {}
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            raise_on_unplaced_fill(live.harness.engine)
+
+
+class TestTheRecord:
+    @pytest.mark.parametrize("opened", [True, False], ids=["in the engine", "on arrival"])
+    @pytest.mark.parametrize(
+        ("origin", "stops"), [({"order_id": 999}, False), ({"client_id": 11}, True)]
+    )
+    def test_a_refusal_is_recorded_once_and_says_whether_it_stops(
+        self, session, origin, stops, opened
+    ):
+        live = session()
+        if opened:
+            live.open_order(perm_id=0)
+
+        with capture_logs() as logs:
+            live.execution("E-1", 22, perm_id=PERM_ID + 1, **origin)
+
+        assert logs == [
+            {
+                "event": "order.fill_refused",
+                "log_level": "error",
+                "client_order_id": "O-1",
+                "trade_id": "E-1",
+                "stops_session": stops,
+            }
+        ]
+        assert FILL_REFUSED_EVENT == "order.fill_refused"
+
+    def test_a_booked_fill_is_not(self, session):
+        live = session()
+
+        with capture_logs() as logs:
+            live.execution("E-1", 22)
+
+        assert logs == []
+
+
+class TestServing:
+    def test_it_does_not_begin_while_a_fill_is_in_doubt(self, session):
+        live = session()
+        served: list[str] = []
+
+        async def _serve() -> None:
+            served.append("served")
+
+        run = live.harness.loop.run_until_complete
+        run(serve_checked(live.harness.node, _serve))
+        assert served == ["served"]
+
+        live.execution("E-1", 22, client_id=11)
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            run(serve_checked(live.harness.node, _serve))
+        assert served == ["served"]
+
+
 class TestInstall:
     def test_the_two_id_shapes_are_the_adapters_own(self):
         assert get_venue_order_id(ORDER_ID, 0) == VenueOrderId(str(ORDER_ID))
@@ -319,9 +564,23 @@ class TestInstall:
         with pytest.raises(AttributeError, match=PROCESS_ATTRIBUTE):
             install_fill_order_id(SimpleNamespace(), None)
 
-    def test_a_client_without_the_handler_is_loud_at_build_time(self):
-        with pytest.raises(AttributeError, match="_on_exec_details"):
-            install_execution_order_number(SimpleNamespace())
+    @pytest.mark.parametrize("missing", ["_on_exec_details", "generate_order_filled"])
+    def test_a_client_without_the_handler_is_loud_at_build_time(self, missing):
+        client = SimpleNamespace(
+            _client=_ib_client(), _on_exec_details=None, generate_order_filled=None
+        )
+        delattr(client, missing)
+
+        with pytest.raises(AttributeError, match=missing):
+            install_execution_order_number(client)
+
+    def test_a_shared_client_without_place_order_is_too(self):
+        client = SimpleNamespace(
+            _client=SimpleNamespace(), _on_exec_details=None, generate_order_filled=None
+        )
+
+        with pytest.raises(AttributeError, match="place_order"):
+            install_execution_order_number(client)
 
     def test_the_exec_factory_installs_it(self, monkeypatch):
         exec_client = SimpleNamespace(_client=SimpleNamespace())

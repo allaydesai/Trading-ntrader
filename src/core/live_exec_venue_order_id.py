@@ -30,28 +30,44 @@ broker order, which stock 1.231 drops. Each execution names its order by client 
 number, but the adapter does not pass them on. The client patch puts the number in the
 fill's ``info``, with the client when that is not this session. Then:
 
-- The order's own number, from this client: booked. So is a fill without any number,
-  which only the engine makes, when it infers one from IBKR's report of the order.
+- The order's own number, from this client: booked. So is a fill without any number:
+  the engine infers one from IBKR's report of the order, and a spread's own fill is
+  made later from executions already judged.
 - A permanent id an earlier fill settled: booked, whatever the number.
 - Another number: another order's. Refused, and the position it leaves at the broker is
   the runtime reconciler's.
-- Anything else (``0``, which IBKR sends when it knows no number, another client's equal
-  number, or the order's number under a second permanent id) proves nothing. It is
-  refused, **and the session stops** on the next tick, before the reconciler runs
-  (:func:`raise_on_unplaced_fill`): if the fill was the order's after all, the reconciler
+- Anything else (no number, another client's equal number, or the order's number under a
+  second permanent id) proves nothing. It is refused, **and the session stops**, before
+  any reconciliation acts (:func:`raise_on_unplaced_fill`, in the startup phase, when
+  serving begins and on every tick): if the fill was the order's after all, the reconciler
   would give its shares to a synthetic owner and the strategy would never know.
+
+IBKR sends ``0`` when it knows no number. The adapter also writes the number in the order's
+reference when it places it (``O-1:7``), so that one is used instead, and only for this
+client: TWS can copy an order with its reference, and reports the copy as client ``0``.
+
+**Two cases are judged on arrival**, in the client, before the adapter does anything:
+
+- *The order has no id yet.* The adapter would accept it under the execution's permanent
+  id, and the order's own fills would be dropped from then on. Its number is the one this
+  session placed it under, noted in ``place_order``. An order placed by an earlier run has
+  none, so a fill proves nothing until IBKR reports the order.
+- *A spread.* The adapter books each leg by itself, without an order for the engine to
+  compare it with.
 
 **How this module should die.** ``TestTheUpstreamDefect``
 (``tests/component/core/test_live_exec_venue_order_id.py``) fails by name when the
 fill is booked without the patch.
 """
 
+from collections.abc import Awaitable, Callable
 from enum import Enum, auto
 from typing import Any, ClassVar
 
 import structlog
+from nautilus_trader.adapters.interactive_brokers.client.common import get_venue_order_id
 from nautilus_trader.model.events import OrderFilled
-from nautilus_trader.model.identifiers import VenueOrderId
+from nautilus_trader.model.identifiers import ClientOrderId, VenueOrderId, is_generic_spread_id
 from nautilus_trader.model.orders import Order
 
 from src.core.exit_outcome import LiveCheckOutcome
@@ -62,12 +78,14 @@ __all__ = [
     "FILL_REFUSED_EVENT",
     "ORDER_NUMBER_KEY",
     "PERMANENT_ID_KEY",
+    "PLACE_ATTRIBUTE",
     "PROCESS_ATTRIBUTE",
     "UNPLACED_ATTRIBUTE",
     "UnplacedFillError",
     "install_execution_order_number",
     "install_fill_order_id",
     "raise_on_unplaced_fill",
+    "serve_checked",
 ]
 
 logger = structlog.get_logger(__name__)
@@ -86,11 +104,15 @@ ORDER_NUMBER_KEY = "order_number"
 EXECUTION_ATTRIBUTE = "_on_exec_details"
 FILL_ATTRIBUTE = "generate_order_filled"
 
-#: Where the engine keeps the orders whose fill was refused without proof, for the tick.
+#: The shared client's method that gives an order its number and sends it.
+PLACE_ATTRIBUTE = "place_order"
+
+#: Where the engine and the client keep the orders whose fill was refused without proof.
 UNPLACED_ATTRIBUTE = "_ntrader_unplaced_fills"
 
-#: Logged when a fill is refused, with the order and whether the session stops for it.
-FILL_REFUSED_EVENT = "orders.fill_refused"
+#: Logged when a fill is refused, with the order and whether the session stops for it. A
+#: diagnostic, outside ``EMITTED_ORDER_EVENTS``: the order's own state does not change.
+FILL_REFUSED_EVENT = "order.fill_refused"
 
 _PERMANENT_PREFIX = "PERM-"
 
@@ -103,7 +125,7 @@ class UnplacedFillError(RuntimeError):
 
 
 class _Owner(Enum):
-    """Whose a permanent-id fill is, for an order that still has a number."""
+    """Whose a fill is, for an order the adapter found by its reference."""
 
     THIS_ORDER = auto()
     ANOTHER_ORDER = auto()
@@ -128,11 +150,13 @@ def install_fill_order_id(engine: Any, cache: Any) -> None:
         if isinstance(event, OrderFilled):
             order = cache.order(event.client_order_id)
             if order is not None and _is_numbered(order, event):
-                owner = _owner(order, event)
+                held = order.venue_order_id.value
+                number = (event.info or {}).get(ORDER_NUMBER_KEY, held)
+                owner = _owner(event.venue_order_id.value, number, held, _permanent_ids(order))
                 if owner is _Owner.THIS_ORDER:
                     event = _under(event, order.venue_order_id)
                 else:
-                    _note_refusal(unplaced, event, owner)
+                    _note_refusal(unplaced, order, event.trade_id.value, owner)
         stock(event)
 
     setattr(engine, PROCESS_ATTRIBUTE, handle_event)
@@ -143,12 +167,14 @@ def raise_on_unplaced_fill(engine: Any) -> None:
     """Stop a session in which a fill was refused that may have been its own.
 
     Args:
-        engine: The node's execution engine. One without the patch has nothing to report.
+        engine: The node's execution engine, with its clients. One without the patch has
+            nothing to report.
 
     Raises:
         UnplacedFillError: Names the first such order.
     """
-    unplaced = getattr(engine, UNPLACED_ATTRIBUTE, None)
+    holders = (engine, *getattr(engine, "_clients", {}).values())
+    unplaced = [order for each in holders for order in getattr(each, UNPLACED_ATTRIBUTE, ())]
     if unplaced:
         raise UnplacedFillError(
             f"IBKR reported a fill for order {unplaced[0]} that could not be matched to it "
@@ -158,28 +184,45 @@ def raise_on_unplaced_fill(engine: Any) -> None:
         )
 
 
+async def serve_checked(node: Any, serve: Callable[[], Awaitable[None]]) -> None:
+    """``serve``, unless a fill was refused while the strategies started.
+
+    Its first tick, which checks too, is a whole interval away.
+    """
+    raise_on_unplaced_fill(node.kernel.exec_engine)
+    await serve()
+
+
 def install_execution_order_number(client: Any) -> None:
     """Put the order number of each execution in its fill's ``info``.
+
+    An execution the engine could not judge is judged here first: see the module docstring.
 
     Args:
         client: The IB execution client, immediately after the factory built it and
             before it connects, which is when it subscribes its handler.
 
     Raises:
-        AttributeError: If the client lacks either method — the upstream shape this
-            targets has moved. Loud at build time on purpose.
+        AttributeError: If the client or the shared one behind it lacks a method — the
+            upstream shape this targets has moved. Loud at build time on purpose.
     """
     take_execution = getattr(client, EXECUTION_ATTRIBUTE)
     generate_fill = getattr(client, FILL_ATTRIBUTE)
+    placed = _note_placed_numbers(client._client)
     numbers: dict[str, str] = {}
+    unplaced: list[str] = []
 
-    def on_exec_details(*, execution: Any, **kwargs: Any) -> None:
-        if execution.clientId != client._client._client_id:
-            numbers[execution.execId] = f"{execution.clientId}:{execution.orderId}"
-        else:
-            numbers[execution.execId] = str(execution.orderId)
+    def on_exec_details(*, order_ref: str, execution: Any, **kwargs: Any) -> None:
+        number = _order_number(execution, order_ref, client._client._client_id)
+        order = client._cache.order(ClientOrderId(order_ref)) if order_ref else None
+        if order is not None and _is_judged_on_arrival(order):
+            owner = _owner_on_arrival(order, placed.get(order_ref), execution, number)
+            if owner is not _Owner.THIS_ORDER:
+                _note_refusal(unplaced, order, execution.execId, owner)
+                return
+        numbers[execution.execId] = number
         try:
-            take_execution(execution=execution, **kwargs)
+            take_execution(order_ref=order_ref, execution=execution, **kwargs)
         finally:
             numbers.pop(execution.execId, None)
 
@@ -191,6 +234,29 @@ def install_execution_order_number(client: Any) -> None:
 
     setattr(client, EXECUTION_ATTRIBUTE, on_exec_details)
     setattr(client, FILL_ATTRIBUTE, generate_order_filled)
+    setattr(client, UNPLACED_ATTRIBUTE, unplaced)
+
+
+def _note_placed_numbers(ib_client: Any) -> dict[str, str]:
+    """The number of every order this session places, by client order id, as it is placed."""
+    place = getattr(ib_client, PLACE_ATTRIBUTE)
+    placed: dict[str, str] = {}
+
+    def place_order(order: Any) -> None:
+        placed.setdefault(order.orderRef, str(order.orderId))  # before the number is added to it
+        place(order)
+
+    setattr(ib_client, PLACE_ATTRIBUTE, place_order)
+    return placed
+
+
+def _order_number(execution: Any, order_ref: str, client_id: int) -> str:
+    """The execution's order number, with the client when that is not this session."""
+    number = str(execution.orderId)
+    name, _, written = execution.orderRef.rpartition(":")
+    if number == "0" and name == order_ref and written.isdigit():
+        number = written
+    return number if execution.clientId == client_id else f"{execution.clientId}:{number}"
 
 
 def _is_numbered(order: Order, fill: OrderFilled) -> bool:
@@ -201,31 +267,58 @@ def _is_numbered(order: Order, fill: OrderFilled) -> bool:
     return held.value.isdigit() and filled.value.startswith(_PERMANENT_PREFIX)
 
 
-def _owner(order: Order, fill: OrderFilled) -> _Owner:
-    """Whose ``fill`` is, by the permanent id settled before, then by its order number."""
-    held = order.venue_order_id.value
+def _is_judged_on_arrival(order: Order) -> bool:
+    return order.venue_order_id is None or is_generic_spread_id(order.instrument_id)
+
+
+def _owner_on_arrival(order: Order, placed: str | None, execution: Any, number: str) -> _Owner:
+    """Whose ``execution`` is, before the adapter has made a fill of it."""
+    held = order.venue_order_id
+    own = held.value if held is not None and held.value.isdigit() else placed
+    filled = get_venue_order_id(execution.orderId, execution.permId).value
+    return _owner(filled, number, own, _permanent_ids(order))
+
+
+def _permanent_ids(order: Order) -> set[str]:
+    """The permanent ids known to be ``order``'s: its own, or an earlier fill's."""
     known = {
         event.info[PERMANENT_ID_KEY]
         for event in order.events
         if isinstance(event, OrderFilled) and PERMANENT_ID_KEY in (event.info or {})
     }
-    if fill.venue_order_id.value in known:
+    held = order.venue_order_id
+    if held is not None and held.value.startswith(_PERMANENT_PREFIX):
+        known.add(held.value)
+    return known
+
+
+def _owner(filled: str, number: str, own: str | None, known: set[str]) -> _Owner:
+    """Whose a fill is, by the permanent id settled before, then by its order number.
+
+    Args:
+        filled: The id the fill came with.
+        number: Its order number, as :func:`_order_number` gives it.
+        own: The order's own number, or ``None`` when this session does not know it.
+        known: The permanent ids that are the order's.
+    """
+    if filled in known:
         return _Owner.THIS_ORDER
-    number = (fill.info or {}).get(ORDER_NUMBER_KEY, held)
-    if number.rpartition(":")[2] not in (held, "0"):
+    if own is None:
+        return _Owner.UNKNOWN
+    if number.rpartition(":")[2] not in (own, "0"):
         return _Owner.ANOTHER_ORDER
-    return _Owner.THIS_ORDER if number == held and not known else _Owner.UNKNOWN
+    return _Owner.THIS_ORDER if number == own and not known else _Owner.UNKNOWN
 
 
-def _note_refusal(unplaced: list[str], fill: OrderFilled, owner: _Owner) -> None:
+def _note_refusal(unplaced: list[str], order: Order, trade_id: str, owner: _Owner) -> None:
     """Log a fill that will not be booked, and keep one that has to stop the session."""
     stops = owner is _Owner.UNKNOWN
     if stops:
-        unplaced.append(fill.client_order_id.value)
+        unplaced.append(order.client_order_id.value)
     logger.error(
         FILL_REFUSED_EVENT,
-        client_order_id=fill.client_order_id.value,
-        trade_id=fill.trade_id.value,
+        client_order_id=order.client_order_id.value,
+        trade_id=trade_id,
         stops_session=stops,
     )
 
