@@ -1,5 +1,7 @@
 """One test's logging setup must not deafen ``capture_logs`` in the tests after it."""
 
+import logging
+
 import pytest
 import structlog
 from structlog.testing import capture_logs
@@ -56,3 +58,19 @@ def test_the_first_configuration_of_a_process_is_allowed(tmp_path, monkeypatch):
         structlog.reset_defaults()
         with structlog_list_kept():
             configure_logging()
+
+
+def test_the_root_logger_is_put_back_and_the_blocks_handlers_closed(used_logger):
+    root, child = logging.getLogger(), logging.getLogger("probe.child")
+    with restored_logging():
+        root.setLevel(logging.WARNING)
+        kept = root.handlers[:]
+        with restored_logging():
+            configure_logging()
+            log_file = next(h for h in root.handlers if isinstance(h, logging.FileHandler))
+            root.setLevel(logging.DEBUG)
+            assert child.isEnabledFor(logging.INFO)
+
+        assert root.handlers == kept
+        assert log_file.stream is None  # closed
+        assert not child.isEnabledFor(logging.INFO)  # not the level cached inside the block

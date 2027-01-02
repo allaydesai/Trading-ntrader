@@ -21,14 +21,22 @@ import structlog
 
 @contextmanager
 def restored_logging() -> Iterator[None]:
-    """Undo whatever the block does to the root logger and the structlog configuration."""
+    """Undo whatever the block does to the root logger and the structlog configuration.
+
+    Not undone: a module's logger that logs for the first time inside the block, after a
+    ``configure_logging`` there, stays cached on the block's list. Use local loggers in it.
+    """
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     configured, config = structlog.is_configured(), structlog.get_config()
     try:
         yield
     finally:
-        root.handlers, root.level = handlers, level
+        for handler in root.handlers:
+            if handler not in handlers:
+                handler.close()
+        root.handlers = handlers
+        root.setLevel(level)  # not root.level: this also clears the cached level checks
         if configured:
             structlog.configure(**config)  # the same list object, not a copy of it
         else:
