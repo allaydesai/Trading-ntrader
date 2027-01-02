@@ -33,6 +33,7 @@ from src.core.live_broker_state import (
 from src.core.live_check import classify_failure, failure_message
 from src.core.live_connection_monitor import ConnectionMonitor, ConnectionState, ConnectionStatus
 from src.core.live_connection_probe import ib_client_cache_key
+from src.core.live_exec_venue_order_id import UNPLACED_ATTRIBUTE, UnplacedFillError
 from src.core.live_order_path import install_order_path
 from src.core.live_runtime_reconcile import (
     ACTION_SESSION_STOPPED,
@@ -602,3 +603,60 @@ class TestALostBarFeedStopsTheSession:
         runner.run()
 
         assert len(reads) >= 2, "the tick ran the runtime reconciler after startup's read"
+
+
+class TestAFillInDoubtStopsTheSession:
+    """A fill refused because it may or may not be ours leaves the broker holding shares
+    the cache does not have, and the startup reconcile would give them to a synthetic owner.
+    A running session's corrects nothing it has not seen for two ticks, and each checks."""
+
+    @staticmethod
+    def _node() -> TestLiveNode:
+        node = TestLiveNode(run_seconds=30.0)
+        node.cache.instruments_by_id = {InstrumentId.from_str(NVDA): NVDA_EQUITY}
+        return node
+
+    @staticmethod
+    def _refuse_a_fill(node) -> None:
+        setattr(node.kernel.exec_engine, UNPLACED_ATTRIBUTE, ["O-1"])
+
+    def test_one_refused_during_the_startup_reconcile(self, registered_accounts):
+        settings, node, record = _settings(), self._node(), SpyRecord()
+        registered_accounts(settings)
+
+        async def _broker(node_arg, *, log):
+            self._refuse_a_fill(node)
+            return _state((NVDA, "22"))
+
+        with capture_logs() as logs:
+            with pytest.raises(UnplacedFillError, match="O-1") as caught:
+                _runner(node, settings=settings, record=record, broker_state_reader=_broker).run()
+
+        assert EXIT_CODES[classify_failure(caught.value)] == 1
+        assert ("reconcile", "failed") in _pairs(logs)
+        assert node.kernel.exec_engine.reconcile_reports == []
+        assert node.trader.added_strategies == []
+        assert record.calls[-1] == "mark_stopped"
+
+    def test_one_refused_while_the_strategies_start(self, registered_accounts, monkeypatch):
+        """Not one interval later, on the first tick: the strategies are live by now."""
+        from src.core.live_session_runner import LiveSessionRunner
+
+        settings, node, slept = _settings(), self._node(), []
+        registered_accounts(settings)
+        start = LiveSessionRunner._phase_trading
+
+        def _phase_trading(runner) -> None:
+            start(runner)
+            self._refuse_a_fill(node)
+
+        async def _sleep(seconds: float) -> None:
+            slept.append(seconds)
+            await asyncio.sleep(0)
+
+        monkeypatch.setattr(LiveSessionRunner, "_phase_trading", _phase_trading)
+
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            _runner(node, settings=settings, sleeper=_sleep).run()
+
+        assert slept == []
