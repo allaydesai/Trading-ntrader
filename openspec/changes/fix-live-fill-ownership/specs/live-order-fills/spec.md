@@ -1,0 +1,39 @@
+## ADDED Requirements
+
+### Requirement: A fill is booked only for the order it belongs to
+The live session SHALL book an execution for an order found by its reference only when the
+execution's permanent order id is already known to be the order's, or when its order number and
+client are the ones this session placed the order under. An execution without an order number
+SHALL be read by the number in its reference, for this session's client only. This SHALL hold
+before IBKR has reported the order, and for each leg of a spread.
+
+#### Scenario: another order's execution before the order is acknowledged
+- **WHEN** an order placed under number 7 is still `SUBMITTED` and an execution with its
+  reference arrives with order number 999
+- **THEN** it is not booked, the order keeps no id, and the order's own fill is booked later
+
+#### Scenario: our own fill before the order is acknowledged
+- **WHEN** the execution of order number 7 from this client arrives before `openOrder`
+- **THEN** it is booked
+
+#### Scenario: no order number, but our reference
+- **WHEN** a first execution from this client has order number 0 and the reference `O-1:7`
+- **THEN** it is booked and the session goes on
+
+#### Scenario: another order's spread execution
+- **WHEN** a spread's leg execution carries another order's number
+- **THEN** neither the leg nor the spread is booked
+
+### Requirement: A fill in doubt stops the session before any correction
+A refused execution that may still be this session's SHALL stop the session with exit 1 before a
+reconciliation corrects a position: in the startup reconcile phase, when serving begins, and on
+every tick. One proved to be another order's SHALL NOT stop it. Each refusal SHALL be recorded
+once as `order.fill_refused`.
+
+#### Scenario: refused during the startup reconcile
+- **WHEN** a fill is refused in doubt while the startup phase reads the broker
+- **THEN** the phase fails, nothing is corrected, and no strategy starts
+
+#### Scenario: refused while the strategies start
+- **WHEN** a fill is refused in doubt during the trading phase
+- **THEN** the session stops before its first heartbeat interval

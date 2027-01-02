@@ -1,0 +1,19 @@
+## ADDED Requirements
+
+### Requirement: Dropped feeds are restored at a bounded rate
+Restoring bar feeds SHALL send at most 20 messages in any second, counting each cancel and each
+request, whether the session or the adapter asks. Every dropped feed SHALL still be asked for. The
+heartbeat tick SHALL NOT wait for the limit.
+
+#### Scenario: 26 feeds past the grace
+- **WHEN** one farm outage drops 26 feeds and no "OK" arrives within the grace
+- **THEN** successive ticks ask for all of them, no second holds more than 20 messages, and the
+  reconciler runs on each of those ticks
+
+#### Scenario: the farm's "OK"
+- **WHEN** the adapter asks for all 26 feeds again
+- **THEN** no second holds more than 20 messages, and each feed's old request is cancelled
+
+#### Scenario: the connection is lost meanwhile
+- **WHEN** the connection drops while feeds wait their turn
+- **THEN** the rest are left to the reconnect, and the session does not stop for them
