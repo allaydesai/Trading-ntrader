@@ -25,3 +25,7 @@ heartbeat tick SHALL NOT wait for the limit.
 #### Scenario: IBKR is unreachable behind a working socket
 - **WHEN** a `1100` arrives while feeds wait their turn, and a `1102` before the adapter reconnects
 - **THEN** nothing is sent in between, and every feed is asked for afterwards
+
+#### Scenario: a retry that fails
+- **WHEN** the cancel or the request of a retry raises
+- **THEN** `bars.resubscribe_failed` names the feed, and the session stops on the next tick

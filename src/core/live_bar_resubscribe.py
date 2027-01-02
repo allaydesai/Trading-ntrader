@@ -524,21 +524,32 @@ async def _recover_overdue_feeds(client: Any) -> None:
     if running is not None and not running.done():
         return
     for name in overdue:
+        subscription = client._subscriptions.get(name=name)
+        if subscription is None:
+            continue  # unsubscribed meanwhile: the next tick forgets it
         if _delay(client) > 0:
             return
         dropped[name].asked_by_us = True
-        await _ask_again(client, client._subscriptions.get(name=name))
+        await _ask_again(client, subscription)
 
 
 async def _retry(client: Any, subscription: Any) -> None:
-    """Cancel one feed and ask for it again, as the adapter would, when its turn comes."""
-    while (delay := _delay(client)) > 0:
-        await asyncio.sleep(delay)
-    if client._subscriptions.get(req_id=subscription.req_id) is None or not _is_connected(client):
-        return  # unsubscribed or asked for again meanwhile, or the reconnect will
-    if not _is_in_an_outage(client, subscription):  # the request itself does, in one
-        subscription.cancel()
-    await _ask_again(client, subscription)
+    """Cancel one feed and ask for it again, as the adapter would, when its turn comes.
+
+    A task of its own, so whatever it raises is noted here: nothing else would see it, and
+    with no outage noted the tick would not ask for the feed.
+    """
+    try:
+        while (delay := _delay(client)) > 0:
+            await asyncio.sleep(delay)
+        current = client._subscriptions.get(req_id=subscription.req_id)
+        if current is None or not _is_connected(client):
+            return  # unsubscribed or asked for again meanwhile, or the reconnect will
+        if not _is_in_an_outage(client, subscription):  # the request itself does, in one
+            subscription.cancel()
+        await _ask_again(client, subscription)
+    except Exception as exc:  # noqa: BLE001 - noted, and the next tick stops on it
+        _note_failure(client, str(subscription.name), exc)
 
 
 async def _ask_again(client: Any, subscription: Any) -> None:
@@ -549,8 +560,10 @@ async def _ask_again(client: Any, subscription: Any) -> None:
             subscription.handle()
         else:
             await subscription.handle()
-    except Exception:  # noqa: BLE001, S110 - the wrapper noted and logged it
-        pass
+    except Exception as exc:  # noqa: BLE001 - noted, here if the wrapper did not get to it
+        name = str(subscription.name)
+        if (name, type(exc).__name__) not in getattr(client, FAILURES_ATTRIBUTE):
+            _note_failure(client, name, exc)
     finally:
         _HAS_ROOM.reset(turn)
 

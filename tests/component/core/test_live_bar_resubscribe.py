@@ -1082,6 +1082,7 @@ class _Outage:
         self.ib, self.now, self.sent = ib, 1000.0, []
         self.waited: list[float] = []
         self.on_wait = lambda: None
+        self.broken: str | None = None
         step = "5-SECOND" if realtime else "1-MINUTE"
         self.bar_types = [
             BarType.from_str(f"S{n}.NASDAQ-{step}-LAST-EXTERNAL") for n in range(feeds)
@@ -1108,6 +1109,8 @@ class _Outage:
 
     def _send(self, kind: str, req_id: int) -> None:
         assert self.ib.client._is_ib_connected.is_set(), "sent while IBKR was unreachable"
+        if kind == self.broken:
+            raise OSError("the socket broke")
         self.sent.append((self.now, kind, req_id))
 
     def _wait(self, seconds: float) -> None:
@@ -1354,3 +1357,44 @@ class TestManyFeedsDroppedAtOnce:
         down.ib.client._is_ib_connected.set()
         down.tick()
         assert sorted(down.of("request")) == sorted(down.req_ids())
+
+    @pytest.mark.parametrize("broken", ["cancel", "request", "connection"])
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_a_retry_that_raises_anywhere_is_a_lost_feed(self, outage, realtime, broken):
+        """The retry is a task of its own: nobody sees what it raises, and with no farm
+        outage noted the tick would not ask again. The session would trade without prices."""
+        down = outage(feeds=1, realtime=realtime)
+        client = down.ib.client
+        getattr(client, live_bar_resubscribe._FARM_DROPPED_ATTRIBUTE).clear()
+        client._data_farm_degraded_since_ns = None
+
+        def _break() -> bool:
+            raise OSError("the socket broke")
+
+        if broken == "connection":
+            client._eclient.isConnected = _break
+        down.broken = broken
+        with capture_logs() as logs:
+            down.ib.ib_error(102, bar_type=down.bar_types[0])
+            down.ib.turn()
+
+        (record,) = _events(logs, RESUBSCRIBE_FAILED_EVENT)
+        assert record["bar_type"] == str(down.bar_types[0])
+        assert record["error_type"] == "OSError"
+        assert _events(logs, RESUBSCRIBED_EVENT) == []
+        with pytest.raises(BarFeedLostError, match="OSError"):
+            down.tick()
+        assert down.inner.ticks == 0
+
+    @pytest.mark.parametrize("broken", ["cancel", "request"])
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_so_is_one_our_own_recovery_could_not_ask_for(self, outage, realtime, broken):
+        down = outage(feeds=3, realtime=realtime)
+        down.now += FARM_RECOVERY_GRACE_SECONDS
+        down.broken = broken
+
+        with capture_logs() as logs, pytest.raises(BarFeedLostError, match="OSError"):
+            down.tick()
+
+        assert len(_events(logs, RESUBSCRIBE_FAILED_EVENT)) == 3, "once for each feed"
+        assert down.inner.ticks == 0
