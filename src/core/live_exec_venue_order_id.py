@@ -28,30 +28,49 @@ under any other id is still refused.
 reference before its id, so a reused reference brings in the execution of another
 broker order, which stock 1.231 drops. Each execution names its order by client id and
 number, but the adapter does not pass them on. The client patch puts the number in the
-fill's ``info``, with the client when that is not this session, and anything but the
-order's own number refuses the fill. A fill without one (inferred by the engine, or
-sent to this client with ``0``) contradicts nothing and is booked.
+fill's ``info``, with the client when that is not this session. Then:
+
+- The order's own number, from this client: booked. So is a fill without any number,
+  which only the engine makes, when it infers one from IBKR's report of the order.
+- A permanent id an earlier fill settled: booked, whatever the number.
+- Another number: another order's. Refused, and the position it leaves at the broker is
+  the runtime reconciler's.
+- Anything else (``0``, which IBKR sends when it knows no number, another client's equal
+  number, or the order's number under a second permanent id) proves nothing. It is
+  refused, **and the session stops** on the next tick, before the reconciler runs
+  (:func:`raise_on_unplaced_fill`): if the fill was the order's after all, the reconciler
+  would give its shares to a synthetic owner and the strategy would never know.
 
 **How this module should die.** ``TestTheUpstreamDefect``
 (``tests/component/core/test_live_exec_venue_order_id.py``) fails by name when the
 fill is booked without the patch.
 """
 
-from typing import Any
+from enum import Enum, auto
+from typing import Any, ClassVar
 
+import structlog
 from nautilus_trader.model.events import OrderFilled
 from nautilus_trader.model.identifiers import VenueOrderId
 from nautilus_trader.model.orders import Order
 
+from src.core.exit_outcome import LiveCheckOutcome
+
 __all__ = [
     "EXECUTION_ATTRIBUTE",
     "FILL_ATTRIBUTE",
+    "FILL_REFUSED_EVENT",
     "ORDER_NUMBER_KEY",
     "PERMANENT_ID_KEY",
     "PROCESS_ATTRIBUTE",
+    "UNPLACED_ATTRIBUTE",
+    "UnplacedFillError",
     "install_execution_order_number",
     "install_fill_order_id",
+    "raise_on_unplaced_fill",
 ]
+
+logger = structlog.get_logger(__name__)
 
 #: The engine method this module wraps: every order event passes it, one at a time.
 PROCESS_ATTRIBUTE = "_handle_event_with_tracking"
@@ -67,7 +86,28 @@ ORDER_NUMBER_KEY = "order_number"
 EXECUTION_ATTRIBUTE = "_on_exec_details"
 FILL_ATTRIBUTE = "generate_order_filled"
 
+#: Where the engine keeps the orders whose fill was refused without proof, for the tick.
+UNPLACED_ATTRIBUTE = "_ntrader_unplaced_fills"
+
+#: Logged when a fill is refused, with the order and whether the session stops for it.
+FILL_REFUSED_EVENT = "orders.fill_refused"
+
 _PERMANENT_PREFIX = "PERM-"
+
+
+class UnplacedFillError(RuntimeError):
+    """A fill came in that may or may not be our order's, so it was not booked."""
+
+    exit_outcome: ClassVar[LiveCheckOutcome] = LiveCheckOutcome.ERROR
+    operator_safe_message: ClassVar[bool] = True
+
+
+class _Owner(Enum):
+    """Whose a permanent-id fill is, for an order that still has a number."""
+
+    THIS_ORDER = auto()
+    ANOTHER_ORDER = auto()
+    UNKNOWN = auto()
 
 
 def install_fill_order_id(engine: Any, cache: Any) -> None:
@@ -82,15 +122,40 @@ def install_fill_order_id(engine: Any, cache: Any) -> None:
             targets has moved. Loud at build time on purpose.
     """
     stock = getattr(engine, PROCESS_ATTRIBUTE)
+    unplaced: list[str] = []
 
     def handle_event(event: Any) -> None:
         if isinstance(event, OrderFilled):
             order = cache.order(event.client_order_id)
-            if order is not None and _is_the_same_order(order, event):
-                event = _under(event, order.venue_order_id)
+            if order is not None and _is_numbered(order, event):
+                owner = _owner(order, event)
+                if owner is _Owner.THIS_ORDER:
+                    event = _under(event, order.venue_order_id)
+                else:
+                    _note_refusal(unplaced, event, owner)
         stock(event)
 
     setattr(engine, PROCESS_ATTRIBUTE, handle_event)
+    setattr(engine, UNPLACED_ATTRIBUTE, unplaced)
+
+
+def raise_on_unplaced_fill(engine: Any) -> None:
+    """Stop a session in which a fill was refused that may have been its own.
+
+    Args:
+        engine: The node's execution engine. One without the patch has nothing to report.
+
+    Raises:
+        UnplacedFillError: Names the first such order.
+    """
+    unplaced = getattr(engine, UNPLACED_ATTRIBUTE, None)
+    if unplaced:
+        raise UnplacedFillError(
+            f"IBKR reported a fill for order {unplaced[0]} that could not be matched to it "
+            "for certain, so it was not booked. The session stopped rather than trade on a "
+            "position that may be wrong. Compare that order and the position with TWS "
+            "before restarting."
+        )
 
 
 def install_execution_order_number(client: Any) -> None:
@@ -111,7 +176,7 @@ def install_execution_order_number(client: Any) -> None:
     def on_exec_details(*, execution: Any, **kwargs: Any) -> None:
         if execution.clientId != client._client._client_id:
             numbers[execution.execId] = f"{execution.clientId}:{execution.orderId}"
-        elif execution.orderId != 0:
+        else:
             numbers[execution.execId] = str(execution.orderId)
         try:
             take_execution(execution=execution, **kwargs)
@@ -128,21 +193,41 @@ def install_execution_order_number(client: Any) -> None:
     setattr(client, FILL_ATTRIBUTE, generate_order_filled)
 
 
-def _is_the_same_order(order: Order, fill: OrderFilled) -> bool:
-    """Whether ``fill`` has the permanent id behind the number ``order`` still has."""
+def _is_numbered(order: Order, fill: OrderFilled) -> bool:
+    """Whether ``order`` still has a number while ``fill`` has a permanent id."""
     held, filled = order.venue_order_id, fill.venue_order_id
     if held is None or filled is None:
         return False
-    if not held.value.isdigit() or not filled.value.startswith(_PERMANENT_PREFIX):
-        return False
-    if (fill.info or {}).get(ORDER_NUMBER_KEY, held.value) != held.value:
-        return False
+    return held.value.isdigit() and filled.value.startswith(_PERMANENT_PREFIX)
+
+
+def _owner(order: Order, fill: OrderFilled) -> _Owner:
+    """Whose ``fill`` is, by the permanent id settled before, then by its order number."""
+    held = order.venue_order_id.value
     known = {
         event.info[PERMANENT_ID_KEY]
         for event in order.events
         if isinstance(event, OrderFilled) and PERMANENT_ID_KEY in (event.info or {})
     }
-    return known <= {filled.value}
+    if fill.venue_order_id.value in known:
+        return _Owner.THIS_ORDER
+    number = (fill.info or {}).get(ORDER_NUMBER_KEY, held)
+    if number.rpartition(":")[2] not in (held, "0"):
+        return _Owner.ANOTHER_ORDER
+    return _Owner.THIS_ORDER if number == held and not known else _Owner.UNKNOWN
+
+
+def _note_refusal(unplaced: list[str], fill: OrderFilled, owner: _Owner) -> None:
+    """Log a fill that will not be booked, and keep one that has to stop the session."""
+    stops = owner is _Owner.UNKNOWN
+    if stops:
+        unplaced.append(fill.client_order_id.value)
+    logger.error(
+        FILL_REFUSED_EVENT,
+        client_order_id=fill.client_order_id.value,
+        trade_id=fill.trade_id.value,
+        stops_session=stops,
+    )
 
 
 def _under(fill: OrderFilled, venue_order_id: VenueOrderId) -> OrderFilled:

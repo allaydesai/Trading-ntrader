@@ -53,6 +53,7 @@ from src.core.live_bar_resubscribe import (
     install_bar_resubscribe_watch,
 )
 from src.core.live_catch_up_gate import CATCH_UP_EVENT, CATCH_UP_ORDER_WITHHELD_EVENT
+from src.core.live_exec_venue_order_id import UNPLACED_ATTRIBUTE, UnplacedFillError
 
 pytestmark = pytest.mark.component
 
@@ -756,6 +757,17 @@ class TestTheWatch:
 
         assert inner.ticks == 0
         assert str(BAR_TYPE) in str(caught.value) and "TypeError" in str(caught.value)
+
+    def test_a_fill_no_order_could_be_proved_to_own_stops_before_the_reconciler_runs(self):
+        """The reconciler would hand the shares to a synthetic owner and cancel the order."""
+        inner = _SpyReconciler()
+        node = _node_with_ib_client(SimpleNamespace(**{FAILURES_ATTRIBUTE: []}))
+        setattr(node.kernel.exec_engine, UNPLACED_ATTRIBUTE, ["O-1"])
+
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            asyncio.run(BarFeedWatch(inner, node).on_tick())
+
+        assert inner.ticks == 0
 
     def test_no_failure_runs_the_reconciler(self):
         inner = _SpyReconciler()

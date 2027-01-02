@@ -1052,6 +1052,8 @@ there is none.
 four "client id in use" answers in a row (`326`) 1.231 connects under the next id. That one is
 reserved for `live reconcile`, and IBKR ties orders to the id that placed them. The patch keeps
 retrying the configured id, and the connection probe reports a client on any other as disconnected.
+The data factory connects the shared client before the exec factory can patch it, so a client already
+moved by then fails the build (`ClientIdInUseError`, reported as broker unreachable).
 
 **A fill named by the permanent order id is kept** (`src/core/live_exec_venue_order_id.py`, on the
 node's engine). 1.231 names an order `PERM-<permId>`, or by the session's order number while IBKR has not
@@ -1062,7 +1064,10 @@ fill arrives). A number stands for one permanent id; a fill under a second one i
 kept in the saved fill's `info` (`permanent_order_id`), so this holds after a restart too. The first fill
 is checked as well: the same module puts the execution's order number in the fill's `info` (`order_number`,
 exec factory), with the client id when it is another client's, and a fill whose number is not the order's is refused. The adapter finds orders by
-reference first, so a reused reference would otherwise book another broker order's execution.
+reference first, so a reused reference would otherwise book another broker order's execution. When the
+number proves nothing (`0`, or another client's equal number), the fill is refused and the session stops
+on the next tick (`UnplacedFillError`, exit 1), before the reconciler could give the shares to a
+synthetic owner. A permanent id settled by an earlier fill is proof enough by itself.
 
 **A moved exit still names its entry after a restart** (`src/core/live_exec_parent_order_id.py`,
 same factory). IBKR wants the entry's session number in `parentId`; 1.231 has only its permanent id

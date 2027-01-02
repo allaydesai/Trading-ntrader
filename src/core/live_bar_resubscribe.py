@@ -91,6 +91,7 @@ import structlog
 from src.core.exit_outcome import LiveCheckOutcome
 from src.core.live_broker_state import BrokerStateAdapterError, find_ib_exec_client
 from src.core.live_catch_up_gate import CATCH_UP_EVENT, CATCH_UP_ORDER_WITHHELD_EVENT
+from src.core.live_exec_venue_order_id import raise_on_unplaced_fill
 from src.core.live_runtime_reconcile import RuntimeReconciler
 
 __all__ = [
@@ -450,7 +451,8 @@ class BarFeedWatch:
     the same path adapter drift takes (Story 5.8): raised out of the tick,
     ``live start`` exits ``1``. It is checked **before** the reconciler runs, so
     a clean reconnect cycle can never re-grant trading to a session that cannot
-    hear a price.
+    hear a price. A fill refused without proof of whose it is stops it the same way
+    (:func:`~src.core.live_exec_venue_order_id.raise_on_unplaced_fill`).
     """
 
     def __init__(self, reconciler: Any, node: Any) -> None:
@@ -463,11 +465,13 @@ class BarFeedWatch:
         return getattr(self._reconciler, "withheld", None)
 
     async def on_tick(self) -> None:
-        """Raise if a bar subscription was lost; otherwise run the reconciler.
+        """Raise if a fill or a bar subscription was lost; otherwise run the reconciler.
 
         Raises:
+            UnplacedFillError: A fill was refused that may have been one of ours.
             BarFeedLostError: A resubscribe failed since the session started.
         """
+        raise_on_unplaced_fill(self._node.kernel.exec_engine)
         client = self._client()
         if client is not None:
             await _recover_overdue_feeds(client)

@@ -31,8 +31,10 @@ from nautilus_trader.test_kit.stubs.execution import TestExecStubs
 from src.core import live_node_builder
 from src.core.live_exec_venue_order_id import (
     PROCESS_ATTRIBUTE,
+    UnplacedFillError,
     install_execution_order_number,
     install_fill_order_id,
+    raise_on_unplaced_fill,
 )
 from tests.component.core.test_live_startup_reconcile_engine import (
     ACCOUNT,
@@ -222,6 +224,8 @@ class TestThePatch:
 
         assert live.order.status_string() == "PARTIALLY_FILLED"
         assert live.harness.open_positions() == {str(STRATEGY): Decimal(10)}
+        with pytest.raises(UnplacedFillError):  # our number, so it may still be our fill
+            raise_on_unplaced_fill(live.harness.engine)
 
     def test_it_still_does_after_a_restart_between_two_fills(self, session):
         """The order comes back from Redis as its events, encoded and decoded."""
@@ -241,32 +245,59 @@ class TestThePatch:
 
     @pytest.mark.parametrize("drain", [True, False], ids=["accepted", "still queued"])
     @pytest.mark.parametrize(
-        "origin",
-        [{"order_id": 999}, {"order_id": -999}, {"client_id": 11}, {"client_id": 0, "order_id": 0}],
-        ids=["another number", "a bound manual order", "another client", "placed in TWS"],
+        ("origin", "stops"),
+        [
+            ({"order_id": 999}, False),
+            ({"order_id": -999}, False),
+            ({"client_id": 11, "order_id": 999}, False),
+            ({"client_id": 11}, True),
+            ({"client_id": 0, "order_id": 0}, True),
+            ({"order_id": 0}, True),
+        ],
+        ids=["number", "bound", "client and number", "client only", "no number", "ours, no number"],
     )
-    def test_the_first_fill_of_another_broker_order_is_refused(self, session, origin, drain):
+    def test_a_first_fill_not_proved_ours_is_refused(self, session, origin, stops, drain):
         """The adapter finds an order by its reference first, so a reused reference brings
-        in another order's execution. Its client and number say whose it is."""
+        in another order's execution. Only another number proves it is another order's:
+        then the broker comparison covers it. Any other may be ours, and stops the session."""
         live = session()
 
         live.open_order(perm_id=0, drain=drain)
         live.execution("E-1", 22, perm_id=PERM_ID + 1, **origin)
         assert live.order.status_string() == "ACCEPTED"
         assert live.harness.open_positions() == {}
+        if stops:
+            with pytest.raises(UnplacedFillError, match="O-1"):
+                raise_on_unplaced_fill(live.harness.engine)
+        else:
+            raise_on_unplaced_fill(live.harness.engine)
 
         live.execution("E-2", 22)
         assert live.order.status_string() == "FILLED"
         assert live.harness.open_positions() == {str(STRATEGY): Decimal(22)}
 
-    def test_a_fill_that_names_no_number_is_still_booked(self, session):
-        """IBKR sends ``0`` when it has none to give, which contradicts nothing."""
+    def test_the_permanent_id_of_an_earlier_fill_is_proof_enough(self, session):
         live = session()
 
         live.open_order(perm_id=0)
-        live.execution("E-1", 22, order_id=0)
+        live.execution("E-1", 10)
+        live.execution("E-2", 12, order_id=0)
 
         assert live.order.status_string() == "FILLED"
+        raise_on_unplaced_fill(live.harness.engine)
+
+    def test_a_fill_the_engine_inferred_names_no_number_and_is_booked(self, session):
+        live = session()
+        live.open_order(perm_id=0)
+
+        live.harness.engine._handle_event_with_tracking(
+            TestEventStubs.order_filled(
+                live.order, NVDA, account_id=ACCOUNT, venue_order_id=PERMANENT
+            )
+        )
+
+        assert live.order.status_string() == "FILLED"
+        raise_on_unplaced_fill(live.harness.engine)
 
     def test_a_fill_under_someone_elses_permanent_id_stays_refused(self, session):
         """Only the temporary id gives way; two permanent ids are two orders."""
