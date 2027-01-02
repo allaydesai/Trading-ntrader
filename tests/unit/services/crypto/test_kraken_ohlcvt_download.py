@@ -268,3 +268,11 @@ def test_the_http_fetcher_opens_nothing_but_https(scheme, tmp_path):
 
     with pytest.raises(URLError, match=f"unknown url type: {scheme}"):
         HttpRangeFetcher(timeout=1).size(url)
+
+
+def test_an_http_proxy_setting_does_not_reopen_plain_http(monkeypatch):
+    """``ProxyHandler`` would take http: itself and forward it to an https proxy."""
+    monkeypatch.setenv("http_proxy", "https://127.0.0.1:9")
+
+    with pytest.raises(URLError, match="unknown url type: http"):
+        HttpRangeFetcher(timeout=1).size("http://127.0.0.1:9/archive.zip")

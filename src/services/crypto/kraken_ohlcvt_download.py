@@ -69,9 +69,11 @@ class RangeFetcher(Protocol):
 def _https_opener() -> urllib.request.OpenerDirector:
     """``urlopen``'s handlers minus the ones for other schemes, so that neither a URL nor a
     redirect can reach ``file:`` or plain ``http:``."""
+    # An http proxy entry would make ProxyHandler accept http: URLs itself.
+    proxies = {k: v for k, v in urllib.request.getproxies().items() if k == "https"}
     opener = urllib.request.OpenerDirector()
+    opener.add_handler(urllib.request.ProxyHandler(proxies))
     for handler in (
-        urllib.request.ProxyHandler,
         urllib.request.HTTPSHandler,
         urllib.request.HTTPRedirectHandler,
         urllib.request.HTTPDefaultErrorHandler,
