@@ -348,6 +348,14 @@ class TestCalendarDayStatistics:
     def test_no_returns_is_nan(self, statistic, returns):
         assert np.isnan(statistic().calculate_from_returns(returns))
 
+    @pytest.mark.parametrize("daily", [0.1, 0.01, -0.1])
+    def test_days_that_never_vary_have_no_sharpe(self, daily):
+        """Equal returns leave a rounding error for a deviation: a ratio of 1e16, which
+        does not fit the database column, so the run could not be saved."""
+        assert np.isnan(
+            CalendarDaySharpe().calculate_from_returns(create_returns_series([daily] * 3))
+        )
+
     def test_no_losing_day_has_no_sortino(self):
         returns = create_returns_series([0.01, 0.02])
 

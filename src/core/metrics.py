@@ -51,7 +51,11 @@ class CalendarDaySharpe(_CalendarDayStatistic):
     label = "Sharpe Ratio"
 
     def _from_daily(self, daily: pd.Series) -> float:
-        return daily.mean() / daily.std(ddof=1) * np.sqrt(252)
+        mean, deviation = daily.mean(), daily.std(ddof=1)
+        # Equal returns leave a rounding error, not 0; see ``TradeRiskReturn``.
+        if deviation <= abs(mean) * 1e-6:
+            return float("nan")
+        return mean / deviation * np.sqrt(252)
 
 
 class CalendarDaySortino(_CalendarDayStatistic):
