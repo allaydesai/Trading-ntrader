@@ -146,11 +146,11 @@ class _Client:
             )
         )
 
-    def bar(self, date: int, *, bar_type: BarType = BAR_TYPE) -> None:
+    def bar(self, date: int, *, bar_type: BarType = BAR_TYPE, close: float = 100.0) -> None:
         """An update of the minute starting at ``date``, as the adapter's reader takes it."""
         update = BarData()
         update.date = str(date)
-        update.open = update.high = update.low = update.close = 100.0
+        update.open = update.high = update.low = update.close = close
         self.run(self.client._process_bar_data(str(bar_type), update, handle_revised_bars=False))
 
     def turn(self) -> None:
@@ -830,15 +830,34 @@ class TestAFeedTheDataFarmDropped:
         assert BAR_TYPE not in published
         assert (other in published) is (outage == "farm"), "another feed is still live"
 
-    def test_the_replay_publishes_the_whole_bar(self, ib):
+    @pytest.mark.parametrize("outage", ["farm", "socket"])
+    def test_the_replay_publishes_the_whole_bar_once(self, ib, monkeypatch, outage):
+        closes, due = [], asyncio.Event()
         install_bar_resubscribe_watch(ib.client)
+
+        async def _publish(bar, **kwargs):
+            closes.append(bar.close)
+
+        async def _a_minute_passes(seconds: float) -> None:
+            await due.wait()
+
+        ib.client._ib_bar_to_nautilus_bar = _publish
+        monkeypatch.setattr(market_data.asyncio, "sleep", _a_minute_passes)
         ib.subscribe()
-        ib.bar(1_798_000_000)
-        ib.ib_error(10182)
+        ib.bar(1_798_000_000, close=100.0)
+        ib.bar(1_798_000_000, close=101.0)
+        if outage == "farm":
+            ib.ib_error(10182)
+        else:
+            ib.disconnect()
 
-        ib.bar(1_798_000_000)
+        ib.bar(1_798_000_000, close=105.0)
+        ib.bar(1_798_000_060, close=106.0)
+        assert closes == [105.0], "the replayed minute, when the next one starts"
 
-        assert str(BAR_TYPE) in ib.client._bar_timeout_tasks
+        due.set()
+        ib.turn()
+        assert closes == [105.0, 106.0]
 
     def test_the_adapter_is_given_its_time_first(self, dropped):
         dropped.now[0] += FARM_RECOVERY_GRACE_SECONDS - 1
