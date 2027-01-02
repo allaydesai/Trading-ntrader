@@ -37,6 +37,7 @@ from nautilus_trader.test_kit.stubs.execution import TestExecStubs
 from structlog.testing import capture_logs
 
 from src.core import live_stranded_orders
+from src.core.live_exec_venue_order_id import UNPLACED_ATTRIBUTE, UnplacedFillError
 from src.core.live_stranded_orders import (
     CHECK_FAILED_EVENT,
     CLEAR_FAILED_EVENT,
@@ -718,6 +719,28 @@ class TestContainment:
 
         with pytest.raises(ValueError):
             asyncio.run(reader(None))
+
+    def test_a_fill_in_doubt_by_the_end_of_the_read_stops_the_check(self):
+        """The one failure that leaves: the order may have filled, so ``CANCELED`` would be a
+        guess. It is refused during the second read, the one that confirms the absence."""
+        node, clock = _node(_order("O-1")), _Clock()
+
+        class _Refusing(_Reader):
+            async def __call__(self, node):
+                answer = await super().__call__(node)
+                if self.calls == 2:
+                    setattr(node.kernel.exec_engine, UNPLACED_ATTRIBUTE, ["O-1"])
+                return answer
+
+        watch = StaleOrderWatch(_Refusing())
+        _cycles(watch, node, clock, 1)
+
+        with capture_logs() as logs, pytest.raises(UnplacedFillError, match="O-1"):
+            _cycles(watch, node, clock, 1)
+
+        assert node.kernel.exec_engine.reports == []
+        assert _status(node, "O-1") == "ACCEPTED"
+        assert logs == []
 
     def test_one_check_failed_record_per_streak(self):
         reader = _Reader()

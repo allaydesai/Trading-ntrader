@@ -48,7 +48,11 @@ reference when it places it (``O-1:7``), so that one is used instead, and only f
 client: TWS can copy an order with its reference, and reports the copy as client ``0``. The
 adapter is given it too: with no permanent id either, it would name the order ``0``.
 
-**Two cases are judged on arrival**, in the client, before the adapter does anything:
+**An execution is judged on arrival**, in the client, before the adapter does anything,
+unless its order already has a permanent id, which the engine compares by itself. So a
+refusal is known before the next broker reading is acted on, with no event still queued.
+The engine judges again what reaches it, which covers a fill it inferred itself. Two cases
+can only be judged on arrival:
 
 - *The order has no id yet.* The adapter would accept it under the execution's permanent
   id, and the order's own fills would be dropped from then on. Its number is the one this
@@ -59,6 +63,14 @@ adapter is given it too: with no permanent id either, it would name the order ``
 
 The engine may not have booked an earlier fill yet, so the permanent id it settled is
 remembered there too.
+
+**Nothing is corrected while a fill is in doubt.** The session stops on its next tick, and
+Nautilus corrects by itself meanwhile. So the engine is kept from two things:
+
+- *Ending that order.* Its sweep rejects an order that stays in flight, or cancels it, after
+  about as long as a tick takes to come. IBKR's own answer is still taken.
+- *Aligning a position.* Its startup pass reads the broker and gives the shares no order
+  explains to a synthetic owner. That raises instead, out of ``node:connect``.
 
 **How this module should die.** ``TestTheUpstreamDefect``
 (``tests/component/core/test_live_exec_venue_order_id.py``) fails by name when the
@@ -72,7 +84,7 @@ from typing import Any, ClassVar
 
 import structlog
 from nautilus_trader.adapters.interactive_brokers.client.common import get_venue_order_id
-from nautilus_trader.model.events import OrderFilled
+from nautilus_trader.model.events import OrderCanceled, OrderExpired, OrderFilled, OrderRejected
 from nautilus_trader.model.identifiers import ClientOrderId, VenueOrderId, is_generic_spread_id
 from nautilus_trader.model.orders import Order
 
@@ -85,6 +97,7 @@ __all__ = [
     "ORDER_NUMBER_KEY",
     "PERMANENT_ID_KEY",
     "PLACE_ATTRIBUTE",
+    "POSITION_ATTRIBUTE",
     "PROCESS_ATTRIBUTE",
     "UNPLACED_ATTRIBUTE",
     "UnplacedFillError",
@@ -99,6 +112,12 @@ logger = structlog.get_logger(__name__)
 
 #: The engine method this module wraps: every order event passes it, one at a time.
 PROCESS_ATTRIBUTE = "_handle_event_with_tracking"
+
+#: The engine method every position correction passes, Nautilus's own and ours.
+POSITION_ATTRIBUTE = "_reconcile_position_report"
+
+#: The events that end an order without a fill.
+_ENDS = (OrderRejected, OrderCanceled, OrderExpired)
 
 #: Where a renamed fill keeps the id it came with, in its ``info``.
 PERMANENT_ID_KEY = "permanent_order_id"
@@ -142,15 +161,18 @@ class _Owner(Enum):
 def install_fill_order_id(engine: Any, cache: Any) -> None:
     """Book a permanent-id fill under the temporary id its order still has.
 
+    And correct nothing while a fill is in doubt: see the module docstring.
+
     Args:
         engine: The node's ``LiveExecutionEngine``, before the node starts.
         cache: The node's cache, which holds the order being filled.
 
     Raises:
-        AttributeError: If the engine has no such method — the upstream shape this
+        AttributeError: If the engine lacks either method — the upstream shape this
             targets has moved. Loud at build time on purpose.
     """
     stock = getattr(engine, PROCESS_ATTRIBUTE)
+    align_position = getattr(engine, POSITION_ATTRIBUTE)
     unplaced: list[str] = []
 
     def handle_event(event: Any) -> None:
@@ -164,10 +186,24 @@ def install_fill_order_id(engine: Any, cache: Any) -> None:
                     event = _under(event, order.venue_order_id)
                 else:
                     _note_refusal(unplaced, order, event.trade_id.value, owner)
+        elif isinstance(event, _ENDS) and event.reconciliation:
+            if event.client_order_id.value in _in_doubt(engine):
+                return  # nobody's answer: it may have filled
         stock(event)
 
+    def reconcile_position_report(report: Any) -> bool:
+        raise_on_unplaced_fill(engine)
+        return align_position(report)
+
     setattr(engine, PROCESS_ATTRIBUTE, handle_event)
+    setattr(engine, POSITION_ATTRIBUTE, reconcile_position_report)
     setattr(engine, UNPLACED_ATTRIBUTE, unplaced)
+
+
+def _in_doubt(engine: Any) -> list[str]:
+    """The orders whose fill was refused without proof, by the engine or a client of it."""
+    holders = (engine, *getattr(engine, "_clients", {}).values())
+    return [order for each in holders for order in getattr(each, UNPLACED_ATTRIBUTE, ())]
 
 
 def raise_on_unplaced_fill(engine: Any) -> None:
@@ -180,8 +216,7 @@ def raise_on_unplaced_fill(engine: Any) -> None:
     Raises:
         UnplacedFillError: Names the first such order.
     """
-    holders = (engine, *getattr(engine, "_clients", {}).values())
-    unplaced = [order for each in holders for order in getattr(each, UNPLACED_ATTRIBUTE, ())]
+    unplaced = _in_doubt(engine)
     if unplaced:
         raise UnplacedFillError(
             f"IBKR reported a fill for order {unplaced[0]} that could not be matched to it "
@@ -217,7 +252,7 @@ async def serve_checked(node: Any, serve: Callable[[], Awaitable[None]]) -> None
 def install_execution_order_number(client: Any) -> None:
     """Put the order number of each execution in its fill's ``info``.
 
-    An execution the engine could not judge is judged here first: see the module docstring.
+    And judge the execution first: see the module docstring.
 
     Args:
         client: The IB execution client, immediately after the factory built it and
@@ -298,7 +333,8 @@ def _is_numbered(order: Order, fill: OrderFilled) -> bool:
 
 
 def _is_judged_on_arrival(order: Order) -> bool:
-    return order.venue_order_id is None or is_generic_spread_id(order.instrument_id)
+    held = order.venue_order_id
+    return held is None or held.value.isdigit() or is_generic_spread_id(order.instrument_id)
 
 
 def _own_number(order: Order) -> str | None:
@@ -336,7 +372,8 @@ def _owner(filled: str, number: str, own: str | None, known: set[str]) -> _Owner
         return _Owner.ANOTHER_ORDER if other else _Owner.UNKNOWN
     if number.rpartition(":")[2] not in (own, "0"):
         return _Owner.ANOTHER_ORDER
-    return _Owner.THIS_ORDER if number == own and not known else _Owner.UNKNOWN
+    settled = known and filled.startswith(_PERMANENT_PREFIX)  # under another permanent id
+    return _Owner.THIS_ORDER if number == own and not settled else _Owner.UNKNOWN
 
 
 def _note_refusal(unplaced: list[str], order: Order, trade_id: str, owner: _Owner) -> None:

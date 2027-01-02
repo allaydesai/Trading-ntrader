@@ -22,7 +22,7 @@ from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 from structlog.testing import capture_logs
 
-from src.core import live_runtime_reconcile
+from src.core import live_runtime_reconcile, live_stranded_orders
 from src.core.exit_outcome import EXIT_CODES
 from src.core.live_bar_resubscribe import (
     FAILURES_ATTRIBUTE,
@@ -609,6 +609,18 @@ class TestALostBarFeedStopsTheSession:
         assert len(reads) >= 2, "the tick ran the runtime reconciler after startup's read"
 
 
+def _events_named(logs, name: str) -> list:
+    return [entry for entry in logs if entry["event"] == name]
+
+
+def _resting_order() -> SimpleNamespace:
+    return SimpleNamespace(
+        instrument_id=NVDA,
+        client_order_id=SimpleNamespace(value="O-1"),
+        venue_order_id=SimpleNamespace(value="7"),
+    )
+
+
 class TestAFillInDoubtStopsTheSession:
     """A fill refused because it may or may not be ours leaves the broker holding shares
     the cache does not have, and a reconciliation would give them to a synthetic owner."""
@@ -685,7 +697,45 @@ class TestAFillInDoubtStopsTheSession:
             read_state=_broker,
         )
 
-        with pytest.raises(UnplacedFillError, match="O-1"):
+        with capture_logs() as logs, pytest.raises(UnplacedFillError, match="O-1"):
             asyncio.run(watch.on_tick())
 
         assert node.kernel.exec_engine.reconcile_reports == []
+        assert _events_named(logs, "reconcile.cycle_failed") == [], "a stop, not a failed cycle"
+
+    def test_one_refused_during_the_open_orders_read(self, monkeypatch):
+        """The cycle's other broker read, and the other correction: an order absent twice
+        is reconciled ``CANCELED``."""
+        monkeypatch.setattr(live_runtime_reconcile, "RUNTIME_RECONCILE_EVERY_TICKS", 1)
+        monkeypatch.setattr(live_stranded_orders, "STALE_ORDER_DEBOUNCE_SECONDS", 0.0)
+        node, monitor = self._node(), ConnectionMonitor(session_id="a-session")
+        monitor.confirm_state_reestablished(UP)
+        monkeypatch.setattr(
+            live_stranded_orders, "stale_accepted_orders", lambda cache: (_resting_order(),)
+        )
+        reads = []
+
+        async def _broker(node_arg, *, log):
+            return _state()
+
+        async def _open_orders(node_arg):
+            reads.append(node_arg)
+            self._refuse_a_fill(node)
+            return live_stranded_orders.BrokerOpenOrders(frozenset(), frozenset())
+
+        watch = watched_reconciler(
+            node=node,
+            monitor=monitor,
+            log=structlog.get_logger("test"),
+            connection_reader=lambda s: UP,
+            settings=object(),
+            read_state=_broker,
+            read_open_orders=_open_orders,
+        )
+
+        with capture_logs() as logs, pytest.raises(UnplacedFillError, match="O-1"):
+            asyncio.run(watch.on_tick())
+
+        assert len(reads) == 1
+        assert node.kernel.exec_engine.reconcile_reports == []
+        assert logs == [], "neither a failed cycle nor a failed check"

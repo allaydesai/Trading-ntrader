@@ -560,6 +560,83 @@ class TestASpreadOrder:
             raise_on_unplaced_fill(live.harness.engine)
 
 
+class TestNothingIsCorrectedWhileAFillIsInDoubt:
+    """The session stops on its next tick. Until then Nautilus also corrects by itself: it
+    ends an order that stays in flight, and its startup pass gives unexplained shares to a
+    synthetic owner. Both would be saved, and the next run would find nothing wrong."""
+
+    def test_a_refusal_is_known_before_the_engine_reaches_the_event(self, session):
+        """A broker read can return, and its correction follow, with the fill still queued."""
+        live = session()
+        live.open_order(perm_id=0)
+
+        live.execution("E-1", 22, client_id=11, drain=False)
+
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            raise_on_unplaced_fill(live.harness.engine)
+
+    @pytest.mark.parametrize("pending", [False, True], ids=["SUBMITTED", "PENDING_CANCEL"])
+    @pytest.mark.parametrize("doubt", [True, False])
+    def test_an_order_in_flight_is_not_ended(self, session, pending, doubt):
+        """Nautilus's sweep, past its last query: about as long as a tick takes to come."""
+        live = session()
+        if pending:
+            live.open_order(perm_id=0)
+            live.harness.engine._handle_event(TestEventStubs.order_pending_cancel(live.order))
+        if doubt:
+            live.execution("E-1", 22, client_id=11)
+        before = live.order.status_string()
+
+        live.harness.engine._resolve_inflight_order(live.order)
+
+        ended = "CANCELED" if pending else "REJECTED"
+        assert live.order.status_string() == (before if doubt else ended)
+
+    def test_ibkrs_own_cancel_is_still_taken(self, session):
+        live = session()
+        live.open_order(perm_id=0)
+        live.execution("E-1", 22, client_id=11)
+
+        live.harness.client._on_order_status(order_ref="O-1", order_status="Cancelled")
+        live._drain()
+
+        assert live.order.status_string() == "CANCELED"
+
+    @pytest.mark.parametrize("doubt", [True, False])
+    def test_the_startup_pass_gives_its_shares_to_no_one(self, session, doubt):
+        """Nautilus reads the broker, then corrects, all inside ``node:connect``."""
+        live = session(placed=False)
+        client = live.harness.client
+        client.broker = {NVDA.id: (22, 100.0)}
+        read = client.generate_order_status_reports
+
+        async def _read(command):
+            if doubt:
+                live.execution("E-1", 22, drain=False)
+            return await read(command)
+
+        client.generate_order_status_reports = _read
+
+        if doubt:
+            with pytest.raises(UnplacedFillError, match="O-1"):
+                live.harness.native()
+            assert live.harness.open_positions() == {}
+        else:
+            live.harness.native()
+            assert list(live.harness.open_positions().values()) == [Decimal(22)]
+
+    def test_a_fill_without_a_permanent_id_follows_one_that_had_it(self, session):
+        """Our number from our client, and no permanent id to contradict the first."""
+        live = session()
+        live.open_order(perm_id=0)
+
+        live.execution("E-1", 10)
+        live.execution("E-2", 12, perm_id=0)
+
+        assert live.order.status_string() == "FILLED"
+        raise_on_unplaced_fill(live.harness.engine)
+
+
 class TestTheRecord:
     @pytest.mark.parametrize("opened", [True, False], ids=["in the engine", "on arrival"])
     @pytest.mark.parametrize(
@@ -621,6 +698,8 @@ class TestInstall:
     def test_an_engine_without_the_method_is_loud_at_build_time(self):
         with pytest.raises(AttributeError, match=PROCESS_ATTRIBUTE):
             install_fill_order_id(SimpleNamespace(), None)
+        with pytest.raises(AttributeError, match="_reconcile_position_report"):
+            install_fill_order_id(SimpleNamespace(**{PROCESS_ATTRIBUTE: None}), None)
 
     @pytest.mark.parametrize("missing", ["_on_exec_details", "generate_order_filled"])
     def test_a_client_without_the_handler_is_loud_at_build_time(self, missing):

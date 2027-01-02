@@ -126,6 +126,7 @@ from src.core.live_connection_monitor import (
     ConnectionState,
     ConnectionStatus,
 )
+from src.core.live_exec_venue_order_id import UnplacedFillError
 from src.core.live_startup_reconcile import (
     OK_EVENT,
     BrokerStateReader,
@@ -365,6 +366,8 @@ class RuntimeReconciler:
                 not take — the session must stop (D-D).
             BrokerStateAdapterError: Adapter drift, on its first occurrence —
                 the session must stop, exit 1, as at startup (Story 5.8).
+            UnplacedFillError: A fill that may be one of ours was refused by the end of a
+                broker read — the session must stop before anything is corrected.
                 Nothing else leaves.
         """
         state = self._monitor.state
@@ -409,7 +412,7 @@ class RuntimeReconciler:
                 self._grant(observation)
             elif self._ok.due(self._clock()):
                 self._ok.emit(self._log, self._node, observation, scope, self._clock())
-        except ReconciliationFailedError:
+        except (ReconciliationFailedError, UnplacedFillError):
             raise
         except BrokerStateAdapterError as drift:
             # Story 5.8 (AC #2, D-C): drift stops the session on its first

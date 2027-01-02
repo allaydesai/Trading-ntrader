@@ -30,8 +30,8 @@ before IBKR has reported the order, and for each leg of a spread.
 
 ### Requirement: A fill in doubt stops the session before any correction
 A refused execution that may still be this session's SHALL stop the session with exit 1 before a
-reconciliation corrects a position: after each broker read, at startup and while running, when
-serving begins, and on every tick. One proved to be another order's SHALL NOT stop it. Each refusal
+reconciliation corrects a position or ends an order, Nautilus's own included: after each broker
+read, at startup and while running, when serving begins, and on every tick. One proved to be another order's SHALL NOT stop it. Each refusal
 SHALL be recorded once as `order.fill_refused`.
 
 #### Scenario: refused during the startup reconcile
@@ -41,3 +41,15 @@ SHALL be recorded once as `order.fill_refused`.
 #### Scenario: refused while the strategies start
 - **WHEN** a fill is refused in doubt during the trading phase
 - **THEN** the session stops before its first heartbeat interval
+
+#### Scenario: refused during the open-orders read
+- **WHEN** a fill is refused in doubt during the read that confirms an order's absence
+- **THEN** the session stops and the order is not reconciled `CANCELED`
+
+#### Scenario: refused during Nautilus's own startup pass
+- **WHEN** a fill is refused in doubt while that pass reads the broker
+- **THEN** `node:connect` fails, and no synthetic owner is given the shares
+
+#### Scenario: an order in doubt stays in flight
+- **WHEN** Nautilus's sweep gives up on an order whose fill is in doubt
+- **THEN** the order is neither rejected nor canceled; IBKR's own answer to it is still taken

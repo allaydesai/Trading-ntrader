@@ -22,7 +22,8 @@ reproduced against the installed adapter first.
   judged when it arrives, against the number this session placed the order under. The number in
   the reference stands in for a missing one, for this client only.
 - A refused fill is checked for right after every broker read a reconciliation acts on, at
-  startup and while running, and serving does not begin with one outstanding.
+  startup and while running, and serving does not begin with one outstanding. Until the session
+  stops, Nautilus is kept from correcting a position, or ending that order, by itself.
 - The refusal record is named `order.fill_refused` (was `orders.fill_refused`).
 - `live_bar_resubscribe.py`: one limit, 20 messages a second, over every cancel and request of
   a feed being restored. The tick never waits for it.
@@ -31,11 +32,11 @@ reproduced against the installed adapter first.
 
 - None: no port, schema, CLI flag, exit code, route or pinned record name. `UnplacedFillError`
   keeps exit 1.
-- Guard lists: no module or stdlib import is added. `order.fill_refused` is a diagnostic record,
+- Guard lists: no module is added; `copy` and `contextvars` join the live path's standard-library
+  imports (`_STDLIB_AND_FIRST_PARTY`). `order.fill_refused` is a diagnostic record,
   outside `EMITTED_ORDER_EVENTS`; `docs/agent/guard-lists.md` says so.
 
 ## Out of scope
 
 - An *open order* report under a reused reference, which the adapter also accepts as ours.
-- A fill refused while Nautilus's own startup pass runs inside `node:connect`, before our phase.
 - Pacing of the first subscriptions at startup and of warm-up history requests.
