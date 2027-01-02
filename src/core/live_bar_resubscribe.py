@@ -77,12 +77,22 @@ whole bar.
 same socket and leaves the old requests streaming, against IBKR's limit. So the wrapper
 cancels the request it replaces while a farm outage is outstanding.
 
+**Not all at once.** IBKR takes 50 messages a second on one connection, and an outage drops
+every feed together: 26 feeds are 52 messages. So every cancel and request made here is
+counted, and no second holds more than :data:`RESUBSCRIBE_MESSAGES_PER_SECOND` of them. The
+adapter's recovery runs in a task of its own, and waits its turn there. Ours runs in the
+tick, which must reach the reconciler: it asks for what fits and leaves the rest to the
+next tick. A feed whose turn comes after it was unsubscribed, or after the connection was
+lost, is skipped: the reconnect asks for every feed again.
+
 **5-second bars** are another IBKR request (``reqRealTimeBars``), which the adapter repeats
 under the same request id. It is wrapped on the socket client in the same way: the first
 call for an id is the subscription, every later one a resubscribe.
 """
 
+import asyncio
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -105,6 +115,7 @@ __all__ = [
     "ERROR_HANDLER_ATTRIBUTE",
     "FARM_RECOVERY_GRACE_SECONDS",
     "FARM_SETTLE_SECONDS",
+    "RESUBSCRIBE_MESSAGES_PER_SECOND",
     "TIMER_ATTRIBUTE",
     "BarFeedWatch",
     "install_bar_resubscribe_watch",
@@ -161,6 +172,9 @@ _TIMERS_ATTRIBUTE = "_ntrader_bar_feed_timers"
 #: Bar subscriptions a data farm dropped, by name, as :class:`_FarmDrop`.
 _FARM_DROPPED_ATTRIBUTE = "_ntrader_bar_feed_farm_dropped"
 
+#: When the last cancels and requests were sent, as :class:`_Pace`.
+_PACE_ATTRIBUTE = "_ntrader_bar_feed_pace"
+
 #: The stock 5-second request, and the request ids it was already called with.
 _STOCK_REALTIME_ATTRIBUTE = "_ntrader_stock_req_real_time_bars"
 
@@ -177,6 +191,10 @@ FARM_RECOVERY_GRACE_SECONDS = 600.0
 #: How long a re-issued request must stay unrefused to count as restored. IBKR
 #: answers within seconds while the farm is down.
 FARM_SETTLE_SECONDS = 60.0
+
+#: How many cancels and requests, together, one second may hold. IBKR's limit is 50 for
+#: the whole connection, which orders and every other request share.
+RESUBSCRIBE_MESSAGES_PER_SECOND = 20
 
 #: Codes the adapter answers itself: retried, or (10182) resubscribed on farm "OK".
 _ADAPTER_ANSWERED_CODES = frozenset({10189, 366, 102, _FARM_DROPPED_CODE})
@@ -209,6 +227,22 @@ class _FarmDrop:
         return self.reissued_at is None and now - self.since >= FARM_RECOVERY_GRACE_SECONDS
 
 
+class _Pace:
+    """When the latest cancels and requests went out, in ``time.monotonic`` seconds."""
+
+    def __init__(self) -> None:
+        self._sent: deque[float] = deque(maxlen=RESUBSCRIBE_MESSAGES_PER_SECOND - 1)
+
+    def note(self) -> None:
+        self._sent.append(time.monotonic())
+
+    def delay(self) -> float:
+        """Seconds until one more feed's cancel and request both fit."""
+        if len(self._sent) < RESUBSCRIBE_MESSAGES_PER_SECOND - 1:
+            return 0.0
+        return max(0.0, self._sent[0] + 1.0 - time.monotonic())
+
+
 def install_bar_resubscribe_watch(client: Any) -> None:
     """Wrap ``client.subscribe_historical_bars`` so a lost bar feed is noticed.
 
@@ -226,6 +260,7 @@ def install_bar_resubscribe_watch(client: Any) -> None:
     failures: list[tuple[str, str]] = getattr(client, FAILURES_ATTRIBUTE, [])
     reissued: set[int] = getattr(client, _REISSUED_ATTRIBUTE, set())
     dropped: dict[str, _FarmDrop] = getattr(client, _FARM_DROPPED_ATTRIBUTE, {})
+    pace: _Pace = getattr(client, _PACE_ATTRIBUTE, None) or _Pace()
 
     async def subscribe_historical_bars(
         bar_type: Any,
@@ -241,12 +276,17 @@ def install_bar_resubscribe_watch(client: Any) -> None:
             "handle_revised_bars": handle_revised_bars,
             "params": params,
         }
-        subscription = client._subscriptions.get(name=str(bar_type))
-        if subscription is None or subscription.handle.keywords.get("params") is not params:
+        if "first_start_ns" not in params:  # the stock method adds it to what it stores
             await stock(**call)
+            return
+        while (delay := pace.delay()) > 0:
+            await asyncio.sleep(delay)
+        subscription = client._subscriptions.get(name=str(bar_type))
+        if not _is_still_due(client, subscription, params):
             return
         try:
             _cancel_if_streaming(client, subscription)
+            pace.note()
             await stock(**call)
             # Looked up again: the adapter replaced it under a new request id.
             req_id = client._subscriptions.get(name=str(bar_type)).req_id
@@ -261,17 +301,30 @@ def install_bar_resubscribe_watch(client: Any) -> None:
     setattr(client, FAILURES_ATTRIBUTE, failures)
     setattr(client, _REISSUED_ATTRIBUTE, reissued)
     setattr(client, _FARM_DROPPED_ATTRIBUTE, dropped)
+    setattr(client, _PACE_ATTRIBUTE, pace)
     setattr(client, METHOD_ATTRIBUTE, subscribe_historical_bars)
     _install_refusal_watch(client, failures, reissued, dropped)
     _install_timer_memory(client)
     _install_last_bar_memory(client)
-    _install_realtime_watch(client)
+    _install_realtime_watch(client, pace)
+
+
+def _is_connected(client: Any) -> bool:
+    return client._is_client_ready.is_set() and client._eclient.isConnected()
+
+
+def _is_still_due(client: Any, subscription: Any, params: dict[str, Any]) -> bool:
+    """Whether the stored handle that carries ``params`` is still to be called."""
+    if subscription is None or subscription.handle.keywords.get("params") is not params:
+        return False  # unsubscribed, or subscribed anew, while it waited its turn
+    return _is_connected(client)
 
 
 def _cancel_if_streaming(client: Any, subscription: Any) -> None:
     """Cancel the request about to be replaced, if it is on this same socket."""
     dropped = getattr(client, _FARM_DROPPED_ATTRIBUTE)
     if client._data_farm_degraded_since_ns is not None or str(subscription.name) in dropped:
+        getattr(client, _PACE_ATTRIBUTE).note()
         subscription.cancel()
 
 
@@ -291,19 +344,23 @@ def _note_failure(client: Any, name: str, exc: Exception) -> None:
     logger.error(RESUBSCRIBE_FAILED_EVENT, bar_type=name, error_type=type(exc).__name__)
 
 
-def _install_realtime_watch(client: Any) -> None:
+def _install_realtime_watch(client: Any, pace: _Pace) -> None:
     """Wrap the socket's 5-second bar request, which the adapter's handle calls itself."""
     first: tuple[Any, set[int]] = (client._eclient.reqRealTimeBars, set())
     stock, asked = getattr(client, _STOCK_REALTIME_ATTRIBUTE, None) or first
 
     def req_real_time_bars(req_id: int, *args: Any) -> None:
-        subscription = client._subscriptions.get(req_id=req_id)
-        if req_id not in asked or subscription is None:
+        if req_id not in asked:
             asked.add(req_id)
             stock(req_id, *args)
             return
+        _wait_off_the_loop(pace)
+        subscription = client._subscriptions.get(req_id=req_id)
+        if subscription is None or not _is_connected(client):
+            return
         try:
             _cancel_if_streaming(client, subscription)
+            pace.note()
             stock(req_id, *args)
         except Exception as exc:
             _note_failure(client, str(subscription.name), exc)
@@ -312,6 +369,16 @@ def _install_realtime_watch(client: Any) -> None:
 
     setattr(client, _STOCK_REALTIME_ATTRIBUTE, (stock, asked))
     client._eclient.reqRealTimeBars = req_real_time_bars
+
+
+def _wait_off_the_loop(pace: _Pace) -> None:
+    """The adapter's recovery repeats this request in a worker thread, where it may wait.
+    On the event loop, a single feed's retry or our own tick, nothing may."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        while (delay := pace.delay()) > 0:
+            time.sleep(delay)
 
 
 def _install_last_bar_memory(client: Any) -> None:
@@ -414,19 +481,26 @@ def _stop_timers(client: Any, name: str) -> None:
 
 
 async def _recover_overdue_feeds(client: Any) -> None:
-    """Ask again for each feed whose farm never said "OK", or said it in vain."""
+    """Ask again for each feed whose farm never said "OK", or said it in vain.
+
+    As many as the pace allows now, without waiting: the tick goes on to the reconciler,
+    and the next one asks for the rest.
+    """
     dropped: dict[str, _FarmDrop] = getattr(client, _FARM_DROPPED_ATTRIBUTE, {})
     now = time.monotonic()
     for name, drop in list(dropped.items()):
         if client._subscriptions.get(name=name) is None or drop.is_restored(now):
             del dropped[name]  # unsubscribed meanwhile, or streaming again
     overdue = [name for name, drop in dropped.items() if drop.is_overdue(now)]
-    if not overdue or not client._is_client_ready.is_set():
+    if not overdue or not _is_connected(client):
         return
     running = client._data_farm_resubscription_task
     if running is not None and not running.done():
         return
+    pace: _Pace = getattr(client, _PACE_ATTRIBUTE)
     for name in overdue:
+        if pace.delay() > 0:
+            return
         dropped[name].asked_by_us = True
         await _ask_again(client, client._subscriptions.get(name=name))
 
