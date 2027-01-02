@@ -6,6 +6,7 @@ unmodified, feeding a real ``LiveExecutionEngine`` through its event queue (Stor
 """
 
 import asyncio
+from contextlib import nullcontext
 from decimal import Decimal
 from types import MethodType, SimpleNamespace
 
@@ -465,7 +466,13 @@ class TestThePatch:
 
     @pytest.mark.parametrize(
         ("ack", "named", "booked"),
-        [(0, "7", True), (0, "999", False), (PERM_ID, "7", True), (PERM_ID, "PERM-999", False)],
+        [
+            (0, "7", True),
+            (0, "999", False),
+            (PERM_ID, "7", True),
+            (PERM_ID, "999", False),
+            (PERM_ID, "PERM-999", False),
+        ],
     )
     def test_an_inferred_fill_goes_by_the_id_it_came_with(self, session, ack, named, booked):
         live = session()
@@ -478,6 +485,22 @@ class TestThePatch:
         )
 
         assert live.order.status_string() == ("FILLED" if booked else "ACCEPTED")
+
+    @pytest.mark.parametrize(("named", "stops"), [("7", True), ("PERM-999", False)])
+    def test_an_inferred_fill_on_an_order_whose_number_is_unknown(self, session, named, stops):
+        """Another permanent id is another order. A number could be anyone's."""
+        live = session(placed=False)
+        live.open_order(perm_id=PERM_ID)
+
+        live.harness.engine._handle_event_with_tracking(
+            TestEventStubs.order_filled(
+                live.order, NVDA, account_id=ACCOUNT, venue_order_id=VenueOrderId(named)
+            )
+        )
+
+        assert live.order.status_string() == "ACCEPTED"
+        with pytest.raises(UnplacedFillError) if stops else nullcontext():
+            raise_on_unplaced_fill(live.harness.engine)
 
     def test_a_fill_under_someone_elses_permanent_id_stays_refused(self, session):
         """Only the temporary id gives way; two permanent ids are two orders."""
@@ -838,16 +861,19 @@ class TestNoFillIsDroppedInSilence:
         with pytest.raises(UnplacedFillError, match="O-1"):
             raise_on_unplaced_fill(live.harness.engine)
 
-    def test_one_booked_to_the_position_alone_is_no_loss(self, session):
+    @pytest.mark.parametrize("held", [0, 10], ids=["flat", "with a position"])
+    def test_one_booked_to_the_position_alone_is_no_loss(self, session, held):
         """Nautilus's sweep gave up on the order, and it had filled after all: the engine
         leaves the order rejected, and still gives the strategy its shares."""
         live = session()
+        if held:
+            live.harness.seed(NVDA, held)
         live.harness.engine._resolve_inflight_order(live.order)
         assert live.order.status_string() == "REJECTED"
 
         live.execution("E-1", 22)
 
-        assert live.harness.open_positions() == {str(STRATEGY): Decimal(22)}
+        assert live.harness.open_positions() == {str(STRATEGY): Decimal(held + 22)}
         raise_on_unplaced_fill(live.harness.engine)
 
     def test_the_same_fill_twice_is_no_loss(self, session):

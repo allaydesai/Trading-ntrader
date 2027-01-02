@@ -1101,6 +1101,8 @@ engine books the fill only later.
 
 **The engine books a fill under the id its order has by then**, in either direction: number or permanent
 id. An `openOrder` still queued ahead of the fill can bring a permanent id the fill does not carry. A fill
+inferred from a report names no order number; a numeric id it came with has to be the one this session
+placed the order under. A fill
 the engine does not book is never silent: if its trade is on neither the order nor its position (a second
 permanent id under our number, more shares than the order had), it is refused and the session stops.
 

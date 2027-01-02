@@ -33,9 +33,9 @@ broker order, which stock 1.231 drops. Each execution names its order by client 
 number, but the adapter does not pass them on. The client patch puts the number in the
 fill's ``info``, with the client when that is not this session. Then:
 
-- The order's own number, from this client: booked. So is a fill without any number:
-  the engine infers one from IBKR's report of the order, and a spread's own fill is
-  made later from executions already judged.
+- The order's own number, from this client: booked. A fill can come without one: the engine
+  infers it from a report, and a spread's own is made later from executions already judged.
+  The id it came with is then held against the number this session placed the order under.
 - A permanent id an earlier fill settled: booked, whatever the number.
 - Another number, or another permanent id when the order's number is not known (a spread
   from an earlier run): another order's. Refused, and the position it leaves at the broker
@@ -107,6 +107,7 @@ __all__ = [
     "FILL_REFUSED_EVENT",
     "ORDER_NUMBER_KEY",
     "PERMANENT_ID_KEY",
+    "PLACED_ATTRIBUTE",
     "PLACE_ATTRIBUTE",
     "PROCESS_ATTRIBUTE",
     "UNPLACED_ATTRIBUTE",
@@ -146,6 +147,9 @@ PLACE_ATTRIBUTE = "place_order"
 
 #: Where the engine and the client keep the orders whose fill was refused without proof.
 UNPLACED_ATTRIBUTE = "_ntrader_unplaced_fills"
+
+#: Where the client keeps the number of each order this session placed, by client order id.
+PLACED_ATTRIBUTE = "_ntrader_placed_numbers"
 
 #: Logged when a fill is refused, with the order and whether the session stops for it. A
 #: diagnostic, outside ``EMITTED_ORDER_EVENTS``: the order's own state does not change.
@@ -194,7 +198,7 @@ def install_fill_order_id(engine: Any, cache: Any) -> None:
             order = cache.order(event.client_order_id)
             owner = _Owner.THIS_ORDER
             if order is not None and _is_named_otherwise(order, event):
-                owner = _owner_by_now(order, event)
+                owner = _owner_by_now(order, event, _placed_number(engine, order))
                 if owner is _Owner.THIS_ORDER:
                     event = _under(event, order.venue_order_id)
             stock(event)
@@ -221,6 +225,13 @@ def _in_doubt(engine: Any) -> list[str]:
     """The orders whose fill was refused without proof, by the engine or a client of it."""
     holders = (engine, *getattr(engine, "_clients", {}).values())
     return [order for each in holders for order in getattr(each, UNPLACED_ATTRIBUTE, ())]
+
+
+def _placed_number(engine: Any, order: Order) -> str | None:
+    """The number this session placed ``order`` under, or ``None`` if it did not."""
+    clients = getattr(engine, "_clients", {}).values()
+    placed = (getattr(each, PLACED_ATTRIBUTE, {}) for each in clients)
+    return next((n[key] for n in placed if (key := order.client_order_id.value) in n), None)
 
 
 def raise_on_unplaced_fill(engine: Any) -> None:
@@ -316,6 +327,7 @@ def install_execution_order_number(client: Any) -> None:
     setattr(client, EXECUTION_ATTRIBUTE, on_exec_details)
     setattr(client, FILL_ATTRIBUTE, generate_order_filled)
     setattr(client, UNPLACED_ATTRIBUTE, unplaced)
+    setattr(client, PLACED_ATTRIBUTE, placed)
 
 
 def _note_placed_numbers(ib_client: Any) -> dict[str, str]:
@@ -347,25 +359,29 @@ def _is_named_otherwise(order: Order, fill: OrderFilled) -> bool:
     return held is not None and filled is not None and held != filled
 
 
-def _owner_by_now(order: Order, fill: OrderFilled) -> _Owner:
+def _owner_by_now(order: Order, fill: OrderFilled, placed: str | None) -> _Owner:
     """Whose ``fill`` is, by the id ``order`` has now that the engine has come to it.
 
     The number in the fill was the order's own when it arrived, or the client would have
-    refused it. One the engine inferred has only the id of the report it was made from.
+    refused it. A fill without one was inferred from a report, or is a spread's own: it has
+    only the id it came with, to compare with the number the order was ``placed`` under.
     """
-    filled, held = fill.venue_order_id.value, _own_number(order)
+    filled = fill.venue_order_id.value
     number = (fill.info or {}).get(ORDER_NUMBER_KEY)
-    own = held or number or ""
+    own = _own_number(order) or number or placed
     if number is None:
-        number = filled if held and filled.isdigit() else own
+        number = filled if filled.isdigit() else own or ""
     return _owner(filled, number, own, _permanent_ids(order))
 
 
 def _is_booked(cache: Any, order: Order, fill: OrderFilled) -> bool:
-    """Whether the engine took ``fill``: for an order already closed, to the position alone."""
+    """Whether the engine took ``fill``: for an order already closed, to the position alone.
+
+    The engine names that position in the fill. It is not always linked to the order.
+    """
     if fill.trade_id in order.trade_ids:
         return True
-    position = cache.position_for_order(order.client_order_id)
+    position = cache.position(fill.position_id) if fill.position_id is not None else None
     return position is not None and fill.trade_id in position.trade_ids
 
 
