@@ -6,6 +6,8 @@
       the number in the reference stands in for a missing one; a spread's executions are judged.
 - [x] 1.2 Judge on arrival in `src/core/live_exec_venue_order_id.py`.
 - [x] 1.3 Component (failing first): the refusal record, once per refusal, from both places.
+- [x] 1.4 Component (failing first): the acknowledgement and two fills in every order, with and
+      without the permanent id, drained and queued; no fill is dropped in silence.
 
 ## 2. Where the session stops
 - [x] 2.1 Component (failing first), `tests/component/core/test_session_runner_runtime_reconcile.py`:

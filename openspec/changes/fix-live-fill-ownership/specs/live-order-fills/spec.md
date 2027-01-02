@@ -21,9 +21,13 @@ before IBKR has reported the order, and for each leg of a spread.
 - **THEN** it is booked and the session goes on, with a permanent id or without one
 
 #### Scenario: a later fill without a permanent id
-- **WHEN** an earlier fill settled the order's permanent id, and the next, with the order's number
-  and client, has none
-- **THEN** it is booked under the settled one
+- **WHEN** an earlier fill settled the order's permanent id, or `openOrder` brought it and is still
+  queued, and a fill with the order's number and client has none
+- **THEN** it is booked under the id the order has by then
+
+#### Scenario: a fill the engine will not book
+- **WHEN** a fill not proved to be another order's ends up on neither its order nor its position
+- **THEN** it is recorded as `order.fill_refused` and the session stops
 
 #### Scenario: another order's spread execution
 - **WHEN** a spread's leg execution carries another order's number

@@ -1088,17 +1088,21 @@ about as long as a tick takes to come; IBKR's own answer is still taken), and ev
 raises `UnplacedFillError` (`_reconcile_position_report`). Nautilus's startup pass raises it before its
 first order, out of `node:connect`.
 
-An execution is judged when it arrives, before the adapter acts on it, unless both have a
-permanent id. So no refusal is still queued in the engine when a broker read returns. Two cases can only
-be judged there. **An order IBKR has not
-answered yet** has no id, and the adapter would accept it under the execution's permanent id, after
-which the order's own fills are dropped. Its number is the one this session placed it under (noted in
-`place_order`), so a genuine fill ahead of `openOrder` is booked; for an order an earlier run placed
-there is none, and the session stops. **A spread** takes another adapter path: each leg is booked with no
-order to compare it with, and the spread's own fill is made later, without the number. One from an
-earlier run has no known number, but an execution under another permanent id is another order's. The permanent id
-an execution settles is remembered at once, since the engine books the fill only later, and given to a
-later fill of the order that came without one.
+An execution is judged when it arrives, before the adapter acts on it. So a refusal made there is known
+when a broker read returns; one the engine makes, below, only once it reaches the fill. Two cases can
+only be judged there. **An order IBKR has not answered yet** has no id, and the adapter would accept it
+under the execution's permanent id, after which the order's own fills are dropped. Its number is the one
+this session placed it under (noted in `place_order`), so a genuine fill ahead of `openOrder` is booked;
+for an order an earlier run placed there is none, and the session stops. **A spread** takes another
+adapter path: each leg is booked with no order to compare it with, and the spread's own fill is made
+later, without the number. One from an earlier run has no known number, but an execution under another
+permanent id is another order's. The permanent id an execution settles is remembered at once, since the
+engine books the fill only later.
+
+**The engine books a fill under the id its order has by then**, in either direction: number or permanent
+id. An `openOrder` still queued ahead of the fill can bring a permanent id the fill does not carry. A fill
+the engine does not book is never silent: if its trade is on neither the order nor its position (a second
+permanent id under our number, more shares than the order had), it is refused and the session stops.
 
 **A moved exit still names its entry after a restart** (`src/core/live_exec_parent_order_id.py`,
 same factory). IBKR wants the entry's session number in `parentId`; 1.231 has only its permanent id

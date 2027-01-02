@@ -463,6 +463,22 @@ class TestThePatch:
         assert live.order.status_string() == "FILLED"
         raise_on_unplaced_fill(live.harness.engine)
 
+    @pytest.mark.parametrize(
+        ("ack", "named", "booked"),
+        [(0, "7", True), (0, "999", False), (PERM_ID, "7", True), (PERM_ID, "PERM-999", False)],
+    )
+    def test_an_inferred_fill_goes_by_the_id_it_came_with(self, session, ack, named, booked):
+        live = session()
+        live.open_order(perm_id=ack)
+
+        live.harness.engine._handle_event_with_tracking(
+            TestEventStubs.order_filled(
+                live.order, NVDA, account_id=ACCOUNT, venue_order_id=VenueOrderId(named)
+            )
+        )
+
+        assert live.order.status_string() == ("FILLED" if booked else "ACCEPTED")
+
     def test_a_fill_under_someone_elses_permanent_id_stays_refused(self, session):
         """Only the temporary id gives way; two permanent ids are two orders."""
         live = session()
@@ -725,6 +741,123 @@ class TestAFillWithoutAPermanentId:
                 raise_on_unplaced_fill(live.harness.engine)
         else:
             raise_on_unplaced_fill(live.harness.engine)
+
+
+class TestEveryOrderOfArrival:
+    """IBKR's acknowledgement and two fills of ours, each with the permanent id or without,
+    the acknowledgement anywhere among them, with the engine keeping up or not."""
+
+    @pytest.mark.parametrize("drain", [True, False], ids=["drained", "queued"])
+    @pytest.mark.parametrize("fills", [(0, 0), (0, PERM_ID), (PERM_ID, 0), (PERM_ID, PERM_ID)])
+    @pytest.mark.parametrize("ack", [0, PERM_ID])
+    @pytest.mark.parametrize("ack_at", [0, 1, 2, None], ids=["first", "between", "last", "never"])
+    def test_our_fills_are_all_booked(self, session, ack_at, ack, fills, drain):
+        live = session()
+
+        for step, (shares, perm_id) in enumerate(zip((10, 12), fills, strict=True)):
+            if step == ack_at:
+                live.open_order(perm_id=ack, drain=drain)
+            live.execution(f"E-{step}", shares, perm_id=perm_id, drain=drain)
+        if ack_at == 2:
+            live.open_order(perm_id=ack, drain=drain)
+        live._drain()
+
+        assert live.order.status_string() == "FILLED"
+        assert live.harness.open_positions() == {str(STRATEGY): Decimal(22)}
+        raise_on_unplaced_fill(live.harness.engine)
+
+    @pytest.mark.parametrize("drain", [True, False], ids=["drained", "queued"])
+    @pytest.mark.parametrize("other", [0, PERM_ID + 1])
+    @pytest.mark.parametrize("ack", [0, PERM_ID])
+    def test_another_orders_fill_never_is(self, session, ack, other, drain):
+        live = session()
+
+        live.open_order(perm_id=ack, drain=drain)
+        live.execution("E-1", 22, perm_id=other, order_id=999, drain=drain)
+        live.execution("E-2", 10, perm_id=0, drain=drain)
+        live.execution("E-3", 22, perm_id=other, order_id=999, drain=drain)
+        live._drain()
+
+        assert live.order.filled_qty == Quantity.from_int(10)
+        raise_on_unplaced_fill(live.harness.engine)
+
+    @pytest.mark.parametrize("ack", [0, PERM_ID])
+    @pytest.mark.parametrize("perm_id", [0, PERM_ID])
+    def test_an_order_from_an_earlier_run_books_it_or_stops(self, session, ack, perm_id):
+        """Only its id is known here. Under a permanent one, a bare number proves nothing."""
+        live = session(placed=False)
+        live.open_order(perm_id=ack)
+
+        live.execution("E-1", 22, perm_id=perm_id)
+
+        if ack and not perm_id:
+            assert live.order.status_string() == "ACCEPTED"
+            with pytest.raises(UnplacedFillError, match="O-1"):
+                raise_on_unplaced_fill(live.harness.engine)
+        else:
+            assert live.order.status_string() == "FILLED"
+            raise_on_unplaced_fill(live.harness.engine)
+
+    def test_a_spread_behind_a_queued_acknowledgement(self, session):
+        live = session(spread=True)
+
+        live.open_order(perm_id=PERM_ID, drain=False)
+        live.execution("E-1.1", 22, perm_id=0, drain=False)
+        live.execution("E-1.2", 22, perm_id=0, side="SLD", con_id=AAPL_CON_ID, drain=False)
+        live.order_status(filled=22)
+
+        assert live.order.status_string() == "FILLED"
+        raise_on_unplaced_fill(live.harness.engine)
+
+
+class TestNoFillIsDroppedInSilence:
+    """Whatever the engine's reason, a fill it does not book stops the session."""
+
+    @pytest.mark.parametrize("drain", [True, False], ids=["drained", "queued"])
+    def test_our_number_under_a_second_permanent_id(self, session, drain):
+        live = session()
+        live.open_order(perm_id=PERM_ID, drain=drain)
+
+        live.execution("E-1", 22, perm_id=PERM_ID + 1)
+
+        assert live.order.status_string() == "ACCEPTED"
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            raise_on_unplaced_fill(live.harness.engine)
+
+    def test_more_shares_than_the_order_had(self, session):
+        live = session()
+        live.execution("E-1", 22)
+
+        with capture_logs() as logs:
+            live.execution("E-2", 5)
+
+        assert live.order.filled_qty == Quantity.from_int(22)
+        assert [(r["event"], r["trade_id"], r["stops_session"]) for r in logs] == [
+            (FILL_REFUSED_EVENT, "E-2", True)
+        ]
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            raise_on_unplaced_fill(live.harness.engine)
+
+    def test_one_booked_to_the_position_alone_is_no_loss(self, session):
+        """Nautilus's sweep gave up on the order, and it had filled after all: the engine
+        leaves the order rejected, and still gives the strategy its shares."""
+        live = session()
+        live.harness.engine._resolve_inflight_order(live.order)
+        assert live.order.status_string() == "REJECTED"
+
+        live.execution("E-1", 22)
+
+        assert live.harness.open_positions() == {str(STRATEGY): Decimal(22)}
+        raise_on_unplaced_fill(live.harness.engine)
+
+    def test_the_same_fill_twice_is_no_loss(self, session):
+        live = session()
+
+        live.execution("E-1", 10)
+        live.execution("E-1", 10)
+
+        assert live.order.filled_qty == Quantity.from_int(10)
+        raise_on_unplaced_fill(live.harness.engine)
 
 
 class TestTheRecord:

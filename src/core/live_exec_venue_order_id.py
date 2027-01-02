@@ -1,4 +1,4 @@
-"""Keep a fill whose order was accepted before IBKR gave it a permanent id (nautilus 1.231).
+"""Keep a fill that IBKR names otherwise than its order (nautilus 1.231).
 
 A narrow patch of the live execution engine, in the ``live_exec_order_reuse`` shape,
 applied where the node builder creates the node, and a smaller one of the IB execution
@@ -12,8 +12,11 @@ permanent id, and 1.231's engine drops a fill whose id is not its order's. The
 strategy would not know about shares it holds, and could buy them again. An order
 that a session on 1.221 left in the cache is named by number too.
 
-So such a fill is booked under the id its order already has. Renaming the order
-instead, as the adapter does for a priced one, is not possible: a market order
+It happens the other way round too: the order is accepted under its permanent id, and
+an execution comes without one.
+
+So a fill is booked under the id its order has when the engine comes to it. Renaming the
+order instead, as the adapter does for a priced one, is not possible: a market order
 ignores the id of an ``OrderUpdated``.
 
 **In the engine, not the adapter**, because order events are queued. An acceptance
@@ -48,11 +51,11 @@ reference when it places it (``O-1:7``), so that one is used instead, and only f
 client: TWS can copy an order with its reference, and reports the copy as client ``0``. The
 adapter is given it too: with no permanent id either, it would name the order ``0``.
 
-**An execution is judged on arrival**, in the client, before the adapter does anything,
-unless both it and its order have a permanent id, which the engine compares by itself. So a
-refusal is known before the next broker reading is acted on, with no event still queued.
-The engine judges again what reaches it, which covers a fill it inferred itself. Two cases
-can only be judged on arrival:
+**An execution is judged on arrival**, in the client, before the adapter does anything. So a
+refusal made here is known before the next broker reading is acted on, with no event still
+queued. The engine judges again a fill that is named otherwise than its order by then: an
+acknowledgement ahead of it in the queue may have brought a permanent id, and a fill it
+inferred itself was never judged. Two cases can only be judged on arrival:
 
 - *The order has no id yet.* The adapter would accept it under the execution's permanent
   id, and the order's own fills would be dropped from then on. Its number is the one this
@@ -62,7 +65,12 @@ can only be judged on arrival:
   compare it with.
 
 The engine may not have booked an earlier fill yet, so the permanent id it settled is
-remembered there too. A later fill of the order without one is given it.
+remembered there too.
+
+**No fill is dropped in silence.** After the engine has handled one, its trade has to be on
+the order, or on the position when the order was closed already. If it is not, for whatever
+reason (more shares than the order had is another), it is refused as above, and the session
+stops unless the fill was proved to be another order's.
 
 **Nothing is corrected while a fill is in doubt.** The session stops on its next tick, and
 Nautilus corrects by itself meanwhile. So the engine is kept from two things:
@@ -87,7 +95,7 @@ from typing import Any, ClassVar
 import structlog
 from nautilus_trader.adapters.interactive_brokers.client.common import get_venue_order_id
 from nautilus_trader.model.events import OrderCanceled, OrderExpired, OrderFilled, OrderRejected
-from nautilus_trader.model.identifiers import ClientOrderId, VenueOrderId, is_generic_spread_id
+from nautilus_trader.model.identifiers import ClientOrderId, VenueOrderId
 from nautilus_trader.model.orders import Order
 
 from src.core.exit_outcome import LiveCheckOutcome
@@ -162,7 +170,7 @@ class _Owner(Enum):
 
 
 def install_fill_order_id(engine: Any, cache: Any) -> None:
-    """Book a permanent-id fill under the temporary id its order still has.
+    """Book a fill under the id its order has by now, whichever it came with.
 
     And correct nothing while a fill is in doubt: see the module docstring.
 
@@ -184,14 +192,16 @@ def install_fill_order_id(engine: Any, cache: Any) -> None:
                 return  # read from a report that names the order no better, or from silence
         if isinstance(event, OrderFilled):
             order = cache.order(event.client_order_id)
-            if order is not None and _is_numbered(order, event):
-                held = order.venue_order_id.value
-                number = (event.info or {}).get(ORDER_NUMBER_KEY, held)
-                owner = _owner(event.venue_order_id.value, number, held, _permanent_ids(order))
+            owner = _Owner.THIS_ORDER
+            if order is not None and _is_named_otherwise(order, event):
+                owner = _owner_by_now(order, event)
                 if owner is _Owner.THIS_ORDER:
                     event = _under(event, order.venue_order_id)
-                else:
-                    _note_refusal(unplaced, order, event.trade_id.value, owner)
+            stock(event)
+            if order is not None and not _is_booked(cache, order, event):
+                lost = _Owner.UNKNOWN if owner is _Owner.THIS_ORDER else owner
+                _note_refusal(unplaced, order, event.trade_id.value, lost)
+            return
         stock(event)
 
     def checked(correct: Callable[[Any], bool]) -> Callable[[Any], bool]:
@@ -282,7 +292,7 @@ def install_execution_order_number(client: Any) -> None:
             execution = copy.copy(execution)  # the shared client keeps the original
             execution.orderId = int(number)
         order = client._cache.order(ClientOrderId(order_ref)) if order_ref else None
-        if order is not None and (not execution.permId or _is_judged_on_arrival(order)):
+        if order is not None:
             filled = get_venue_order_id(execution.orderId, execution.permId).value
             known = settled.setdefault(order_ref, set()) | _permanent_ids(order)
             owner = _owner(filled, number, _own_number(order) or placed.get(order_ref), known)
@@ -291,9 +301,6 @@ def install_execution_order_number(client: Any) -> None:
                 return
             if execution.permId:
                 settled[order_ref].add(filled)
-            elif known:  # the number alone would name it after no order from here on
-                execution = copy.copy(execution)
-                execution.permId = int(next(iter(known)).removeprefix(_PERMANENT_PREFIX))
         numbers[execution.execId] = number
         try:
             take_execution(order_ref=order_ref, execution=execution, **kwargs)
@@ -334,17 +341,32 @@ def _order_number(execution: Any, order_ref: str, client_id: int) -> str:
     return str(execution.orderId)
 
 
-def _is_numbered(order: Order, fill: OrderFilled) -> bool:
-    """Whether ``order`` still has a number while ``fill`` has a permanent id."""
+def _is_named_otherwise(order: Order, fill: OrderFilled) -> bool:
+    """Whether the engine would drop ``fill`` for the id it came with."""
     held, filled = order.venue_order_id, fill.venue_order_id
-    if held is None or filled is None:
-        return False
-    return held.value.isdigit() and filled.value.startswith(_PERMANENT_PREFIX)
+    return held is not None and filled is not None and held != filled
 
 
-def _is_judged_on_arrival(order: Order) -> bool:
-    held = order.venue_order_id
-    return held is None or held.value.isdigit() or is_generic_spread_id(order.instrument_id)
+def _owner_by_now(order: Order, fill: OrderFilled) -> _Owner:
+    """Whose ``fill`` is, by the id ``order`` has now that the engine has come to it.
+
+    The number in the fill was the order's own when it arrived, or the client would have
+    refused it. One the engine inferred has only the id of the report it was made from.
+    """
+    filled, held = fill.venue_order_id.value, _own_number(order)
+    number = (fill.info or {}).get(ORDER_NUMBER_KEY)
+    own = held or number or ""
+    if number is None:
+        number = filled if held and filled.isdigit() else own
+    return _owner(filled, number, own, _permanent_ids(order))
+
+
+def _is_booked(cache: Any, order: Order, fill: OrderFilled) -> bool:
+    """Whether the engine took ``fill``: for an order already closed, to the position alone."""
+    if fill.trade_id in order.trade_ids:
+        return True
+    position = cache.position_for_order(order.client_order_id)
+    return position is not None and fill.trade_id in position.trade_ids
 
 
 def _own_number(order: Order) -> str | None:
@@ -400,8 +422,10 @@ def _note_refusal(unplaced: list[str], order: Order, trade_id: str, owner: _Owne
 
 
 def _under(fill: OrderFilled, venue_order_id: VenueOrderId) -> OrderFilled:
-    """The same fill, named by ``venue_order_id`` and keeping its own id in ``info``."""
+    """The same fill, named by ``venue_order_id``, a permanent id of its own kept in ``info``."""
     values = OrderFilled.to_dict(fill)
-    values["info"] = {**(fill.info or {}), PERMANENT_ID_KEY: fill.venue_order_id.value}
+    values["info"] = {**(fill.info or {})}
+    if fill.venue_order_id.value.startswith(_PERMANENT_PREFIX):
+        values["info"][PERMANENT_ID_KEY] = fill.venue_order_id.value
     values["venue_order_id"] = venue_order_id.value
     return OrderFilled.from_dict(values)
