@@ -79,6 +79,11 @@ position = TestPosition(symbol="BTCUSDT", quantity=Decimal("0.5"),
 - `tests/integration/conftest.py` — `integration_cleanup` (double gc), `setup_backtest_venue()`
 - `tests/fixtures/scenarios.py` — `MarketScenario` dataclass (VOLATILE, TRENDING, RANGING)
 
+Tests that reconfigure logging (`configure_logging`, `structlog.configure`, reloading
+`src.cli.main`) must run inside `restored_logging()` from `tests/logging_state.py`; otherwise
+`capture_logs` in later tests misses loggers already in use. An autouse check fails the test that
+forgets.
+
 ### Component Fixture Reference
 
 | Fixture | Returns | Use For |
