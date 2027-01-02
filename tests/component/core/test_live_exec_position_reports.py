@@ -89,6 +89,7 @@ def _stand_in() -> SimpleNamespace:
             _client_id=5,
             _configured_client_id=5,
             process_open_order=None,
+            place_order=None,
             _eclient=SimpleNamespace(reqRealTimeBars=None),
         ),
         sent=[],

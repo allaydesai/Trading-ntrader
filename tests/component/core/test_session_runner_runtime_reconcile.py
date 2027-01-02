@@ -22,9 +22,13 @@ from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 from structlog.testing import capture_logs
 
-from src.core import live_runtime_reconcile
+from src.core import live_runtime_reconcile, live_stranded_orders
 from src.core.exit_outcome import EXIT_CODES
-from src.core.live_bar_resubscribe import FAILURES_ATTRIBUTE, BarFeedLostError
+from src.core.live_bar_resubscribe import (
+    FAILURES_ATTRIBUTE,
+    BarFeedLostError,
+    watched_reconciler,
+)
 from src.core.live_broker_state import (
     BrokerStateAdapterError,
     BrokerStateFailure,
@@ -33,6 +37,7 @@ from src.core.live_broker_state import (
 from src.core.live_check import classify_failure, failure_message
 from src.core.live_connection_monitor import ConnectionMonitor, ConnectionState, ConnectionStatus
 from src.core.live_connection_probe import ib_client_cache_key
+from src.core.live_exec_venue_order_id import UNPLACED_ATTRIBUTE, UnplacedFillError
 from src.core.live_order_path import install_order_path
 from src.core.live_runtime_reconcile import (
     ACTION_SESSION_STOPPED,
@@ -602,3 +607,135 @@ class TestALostBarFeedStopsTheSession:
         runner.run()
 
         assert len(reads) >= 2, "the tick ran the runtime reconciler after startup's read"
+
+
+def _events_named(logs, name: str) -> list:
+    return [entry for entry in logs if entry["event"] == name]
+
+
+def _resting_order() -> SimpleNamespace:
+    return SimpleNamespace(
+        instrument_id=NVDA,
+        client_order_id=SimpleNamespace(value="O-1"),
+        venue_order_id=SimpleNamespace(value="7"),
+    )
+
+
+class TestAFillInDoubtStopsTheSession:
+    """A fill refused because it may or may not be ours leaves the broker holding shares
+    the cache does not have, and a reconciliation would give them to a synthetic owner."""
+
+    @staticmethod
+    def _node() -> TestLiveNode:
+        node = TestLiveNode(run_seconds=30.0)
+        node.cache.instruments_by_id = {InstrumentId.from_str(NVDA): NVDA_EQUITY}
+        return node
+
+    @staticmethod
+    def _refuse_a_fill(node) -> None:
+        setattr(node.kernel.exec_engine, UNPLACED_ATTRIBUTE, ["O-1"])
+
+    def test_one_refused_during_the_startup_reconcile(self, registered_accounts):
+        settings, node, record = _settings(), self._node(), SpyRecord()
+        registered_accounts(settings)
+
+        async def _broker(node_arg, *, log):
+            self._refuse_a_fill(node)
+            return _state((NVDA, "22"))
+
+        with capture_logs() as logs:
+            with pytest.raises(UnplacedFillError, match="O-1") as caught:
+                _runner(node, settings=settings, record=record, broker_state_reader=_broker).run()
+
+        assert EXIT_CODES[classify_failure(caught.value)] == 1
+        assert ("reconcile", "failed") in _pairs(logs)
+        assert node.kernel.exec_engine.reconcile_reports == []
+        assert node.trader.added_strategies == []
+        assert record.calls[-1] == "mark_stopped"
+
+    def test_one_refused_while_the_strategies_start(self, registered_accounts, monkeypatch):
+        """Not one interval later, on the first tick: the strategies are live by now."""
+        from src.core.live_session_runner import LiveSessionRunner
+
+        settings, node, slept = _settings(), self._node(), []
+        registered_accounts(settings)
+        start = LiveSessionRunner._phase_trading
+
+        def _phase_trading(runner) -> None:
+            start(runner)
+            self._refuse_a_fill(node)
+
+        async def _sleep(seconds: float) -> None:
+            slept.append(seconds)
+            await asyncio.sleep(0)
+
+        monkeypatch.setattr(LiveSessionRunner, "_phase_trading", _phase_trading)
+
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            _runner(node, settings=settings, sleeper=_sleep).run()
+
+        assert slept == []
+
+    def test_one_refused_during_a_running_sessions_broker_read(self, monkeypatch):
+        """The tick checked before that read, and a difference already seen once is
+        corrected as soon as the read confirms it."""
+        monkeypatch.setattr(live_runtime_reconcile, "DEBOUNCE_SECONDS", 0.0)
+        monkeypatch.setattr(live_runtime_reconcile, "RUNTIME_RECONCILE_EVERY_TICKS", 1)
+        node, monitor = self._node(), ConnectionMonitor(session_id="a-session")
+        monitor.confirm_state_reestablished(UP)
+
+        async def _broker(node_arg, *, log):
+            self._refuse_a_fill(node)
+            return _state((NVDA, "22"))
+
+        watch = watched_reconciler(
+            node=node,
+            monitor=monitor,
+            log=structlog.get_logger("test"),
+            connection_reader=lambda s: UP,
+            settings=object(),
+            read_state=_broker,
+        )
+
+        with capture_logs() as logs, pytest.raises(UnplacedFillError, match="O-1"):
+            asyncio.run(watch.on_tick())
+
+        assert node.kernel.exec_engine.reconcile_reports == []
+        assert _events_named(logs, "reconcile.cycle_failed") == [], "a stop, not a failed cycle"
+
+    def test_one_refused_during_the_open_orders_read(self, monkeypatch):
+        """The cycle's other broker read, and the other correction: an order absent twice
+        is reconciled ``CANCELED``."""
+        monkeypatch.setattr(live_runtime_reconcile, "RUNTIME_RECONCILE_EVERY_TICKS", 1)
+        monkeypatch.setattr(live_stranded_orders, "STALE_ORDER_DEBOUNCE_SECONDS", 0.0)
+        node, monitor = self._node(), ConnectionMonitor(session_id="a-session")
+        monitor.confirm_state_reestablished(UP)
+        monkeypatch.setattr(
+            live_stranded_orders, "stale_accepted_orders", lambda cache: (_resting_order(),)
+        )
+        reads = []
+
+        async def _broker(node_arg, *, log):
+            return _state()
+
+        async def _open_orders(node_arg):
+            reads.append(node_arg)
+            self._refuse_a_fill(node)
+            return live_stranded_orders.BrokerOpenOrders(frozenset(), frozenset())
+
+        watch = watched_reconciler(
+            node=node,
+            monitor=monitor,
+            log=structlog.get_logger("test"),
+            connection_reader=lambda s: UP,
+            settings=object(),
+            read_state=_broker,
+            read_open_orders=_open_orders,
+        )
+
+        with capture_logs() as logs, pytest.raises(UnplacedFillError, match="O-1"):
+            asyncio.run(watch.on_tick())
+
+        assert len(reads) == 1
+        assert node.kernel.exec_engine.reconcile_reports == []
+        assert logs == [], "neither a failed cycle nor a failed check"

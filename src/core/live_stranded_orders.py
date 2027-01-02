@@ -60,6 +60,7 @@ from nautilus_trader.execution.reports import OrderStatusReport
 from nautilus_trader.model.enums import OrderStatus, TriggerType
 
 from src.core.live_broker_state import READINESS_FLAGS, find_ib_exec_client
+from src.core.live_exec_venue_order_id import UnplacedFillError, raise_on_unplaced_fill
 
 #: An absent order acts only once absent this long apart, on two conclusive reads.
 STALE_ORDER_DEBOUNCE_SECONDS = 60.0
@@ -274,7 +275,12 @@ class StaleOrderWatch:
         self, node: Any, log: Any, now: float, *, skip: Collection[str], scope: str
     ) -> None:
         """One cycle. ``skip``: instruments with a position issue still
-        standing — their orders wait (AC #5). Never raises."""
+        standing — their orders wait (AC #5).
+
+        Raises:
+            UnplacedFillError: A fill was refused by the end of the read that may be one of
+                these orders'. Nothing else leaves.
+        """
         try:
             candidates = [
                 order
@@ -286,11 +292,14 @@ class StaleOrderWatch:
                 self.pending, self.refused, self.failing = {}, {}, False
                 return
             answer = await self._read(node)
+            raise_on_unplaced_fill(node.kernel.exec_engine)  # nothing awaits from here on
             if isinstance(answer, Inconclusive):
                 self._failed(log, scope, answer.reason)
                 return
             self.failing = False
             self._clear(node, log, scope, self._confirm(candidates, answer, now))
+        except UnplacedFillError:
+            raise
         except Exception as exc:  # noqa: BLE001 - hygiene must never stop a session
             self._failed(log, scope, type(exc).__name__)
 

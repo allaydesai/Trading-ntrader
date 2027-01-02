@@ -17,6 +17,7 @@ the shared client.
 import ast
 import asyncio
 import inspect
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -47,6 +48,7 @@ from src.core.live_bar_resubscribe import (
     FARM_SETTLE_SECONDS,
     METHOD_ATTRIBUTE,
     RESUBSCRIBE_FAILED_EVENT,
+    RESUBSCRIBE_MESSAGES_PER_SECOND,
     RESUBSCRIBED_EVENT,
     BarFeedLostError,
     BarFeedWatch,
@@ -103,7 +105,10 @@ class _Client:
         self.requests: list[dict] = []
         self.realtime: list[int] = []
         self.cancelled: list[int] = []
+        self.client._is_client_ready.set()
+        self.client._is_ib_connected.set()
         self.client._eclient = SimpleNamespace(
+            isConnected=lambda: True,
             reqHistoricalData=lambda **kwargs: self.requests.append(kwargs),
             cancelHistoricalData=self.cancelled.append,
             reqMktDepth=None,
@@ -129,12 +134,10 @@ class _Client:
     def resubscribe_all(self) -> None:
         self.run(self.client._resubscribe_all())
 
-    def subscribe_five_seconds(self) -> None:
+    def subscribe_five_seconds(self, bar_type: BarType = FIVE_SECONDS) -> None:
         """``data.py`` sends 5-second bars through IBKR's real-time request instead."""
         self.run(
-            self.client.subscribe_realtime_bars(
-                bar_type=FIVE_SECONDS, contract=CONTRACT, use_rth=True
-            )
+            self.client.subscribe_realtime_bars(bar_type=bar_type, contract=CONTRACT, use_rth=True)
         )
 
     def ib_error(self, code: int, text: str = "refused", *, bar_type: BarType = BAR_TYPE) -> None:
@@ -1067,3 +1070,331 @@ class TestAFeedTheDataFarmDropped:
 
     def test_the_grace_outlasts_a_farm_restart(self):
         assert FARM_RECOVERY_GRACE_SECONDS >= 300
+
+
+class _Outage:
+    """Many feeds dropped by one farm outage, on a clock that only moves when told to.
+
+    ``sent`` is every cancel and request that reached the socket, with its time.
+    """
+
+    def __init__(self, ib, monkeypatch, *, feeds: int = 26, realtime: bool = False) -> None:
+        self.ib, self.now, self.sent = ib, 1000.0, []
+        self.waited: list[float] = []
+        self.on_wait = lambda: None
+        self.broken: str | None = None
+        step = "5-SECOND" if realtime else "1-MINUTE"
+        self.bar_types = [
+            BarType.from_str(f"S{n}.NASDAQ-{step}-LAST-EXTERNAL") for n in range(feeds)
+        ]
+        socket = ib.client._eclient
+        socket.reqHistoricalData = lambda **kwargs: self._send("request", kwargs["reqId"])
+        socket.reqRealTimeBars = lambda req_id, *args: self._send("request", req_id)
+        socket.cancelHistoricalData = socket.cancelRealTimeBars = lambda r: self._send("cancel", r)
+        monkeypatch.setattr(live_bar_resubscribe.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(live_bar_resubscribe.time, "sleep", self._wait)
+        monkeypatch.setattr(live_bar_resubscribe.asyncio, "sleep", self._wait_async)
+        install_bar_resubscribe_watch(ib.client)
+        for bar_type in self.bar_types:
+            if realtime:
+                ib.subscribe_five_seconds(bar_type)
+            else:
+                ib.subscribe(bar_type)
+        self.now += 60.0
+        self.sent.clear()
+        for bar_type in self.bar_types:
+            ib.ib_error(10182, bar_type=bar_type)
+        self.inner = _SpyReconciler()
+        self.watch = BarFeedWatch(self.inner, _node_with_ib_client(ib.client))
+
+    def _send(self, kind: str, req_id: int) -> None:
+        assert self.ib.client._is_ib_connected.is_set(), "sent while IBKR was unreachable"
+        if kind == self.broken:
+            raise OSError("the socket broke")
+        self.sent.append((self.now, kind, req_id))
+
+    def _wait(self, seconds: float) -> None:
+        assert seconds > 0
+        self.waited.append(seconds)
+        self.now += seconds
+        self.on_wait()
+
+    async def _wait_async(self, seconds: float) -> None:
+        if seconds > 0:  # the loop's own turns are not waits
+            self._wait(seconds)
+        await _SLEEP(0)
+
+    def tick(self) -> None:
+        self.ib.run(self.watch.on_tick())
+
+    def farm_ok(self) -> None:
+        self.ib.run(self.ib.client._resubscribe_after_farm_recovery())
+
+    def busiest_second(self) -> int:
+        times = [at for at, *_ in self.sent]
+        return max(sum(start <= at < start + 1.0 for at in times) for start in times)
+
+    def req_ids(self) -> list[int]:
+        subscriptions = self.ib.client._subscriptions
+        return [subscriptions.get(name=str(each)).req_id for each in self.bar_types]
+
+    def of(self, kind: str) -> list[int]:
+        return [req_id for _, each, req_id in self.sent if each == kind]
+
+
+class TestManyFeedsDroppedAtOnce:
+    """IBKR takes 50 messages a second on one connection and drops a client that keeps
+    sending more; restoring one feed is two, its cancel and its request."""
+
+    @pytest.fixture
+    def outage(self, ib, monkeypatch):
+        return lambda **kwargs: _Outage(ib, monkeypatch, **kwargs)
+
+    def test_the_limit_leaves_room_for_orders(self):
+        assert RESUBSCRIBE_MESSAGES_PER_SECOND <= 25
+
+    def test_our_own_recovery_is_spread_over_ticks_and_blocks_none(self, outage):
+        down = outage()
+        old = down.req_ids()
+        down.now += FARM_RECOVERY_GRACE_SECONDS
+
+        for tick in range(1, 4):
+            down.tick()
+            assert down.inner.ticks == tick, "the reconciler runs on every tick"
+            down.now += 30.0
+
+        assert down.waited == []
+        assert down.busiest_second() <= RESUBSCRIBE_MESSAGES_PER_SECOND
+        assert sorted(down.of("cancel")) == sorted(old)
+        assert sorted(down.of("request")) == sorted(down.req_ids()), "every feed, once"
+        assert not set(old) & set(down.req_ids())
+
+        down.now += FARM_SETTLE_SECONDS
+        down.tick()
+        assert getattr(down.ib.client, live_bar_resubscribe._FARM_DROPPED_ATTRIBUTE) == {}
+        assert len(down.sent) == 2 * len(old), "restored, and left alone"
+
+    def test_ticks_that_come_faster_share_the_same_limit(self, outage):
+        down = outage()
+        down.now += FARM_RECOVERY_GRACE_SECONDS
+
+        for _ in range(40):
+            down.tick()
+            down.now += 0.1
+
+        assert down.busiest_second() <= RESUBSCRIBE_MESSAGES_PER_SECOND
+        assert sorted(down.of("request")) == sorted(down.req_ids())
+
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_the_farms_ok_is_spread_out_too(self, outage, realtime):
+        """The adapter asks for every feed in one go, and the wrapper adds the cancels."""
+        down = outage(realtime=realtime)
+        old = down.req_ids()
+
+        down.farm_ok()
+
+        assert down.busiest_second() <= RESUBSCRIBE_MESSAGES_PER_SECOND
+        assert sum(down.waited) < 5.0
+        assert sorted(down.of("cancel")) == sorted(old)
+        assert sorted(down.of("request")) == sorted(down.req_ids())
+
+    def test_a_tick_during_the_adapters_recovery_adds_nothing(self, outage):
+        down = outage()
+        down.now += FARM_RECOVERY_GRACE_SECONDS
+        down.ib.client._data_farm_resubscription_task = SimpleNamespace(done=lambda: False)
+
+        down.tick()
+
+        assert (down.sent, down.inner.ticks) == ([], 1)
+
+    def test_a_feed_unsubscribed_while_it_waits_its_turn_stays_so(self, outage):
+        down = outage()
+        gone = down.bar_types[-1]
+        down.on_wait = lambda: down.ib.client._subscriptions.remove(name=str(gone))
+
+        down.farm_ok()
+
+        assert down.ib.client._subscriptions.get(name=str(gone)) is None
+        assert len(down.of("request")) == len(down.bar_types) - 1
+
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_a_connection_lost_meanwhile_is_left_to_the_reconnect(self, outage, realtime):
+        """A request to a dead socket is refused, which would stop the session; the
+        adapter asks for every feed again once it is back."""
+        down = outage(realtime=realtime)
+        down.on_wait = lambda: setattr(down.ib.client._eclient, "isConnected", lambda: False)
+
+        down.farm_ok()
+
+        assert 0 < len(down.of("request")) < len(down.bar_types)
+        assert getattr(down.ib.client, FAILURES_ATTRIBUTE) == []
+        down.ib.client._eclient.isConnected = lambda: True
+        down.on_wait = lambda: None
+        down.ib.resubscribe_all()
+        assert set(down.req_ids()) <= set(down.of("request"))
+
+    @pytest.mark.parametrize("code", [102, 366, 10189])
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_the_adapters_own_retries_take_their_turn(self, outage, realtime, code):
+        """It answers these codes itself, with a cancel and a request for each feed at once."""
+        down = outage(realtime=realtime)
+        old = down.req_ids()
+
+        for bar_type in down.bar_types:
+            down.ib.ib_error(code, bar_type=bar_type)
+        for _ in range(20):
+            down.ib.turn()
+
+        assert down.busiest_second() <= RESUBSCRIBE_MESSAGES_PER_SECOND
+        assert sorted(down.of("cancel")) == sorted(old), "each old request, once"
+        assert sorted(down.of("request")) == sorted(down.req_ids())
+        assert getattr(down.ib.client, FAILURES_ATTRIBUTE) == []
+
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_a_retry_with_no_outage_still_cancels_the_old_request(self, outage, realtime):
+        down = outage(feeds=1, realtime=realtime)
+        getattr(down.ib.client, live_bar_resubscribe._FARM_DROPPED_ATTRIBUTE).clear()
+        down.ib.client._data_farm_degraded_since_ns = None
+        old = down.req_ids()
+
+        down.ib.ib_error(102, bar_type=down.bar_types[0])
+        down.ib.turn()
+
+        assert (down.of("cancel"), down.of("request")) == (old, down.req_ids())
+
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_a_retry_for_a_lost_connection_sends_nothing(self, outage, realtime):
+        down = outage(feeds=1, realtime=realtime)
+        down.ib.client._eclient.isConnected = lambda: False
+
+        down.ib.ib_error(102, bar_type=down.bar_types[0])
+        down.ib.turn()
+
+        assert down.sent == []
+
+    def test_room_is_taken_for_a_feeds_two_messages_at_once(self, monkeypatch):
+        """The adapter repeats 5-second requests in a worker thread while a retry runs on
+        the loop: a cancel sent there must already count its request."""
+        monkeypatch.setattr(live_bar_resubscribe.time, "monotonic", lambda: 1000.0)
+        pace = live_bar_resubscribe._Pace()
+
+        with ThreadPoolExecutor(max_workers=4) as threads:
+            waits = list(threads.map(lambda _: pace.take(), range(40)))
+
+        assert waits.count(0.0) * 2 == RESUBSCRIBE_MESSAGES_PER_SECOND
+        assert set(waits) == {0.0, 1.0}
+
+    def test_a_retry_does_not_wait_between_its_cancel_and_its_request(self, outage):
+        """IBKR answers the cancel with ``162``; on a request still registered, and asked
+        for again before, that reads as a lost feed."""
+        down = outage()
+        down.farm_ok()
+        down.now += 60.0
+        down.sent.clear()
+        down.waited.clear()
+        getattr(down.ib.client, live_bar_resubscribe._FARM_DROPPED_ATTRIBUTE).clear()
+        registered = down.ib.client._subscriptions
+        half_done: list[int] = []
+        down.on_wait = lambda: half_done.extend(
+            req_id for req_id in down.of("cancel") if registered.get(req_id=req_id)
+        )
+
+        for bar_type in down.bar_types:
+            down.ib.ib_error(102, bar_type=bar_type)
+        for _ in range(20):
+            down.ib.turn()
+
+        assert down.waited and half_done == []
+        assert sorted(down.of("request")) == sorted(down.req_ids())
+        assert down.busiest_second() <= RESUBSCRIBE_MESSAGES_PER_SECOND
+
+    def _lose_ibkr(self, down, *, for_waits: int | None) -> None:
+        """A ``1100``: IBKR is unreachable while the socket to the Gateway stays up. Either
+        a ``1102`` ends it, or the adapter's watchdog degrades the client."""
+        client, waits = down.ib.client, []
+
+        def _on_wait() -> None:
+            waits.append(down.now)
+            if len(waits) == 1:
+                client._is_ib_connected.clear()
+            elif for_waits is None:
+                client._is_client_ready.clear()
+            elif len(waits) == 1 + for_waits:
+                client._is_ib_connected.set()
+
+        down.on_wait = _on_wait
+
+    @pytest.mark.parametrize("retried", [False, True], ids=["farm ok", "retry"])
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    @pytest.mark.parametrize("back", [True, False], ids=["1102", "reconnect"])
+    def test_ibkr_unreachable_meanwhile_sends_nothing_and_loses_no_feed(
+        self, outage, retried, realtime, back
+    ):
+        """If it comes back before the watchdog looks, no reconnect asks for the rest."""
+        down = outage(realtime=realtime)
+        self._lose_ibkr(down, for_waits=1 if back else None)
+
+        if retried:
+            for bar_type in down.bar_types:
+                down.ib.ib_error(102, bar_type=bar_type)
+            for _ in range(40):
+                down.ib.turn()
+        else:
+            down.farm_ok()
+
+        asked = len(set(down.req_ids()) & set(down.of("request")))
+        assert asked == len(down.bar_types) if back else 0 < asked < len(down.bar_types)
+        assert getattr(down.ib.client, FAILURES_ATTRIBUTE) == []
+
+    def test_a_tick_while_ibkr_is_unreachable_asks_later(self, outage):
+        down = outage(feeds=3)
+        down.now += FARM_RECOVERY_GRACE_SECONDS
+        down.ib.client._is_ib_connected.clear()
+
+        down.tick()
+        assert (down.sent, down.waited, down.inner.ticks) == ([], [], 1)
+
+        down.ib.client._is_ib_connected.set()
+        down.tick()
+        assert sorted(down.of("request")) == sorted(down.req_ids())
+
+    @pytest.mark.parametrize("broken", ["cancel", "request", "connection"])
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_a_retry_that_raises_anywhere_is_a_lost_feed(self, outage, realtime, broken):
+        """The retry is a task of its own: nobody sees what it raises, and with no farm
+        outage noted the tick would not ask again. The session would trade without prices."""
+        down = outage(feeds=1, realtime=realtime)
+        client = down.ib.client
+        getattr(client, live_bar_resubscribe._FARM_DROPPED_ATTRIBUTE).clear()
+        client._data_farm_degraded_since_ns = None
+
+        def _break() -> bool:
+            raise OSError("the socket broke")
+
+        if broken == "connection":
+            client._eclient.isConnected = _break
+        down.broken = broken
+        with capture_logs() as logs:
+            down.ib.ib_error(102, bar_type=down.bar_types[0])
+            down.ib.turn()
+
+        (record,) = _events(logs, RESUBSCRIBE_FAILED_EVENT)
+        assert record["bar_type"] == str(down.bar_types[0])
+        assert record["error_type"] == "OSError"
+        assert _events(logs, RESUBSCRIBED_EVENT) == []
+        with pytest.raises(BarFeedLostError, match="OSError"):
+            down.tick()
+        assert down.inner.ticks == 0
+
+    @pytest.mark.parametrize("broken", ["cancel", "request"])
+    @pytest.mark.parametrize("realtime", [False, True], ids=["1 minute", "5 seconds"])
+    def test_so_is_one_our_own_recovery_could_not_ask_for(self, outage, realtime, broken):
+        down = outage(feeds=3, realtime=realtime)
+        down.now += FARM_RECOVERY_GRACE_SECONDS
+        down.broken = broken
+
+        with capture_logs() as logs, pytest.raises(BarFeedLostError, match="OSError"):
+            down.tick()
+
+        assert len(_events(logs, RESUBSCRIBE_FAILED_EVENT)) == 3, "once for each feed"
+        assert down.inner.ticks == 0

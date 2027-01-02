@@ -41,8 +41,8 @@ constant that enumerates what code emits or dispatches. Moved verbatim from `CLA
   constant by import. Keep the copy (it forces a deliberate, visible edit in both files) **and** the
   equality pin. `EMITTED_ORDER_EVENTS` (`src/core/live_order_path.py`, added 2026-08-30) joins the
   discipline too: every **order-lifecycle** record name `OrderEventObserver` emits (diagnostic and
-  boundary records — `order.observer_failed`, `order.suppressed`, `order.suppression_failed` — are
-  deliberately outside it), pinned as an exact set in
+  boundary records — `order.observer_failed`, `order.suppressed`, `order.suppression_failed`, and
+  `order.fill_refused` from `live_exec_venue_order_id.py` — are deliberately outside it), pinned as an exact set in
   `tests/component/core/test_live_order_path.py`, with the NFR26 anti-field scan parametrized from
   it — a dropped name would otherwise exempt that event type from the scan without anything going
   red. **An exact-set pin against hand-written constants is one-directional** (corrected 2026-08-30

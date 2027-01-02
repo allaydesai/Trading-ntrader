@@ -1161,7 +1161,10 @@ class _StubNode:
 
     class _Kernel:
         exec_engine = SimpleNamespace(
-            _find_matching_cached_order=None, _handle_event_with_tracking=None
+            _find_matching_cached_order=None,
+            _handle_event_with_tracking=None,
+            _reconcile_position_report=None,
+            _reconcile_execution_mass_status=None,
         )
 
         def get_log_guard(self):

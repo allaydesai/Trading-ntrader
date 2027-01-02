@@ -125,6 +125,7 @@ from src.core.live_broker_state import (
     find_ib_exec_client,
     read_broker_state,
 )
+from src.core.live_exec_venue_order_id import raise_on_unplaced_fill
 from src.models.broker_state import BrokerPosition, BrokerState, CashBalance
 from src.models.position_reconciliation import (
     CachedPosition,
@@ -403,10 +404,13 @@ async def reconcile_at_startup(
     Raises:
         ReconciliationFailedError: For any :class:`ReconciliationFailure`.
         BrokerStateUnavailableError: The broker could not be read — unchanged.
+        UnplacedFillError: A fill that may be one of ours was refused meanwhile. The
+            correction would give its shares to a synthetic owner.
     """
     started = clock()
     require_broker_ward_reconciliation(node.kernel.exec_engine)
     broker = await read_state(node, log=log)
+    raise_on_unplaced_fill(node.kernel.exec_engine)  # nothing awaits from here to the end
     if local_before is not None:
         _log_cash_changes(log, local_before, broker)
     # Story 5.7 (D-D): judged at each instrument's expressible precision,

@@ -102,6 +102,7 @@ from src.core.live_check_node import (
 )
 from src.core.live_connection_monitor import ConnectionMonitor
 from src.core.live_connection_probe import read_ibkr_connection_status
+from src.core.live_exec_venue_order_id import serve_checked
 from src.core.live_node_builder import GateRefusedError, build_trading_node
 from src.core.live_order_path import ORDER_EVENTS_TOPIC, OrderEventObserver, install_order_path
 from src.core.live_order_rejections import RejectionSnapshot, RejectionTally
@@ -906,7 +907,7 @@ class LiveSessionRunner:
         assert self._run_task is not None and self._steady_state is not None
         if self._startup_heartbeat is not None:
             self._startup_heartbeat.stop()
-        self._heartbeat = asyncio.create_task(self._steady_state.run())
+        self._heartbeat = asyncio.create_task(serve_checked(self._node, self._steady_state.run))
         done, _ = await asyncio.wait(
             {self._run_task, self._heartbeat}, return_when=asyncio.FIRST_COMPLETED
         )
