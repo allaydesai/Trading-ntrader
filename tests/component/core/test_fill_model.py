@@ -49,7 +49,6 @@ def test_the_same_seed_gives_the_same_random_sequence():
 def test_the_fill_probabilities_are_unchanged():
     model = make_fill_model(DEFAULT_FILL_SEED)
     assert model.prob_fill_on_limit == 0.95
-    assert model.prob_fill_on_stop == 0.95
     assert model.prob_slippage == 0.01
 
 
@@ -85,7 +84,6 @@ def test_the_gap_aware_model_shares_the_seeded_probabilities():
     model = make_fill_model(DEFAULT_FILL_SEED, kind="gap_aware")
     assert isinstance(model, GapAwareFillModel)
     assert model.prob_fill_on_limit == 0.95
-    assert model.prob_fill_on_stop == 0.95
     assert model.prob_slippage == 0.01
 
 

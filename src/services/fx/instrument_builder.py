@@ -26,6 +26,23 @@ from src.services.fx.pair_specs import (
 )
 
 
+class SpotFxPair(CurrencyPair):
+    """A ``CurrencyPair`` whose commission is billed to the account, not taken from the trade.
+
+    Since nautilus_trader 1.222 a ``Position`` in a ``CurrencyPair`` shrinks by every
+    commission charged in the pair's base currency, which is how a crypto venue bills a spot
+    trade. IB bills spot FX in USD to the account and leaves the position whole, so a
+    USD-base pair (USDJPY) would lose its USD commission from its size on every fill, end one
+    commission away from flat, and never close. A position reads the base currency from
+    :meth:`get_base_currency` for that rule; the ``base_currency`` attribute, which the
+    exchange-rate lookups use, is unchanged.
+    """
+
+    def get_base_currency(self) -> Currency | None:
+        """``None``: no commission comes out of the position."""
+        return None
+
+
 def fx_instrument_id(spec: FxPairSpec) -> InstrumentId:
     """``{BASE}/{QUOTE}.{VENUE}``, e.g. ``EUR/USD.IDEALPRO``."""
     return InstrumentId(Symbol(f"{spec.base}/{spec.quote}"), Venue(spec.venue))
@@ -70,7 +87,7 @@ def build_fx_pair(
     nautilus_id: str | None = None,
     price_precision: int | None = None,
     commission: FxCommissionSpec | None = None,
-) -> CurrencyPair:
+) -> SpotFxPair:
     """Build the spot ``CurrencyPair`` for ``spec``.
 
     Args:
@@ -85,7 +102,7 @@ def build_fx_pair(
         raise ValueError(f"price_precision must be >= 0, got {precision}")
     size_precision = decimal_places(spec.size_increment)
     terms = commission if commission is not None else get_commission_spec()
-    return CurrencyPair(
+    return SpotFxPair(
         instrument_id=_resolve_id(spec, nautilus_id),
         raw_symbol=Symbol(spec.ib.local_symbol),
         base_currency=Currency.from_str(spec.base),

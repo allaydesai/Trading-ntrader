@@ -95,6 +95,7 @@ def _session_exec_config() -> dict:
             "inflight_check_interval_ms",
             "inflight_check_threshold_ms",
             "inflight_check_retries",
+            "reconciliation_startup_delay_secs",
             "open_check_interval_secs",
             "filter_unclaimed_external_orders",
         )
@@ -158,7 +159,9 @@ class TestContinuousReconciliationRunsForTheWholeSession:
         # wakes inside a test (its real value is pinned by the builder tests).
         config = _session_exec_config()
         config["inflight_check_interval_ms"] = 50
+        config["reconciliation_startup_delay_secs"] = 0.001
         h = harness(**config)
+        assert h.native() is True, "the sweep waits for startup reconciliation (1.221)"
         queried = []
         original = h.client.generate_order_status_report
 
@@ -185,7 +188,13 @@ class TestTheOpenOrderCheckStaysOffCanary:
     def test_a_locally_cancelled_order_the_venue_lists_open_is_republished_every_check(
         self, harness
     ):
-        h = harness({}, open_check_interval_secs=0.05, inflight_check_interval_ms=0)
+        h = harness(
+            {},
+            open_check_interval_secs=0.05,
+            inflight_check_interval_ms=0,
+            reconciliation_startup_delay_secs=0.001,
+        )
+        assert h.native() is True, "the check waits for startup reconciliation (1.221)"
         order = _working_order(h, AAPL, "O-CLOSED-2")
         order.apply(TestEventStubs.order_canceled(order))
         h.cache.update_order(order)
@@ -283,7 +292,7 @@ class TestRuntimeCorrectionsAreBrokerWard:
         assert h.net(NVDA) == 5
         assert h.portfolio.net_position(NVDA.id) == 5
         (position,) = h.cache.positions_open()
-        assert str(position.strategy_id) == "INTERNAL-DIFF"
+        assert str(position.strategy_id) == "EXTERNAL"
         assert Decimal(str(position.avg_px_open)) == Decimal("101.25")
         (record,) = [e for e in logs if e["event"] == DISCREPANCY_EVENT]
         assert (
@@ -370,7 +379,7 @@ class TestAFractionalRemainderWhileRunning:
         whole-share view, not the exact read, so the session keeps running."""
         h = harness()
         h.seed(NVDA, 22)
-        h.seed(NVDA, 1, StrategyId("INTERNAL-DIFF"))
+        h.seed(NVDA, 1, StrategyId("EXTERNAL"))
         reconciler, clock = _reconciler(h, _state((NVDA.id, "22.5", "100")))
 
         _cycles(h, reconciler, clock, 2)
@@ -418,13 +427,13 @@ class TestAStrandedOrderIsClearedByTheRunningSession:
 
         _cycles(h, reconciler, clock, 3)
         assert h.cache.order(ClientOrderId("O-STRANDED-2")).status_string() == "ACCEPTED"
-        assert h.open_positions() == {"INTERNAL-DIFF": Decimal(10)}
+        assert h.open_positions() == {"EXTERNAL": Decimal(10)}
         _cycles(h, reconciler, clock, 1)
 
         order = h.cache.order(ClientOrderId("O-STRANDED-2"))
         assert order.status_string() == "CANCELED"
         assert order.filled_qty == Quantity.from_int(0)
-        assert h.open_positions() == {"INTERNAL-DIFF": Decimal(10)}
+        assert h.open_positions() == {"EXTERNAL": Decimal(10)}
 
 
 class TestTheOnlyEngineMutationIsTheFrameworksOwnEntryPoint:

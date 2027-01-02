@@ -193,11 +193,11 @@ class TestZeroClosedTrades:
         assert metrics["max_drawdown"] is None
 
 
-class TestTheAnalyzerReadsOnlyFourMembersOfALeg:
+class TestTheAnalyzerReadsOnlyFiveMembersOfALeg:
     """D-B canary: a ``_TradeLeg`` offers the analyzer ``id``, ``realized_pnl``,
-    ``ts_closed`` and ``realized_return`` (plus what ``settle`` reads) — no more."""
+    ``ts_last``, ``ts_closed`` and ``realized_return`` (plus what ``settle`` reads) — no more."""
 
-    def test_the_analyzer_reads_only_four_members_of_a_leg(self):
+    def test_the_analyzer_reads_only_five_members_of_a_leg(self):
         legs = _legs_from(_session_rows())
         analyzer = PortfolioAnalyzer()
         try:

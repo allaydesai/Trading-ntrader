@@ -8,7 +8,7 @@ NTrader is a production-grade algorithmic trading backtesting system built on Na
 
 | Category | Technology | Version | Purpose |
 |----------|-----------|---------|---------|
-| Language | Python | >=3.11 | Primary language |
+| Language | Python | >=3.13 | Primary language |
 | Framework | FastAPI | >=0.121 | Web API + server-rendered UI |
 | Trading Engine | Nautilus Trader | >=1.190 | Backtesting engine (C/Rust extensions) |
 | ORM | SQLAlchemy | >=2.0 | Database access (async + sync) |

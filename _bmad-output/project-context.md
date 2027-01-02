@@ -16,7 +16,7 @@ _This file contains critical rules and patterns that AI agents must follow when 
 
 ## Technology Stack & Versions
 
-- **Runtime**: Python 3.11+
+- **Runtime**: Python 3.13+
 - **Trading Engine**: nautilus-trader >=1.190.0 (C/Rust extensions — special isolation rules apply)
 - **Web**: FastAPI >=0.121.2, Jinja2 >=3.1.6, HTMX, Tailwind CSS, Uvicorn >=0.38.0
 - **ORM/DB**: SQLAlchemy >=2.0.43 (async), asyncpg >=0.30.0, PostgreSQL 16 + TimescaleDB
@@ -27,9 +27,9 @@ _This file contains critical rules and patterns that AI agents must follow when 
 - **CLI**: Click >=8.2.1
 - **Package Manager**: UV only (never pip/poetry)
 - **Linter/Formatter**: ruff >=0.13.0 (rules: E, F, I; line-length: 100)
-- **Type Checker**: mypy >=1.18.1 (Python 3.11 target, lax untyped defs)
+- **Type Checker**: mypy >=1.18.1 (Python 3.13 target, lax untyped defs)
 - **Testing**: pytest >=8.4.2, pytest-forked, pytest-xdist, pytest-asyncio (auto mode)
-- **Containers**: Docker (python:3.11-slim), docker-compose (postgres, redis, ib-gateway, app)
+- **Containers**: Docker (python:3.13-slim), docker-compose (postgres, redis, ib-gateway, app)
 
 ## Core Principles
 

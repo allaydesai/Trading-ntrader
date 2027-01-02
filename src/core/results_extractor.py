@@ -14,8 +14,8 @@ has and a live node does not (story F2, F3, F6):
   ``PortfolioAnalyzer.calculate_statistics``; nothing in Nautilus's live path
   ever does, so every statistic would read ``None``.
 - Its account balance is the run's cash. A live IB account's total is
-  ``NetLiquidation``, or a literal ``400000`` the adapter substitutes under
-  margin stress (Story 4.1 F5) — never read as cash or equity here.
+  ``NetLiquidation`` (Story 4.1 F5; up to nautilus 1.220 sometimes a literal
+  ``400000``) — never read as cash or equity here.
 - Its venues are HEDGING, one position per round trip. A live session is
   NETTING: a re-entered position keeps its earlier closed legs in
   ``cache.position_snapshots()``, which ``positions_closed()`` never returns.
@@ -60,7 +60,12 @@ from src.core.mark_to_market import (
     fx_daily_equity,
     risk_metrics,
 )
-from src.core.metrics import net_profit_factor
+from src.core.metrics import (
+    fresh_analyzer,
+    net_profit_factor,
+    performance_stats_pnls,
+    performance_stats_returns,
+)
 from src.core.position_sizing import is_crypto
 from src.models.backtest_result import BacktestResult
 from src.models.position_reconciliation import SYNTHETIC_STRATEGY_IDS
@@ -92,16 +97,19 @@ class ResultsHost(Protocol):
 class _Ledger:
     """A live session's own balances, standing in for an account.
 
-    ``PortfolioAnalyzer.calculate_statistics`` reads exactly two members of its
-    account — ``starting_balances()`` and ``balances_total()`` — and this offers
-    exactly those, built from the session's realized P&L. On a finished backtest
-    that sum equals the account's own balance change to the cent (story F4).
+    ``PortfolioAnalyzer.calculate_statistics`` reads exactly three members of its
+    account — ``starting_balances()``, ``balances_total()`` and ``events`` — and this
+    offers exactly those. The balances are built from the session's realized P&L: on a
+    finished backtest that sum equals the account's own balance change to the cent
+    (story F4). There are no ``events``: the analyzer derives daily account returns
+    from them, which no result here uses.
     Not a ``CashAccount``: that refuses a negative balance, and a session that
     lost more than its capital still produces a record.
     """
 
     starting: Money
     final: Money
+    events: tuple[Any, ...] = ()
 
     @classmethod
     def over(cls, legs: Iterable[Any], starting_balance: Decimal) -> "_Ledger":
@@ -205,8 +213,8 @@ class LiveHost:
         snapshot — less its venue filter (a session's cache is its own) and less
         reconciliation-owned positions, which the trades table never records
         either (Story 3.6 D-D). Copies them in chronological order, builds the
-        ledger over them, and primes a copy of ``source.portfolio.analyzer`` —
-        same registered statistics — with it. Writes nothing to ``source``.
+        ledger over them, and primes a fresh analyzer — with the statistics
+        ``source.portfolio.analyzer`` has registered — with it. Writes nothing to ``source``.
 
         Reads only the legs the source holds: a node's cache is not a complete
         record of a NETTING session (see the module docstring).
@@ -235,7 +243,7 @@ class LiveHost:
             key=_chronological,
         )
         ledger = _Ledger.over(legs, starting_balance)
-        analyzer = copy.deepcopy(source.portfolio.analyzer)
+        analyzer = fresh_analyzer(source.portfolio.analyzer)
         analyzer.calculate_statistics(ledger, legs)
         return cls(
             _SettledPortfolio(analyzer), _ClosedLegs(tuple(legs)), starting_balance, ledger.final
@@ -272,7 +280,7 @@ def _final_balance(host: Any, venue: Venue) -> float | None:
     """The host's ending balance; ``None`` when a backtest host has no account.
 
     A live host's is its ledger — never IB's ``AccountState``, whose total is
-    ``NetLiquidation`` or an invented ``400000`` (Story 4.1 F5).
+    ``NetLiquidation``, not cash (Story 4.1 F5).
     """
     if isinstance(host, LiveHost):
         return float(host.final_balance.as_double())
@@ -385,8 +393,8 @@ class ResultsExtractor:
         analyzer = self.engine.portfolio.analyzer
 
         try:
-            stats_returns = analyzer.get_performance_stats_returns()
-            stats_pnls = analyzer.get_performance_stats_pnls(currency=USD)
+            stats_returns = performance_stats_returns(analyzer)
+            stats_pnls = performance_stats_pnls(analyzer, USD)
         except Exception as e:
             logger.warning(f"Could not extract advanced metrics: {e}")
             stats_returns = {}
@@ -468,7 +476,7 @@ class ResultsExtractor:
         if marked is not None:
             return _curve_points(marked.equity)
         try:
-            returns = self.engine.portfolio.analyzer.returns()
+            returns = self.engine.portfolio.analyzer.position_returns()
             if returns is not None and len(returns) > 0:
                 return _curve_points((1 + returns).cumprod() * self._starting_balance)
 
@@ -716,7 +724,7 @@ def _safe_float(value) -> float | None:
 def _calculate_max_drawdown(analyzer) -> float | None:
     """Calculate maximum drawdown from returns data."""
     try:
-        returns = analyzer.returns()
+        returns = analyzer.position_returns()
         if returns is None or len(returns) == 0:
             return None
 

@@ -197,8 +197,8 @@ class TestRedisReachabilityPreflight:
     """AC #6: an unreachable Redis fails fast and loudly, never by hanging.
 
     ``CacheDatabaseAdapter.__init__`` blocks *forever* against an unreachable
-    Redis — verified against 1.220.0, and ``DatabaseConfig(timeout=...)`` does
-    not bound it. ``NautilusKernel`` constructs that adapter eagerly, so without
+    Redis — verified against 1.231.0, and ``DatabaseConfig(connection_timeout=...)``
+    does not bound it. ``NautilusKernel`` constructs that adapter eagerly, so without
     this preflight ``build_trading_node`` would hang with no output at all.
     """
 

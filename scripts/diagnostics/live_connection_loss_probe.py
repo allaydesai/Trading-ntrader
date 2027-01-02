@@ -49,14 +49,16 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from nautilus_trader.adapters.interactive_brokers.factories import IB_CLIENTS  # noqa: E402
 
 from src.config import IBKRSettings  # noqa: E402
 from src.core.live_connection_monitor import (  # noqa: E402
     ConnectionMonitor,
     ConnectionState,
 )
-from src.core.live_connection_probe import read_ibkr_connection_status  # noqa: E402
+from src.core.live_connection_probe import (  # noqa: E402
+    cached_ib_client,
+    read_ibkr_connection_status,
+)
 from src.core.live_gate import GateFlags  # noqa: E402
 from src.core.live_node_builder import (  # noqa: E402
     GateRefusedError,
@@ -120,7 +122,7 @@ def _ib_socket_flag_is_set(settings: IBKRSettings) -> bool:
     them apart. Fail-closed in the same direction — anything unreadable counts
     as disconnected, which is what this poll is waiting for anyway.
     """
-    client = IB_CLIENTS.get((settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id))
+    client = cached_ib_client(settings)
     if client is None:
         return False
     try:

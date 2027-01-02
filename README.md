@@ -1,6 +1,6 @@
 # NTrader
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.13+](https://img.shields.io/badge/python-3.13+-blue.svg)](https://www.python.org/downloads/)
 [![Tests](https://img.shields.io/badge/tests-1040%20passing-brightgreen.svg)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -77,7 +77,7 @@ NTrader is a comprehensive backtesting platform designed for traders, quants, an
 
 ### Prerequisites
 
-- Python 3.11+
+- Python 3.13+
 - PostgreSQL 16+ (for metadata storage)
 - Interactive Brokers TWS/Gateway (optional, for live data)
 - No Kraken account needed (crypto data comes from public Kraken endpoints)
@@ -113,10 +113,6 @@ CATALOG_BASE_PATH=./data/catalogs          # where `import --catalog <name>` wri
 DEFAULT_CATALOG_NAME=<catalog-name>        # catalog the explorer / run form pre-selects
 NAUTILUS_PATH=./data/catalogs/<catalog-name>  # catalog that `data list` and backtests read
 ```
-
-> **Linux with a recent glibc (Ubuntu 26.04 / glibc 2.43):** `make` targets and the
-> scripts in `scripts/` handle this for you. If you run `uv run ...` directly and hit an
-> `executable stack` ImportError, see [Troubleshooting](#nautilus_trader-fails-to-import-cannot-enable-executable-stack).
 
 ### Parallel Workspaces (Superset / T3 Code / git worktrees)
 
@@ -637,9 +633,8 @@ make dev
 # Subsequent runs (CSS already built): just serve
 make web
 
-# (make web is equivalent to: uv run uvicorn src.api.web:app --reload --host 127.0.0.1 --port 8000
-#  — plus the Linux glibc setting described under Troubleshooting. Use `make web WEB_PORT=3001`
-#  if port 8000 is taken.)
+# (make web is equivalent to: uv run uvicorn src.api.web:app --reload --host 127.0.0.1 --port 8000.
+#  Use `make web WEB_PORT=3001` if port 8000 is taken.)
 
 # Open in browser:
 #   http://127.0.0.1:8000              — dashboard / backtest results
@@ -990,7 +985,7 @@ After placing the file in `src/core/strategies/custom/`, the strategy will be au
 | `TWS_ACCOUNT` | IBKR account ID | - |
 | `REDIS_HOST` | Redis host for the live session's engine cache. Inside `docker compose` this must be the service name `redis`, not loopback | `127.0.0.1` |
 | `REDIS_PORT` | Redis port for the engine cache | `6379` |
-| `REDIS_DB` | Redis logical database index. Only `0` is accepted — nautilus-trader 1.220.0 has no database-index field, so any other value would isolate nothing. Sessions are isolated by `trader_id` instead | `0` |
+| `REDIS_DB` | Redis logical database index. Only `0` is accepted — nautilus-trader 1.231.0 has no database-index field, so any other value would isolate nothing. Sessions are isolated by `trader_id` instead | `0` |
 | `DEFAULT_BALANCE` | Starting balance for backtests | `1000000` |
 | `TRADE_SIZE` | Default trade size | `1000000` |
 | `CATALOG_BASE_PATH` | Base dir holding named catalog subdirectories (import target) | - |
@@ -1091,29 +1086,6 @@ make typecheck
 ```
 
 ## Troubleshooting
-
-### `nautilus_trader` fails to import: "cannot enable executable stack"
-
-On newer Linux (glibc ≥ 2.41, e.g. Ubuntu 26.04 with glibc 2.43) importing the engine fails with:
-
-```
-ImportError: .../nautilus_trader/backtest/engine.cpython-311-x86_64-linux-gnu.so:
-cannot enable executable stack as shared object requires: Invalid argument
-```
-
-The compiled extension asks for an executable stack, which recent glibc refuses by default.
-Tell the loader to allow it with `GLIBC_TUNABLES=glibc.rtld.execstack=2`:
-
-- **`make` targets** (`make test-*`, `make web`, `make dev`, …) and the shell scripts under
-  `scripts/` set it automatically on Linux. Nothing to do.
-- **Running `uv run ...` directly** (CLI, `uvicorn`, `pytest`, the MCP server): export it first,
-  e.g. `export GLIBC_TUNABLES=glibc.rtld.execstack=2`, or prefix a single command with it.
-- **Docker:** the `Dockerfile` sets it in the image environment.
-- **Claude Desktop MCP server on Linux:** add `"GLIBC_TUNABLES": "glibc.rtld.execstack=2"` to the
-  server's `env` block.
-
-glibc reads the variable once, when the process starts, so it cannot be set from inside Python.
-It is not needed on macOS, and glibc older than 2.41 ignores it, so it is safe to set anywhere.
 
 ### Database Connection Errors
 

@@ -200,7 +200,11 @@ def test_internal_15_minute_bars_hold_exactly_the_minutes_inside_them(equity, mi
     assert order.index((quarter.split("@")[0], first.ts_init)) == completes + 1
 
     leaky = _engine(equity, _open_stamped(minute_bars), RecorderConfig((minute, quarter)))
-    assert leaky.of(quarter)[0].close.as_double() == 115.50  # took the 09:45 bar's close
+    # Since nautilus 1.231 a first bar stamped exactly on a boundary closes a window of its own
+    # (1.221 folded it into the next one), so the quarter ending 09:45 is the second bar.
+    until_09_45 = leaky.of(quarter)[1]
+    assert until_09_45.ts_init == first.ts_init
+    assert until_09_45.close.as_double() == 115.50  # took the 09:45 bar's close
 
 
 # --- daily -> weekly -------------------------------------------------------------------
@@ -284,4 +288,6 @@ def test_crypto_weeks_from_imported_daily_bars_run_monday_to_sunday(tmp_path):
 
     opened = _open_stamped(bars, back=86_400 * 10**9 - 1_000)  # opens at UTC midnight
     folded = _engine(instrument, opened, RecorderConfig(bar_types=(weekly,)))
-    assert folded.of(weekly)[0].close == bars[7].close  # open stamps pull Monday back
+    week = folded.of(weekly)[1]  # [0] is Monday 4 Mar alone, stamped on the boundary itself
+    assert week.ts_init == weeks[0].ts_init
+    assert week.close == bars[7].close  # open stamps pull Monday back

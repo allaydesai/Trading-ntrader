@@ -62,17 +62,11 @@ CLOSES_ENDING_FLAT = CLOSES + tuple(round(CLOSES[-1] + 1.5 * (i + 1), 2) for i i
 #: wrong sign, basis or leg differs at order one.
 REL = 1e-8
 AC2_FIELDS = ("max_drawdown", "cagr", "calmar_ratio")
-#: Every field the golden run's open leg moves past ``REL`` (story F5):
-#: the epoch-0 return (Sharpe, volatility, risk-return) and the open leg's
-#: entry commission scored as a loser (expectancy, average/min loser).
-OPEN_LEG_ARTIFACTS = {
-    "sharpe_ratio",
-    "volatility",
-    "risk_return_ratio",
-    "expectancy",
-    "avg_loss",
-    "min_loser",
-}
+#: Every field the golden run's open leg moves past ``REL`` (story F5): its realized
+#: P&L counts as one more trade in the mean. Up to nautilus 1.221 it also gave a return
+#: dated 1970 (Sharpe, volatility, risk-return) and counted as a loser (average and
+#: minimum loser); 1.231 fixed both.
+OPEN_LEG_ARTIFACTS = {"expectancy"}
 
 
 def _engine(closes: tuple[float, ...]) -> BacktestEngine:

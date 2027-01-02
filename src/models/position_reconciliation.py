@@ -14,7 +14,7 @@ position, every strategy — equal the broker's, exactly? That is the quantity
 the broker reports and the quantity Nautilus's own reconciliation aligns.
 Second: does any strategy's **own** position contradict the broker? Nautilus
 resolves a disagreement by attributing a correcting fill to a synthetic owner
-(``EXTERNAL`` or ``INTERNAL-DIFF``), and under NETTING that fill lands in the
+(``EXTERNAL``), and under NETTING that fill lands in the
 synthetic owner's position, never the strategy's (measured against 1.220.0,
 Story 4.2 Task 1). So a matching net can hide a strategy that believes it
 holds shares the broker does not — and a started strategy acts on that belief.
@@ -62,10 +62,9 @@ from decimal import ROUND_DOWN, Decimal
 
 from src.models.broker_state import BrokerState, CashBalance, is_currency_code
 
-#: The two strategy ids Nautilus's reconciliation stamps on what it generates:
-#: ``EXTERNAL`` for an order the broker reports that the cache does not know,
-#: ``INTERNAL-DIFF`` for a net-quantity correction
-#: (``live/execution_engine.py:1708-1718``). Duplicated from
+#: The strategy ids Nautilus's reconciliation stamps on what it generates:
+#: ``EXTERNAL``, and for a net-quantity correction ``INTERNAL-DIFF`` up to 1.221,
+#: which a position cached before the upgrade still carries. Duplicated from
 #: ``live_trade_recorder.RECONCILIATION_STRATEGY_IDS`` rather than imported
 #: (``src.core`` is off limits here), and pinned equal to it by import in this
 #: module's tests — a duplicated literal needs its own equality pin (CLAUDE.md).

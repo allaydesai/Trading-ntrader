@@ -105,14 +105,16 @@ class Script(Strategy):
 def _bars(
     instrument: Instrument,
     series: list[Ohlc],
-    volume: int,
+    volume: int | list[int],
     last_early: int = 0,
     close: str = "21:00",
 ) -> list[Bar]:
     """Weekday daily bars from (open, high, low, close), stamped at ``close`` UTC.
 
     The last one is stamped ``last_early`` hours before that, as across a clock change.
+    ``volume`` is every bar's, or a list with each bar's own.
     """
+    volumes = volume if isinstance(volume, list) else [volume] * len(series)
     bar_type = BarType.from_str(f"{instrument.id}-1-DAY-LAST-EXTERNAL")
     days = pd.bdate_range(f"2024-01-01 {close}", periods=len(series), tz="UTC", normalize=False)
     days = [*days[:-1], days[-1] - pd.Timedelta(hours=last_early)]
@@ -120,11 +122,11 @@ def _bars(
         Bar(
             bar_type,
             *(Price.from_str(f"{price:.2f}") for price in ohlc),
-            Quantity.from_int(volume),
+            Quantity.from_int(traded),
             int(day.value),
             int(day.value),
         )
-        for day, ohlc in zip(days, series)
+        for day, ohlc, traded in zip(days, series, volumes, strict=True)
     ]
 
 
@@ -174,7 +176,7 @@ def run():
         nexts: list[Ohlc],
         action: Action,
         fill_model: FillModel | None = None,
-        volume: int = 1_000_000,
+        volume: int | list[int] = 1_000_000,
         increment: str = "0.01",
         last_early: int = 0,
         stamp: str = "21:00",

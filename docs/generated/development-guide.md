@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **Python** >= 3.11
+- **Python** >= 3.13
 - **UV** package manager (replaces pip/poetry)
 - **PostgreSQL 16** with TimescaleDB extension
 - **Docker** and Docker Compose (for database and IB Gateway)

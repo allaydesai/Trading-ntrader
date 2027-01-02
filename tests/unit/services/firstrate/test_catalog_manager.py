@@ -25,7 +25,7 @@ class TestCatalogManager:
 
         manager = CatalogManager(base_path=tmp_path)
 
-        with patch("src.services.firstrate.catalog_manager.ParquetDataCatalog") as mock_pdc:
+        with patch("src.services.firstrate.catalog_manager.BarCatalog") as mock_pdc:
             mock_instance = MagicMock()
             mock_pdc.return_value = mock_instance
 
@@ -41,7 +41,7 @@ class TestCatalogManager:
 
         manager = CatalogManager(base_path=tmp_path)
 
-        with patch("src.services.firstrate.catalog_manager.ParquetDataCatalog") as mock_pdc:
+        with patch("src.services.firstrate.catalog_manager.BarCatalog") as mock_pdc:
             mock_instance = MagicMock()
             mock_pdc.return_value = mock_instance
 

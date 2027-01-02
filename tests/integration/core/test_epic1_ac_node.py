@@ -198,9 +198,8 @@ def test_both_ib_live_factories_are_registered_on_the_node():
         assert builder._data_factories[IB] is InteractiveBrokersLiveDataClientFactory
         # `issubclass`, not `is`, since 2026-09-01: the registered exec factory is
         # `live_node_builder.InteractiveBrokersLiveExecClientFactory` — a subclass of the
-        # stock one imported here, deliberately sharing its name because Nautilus branches
-        # on `factory.__name__`, and adding one upstream-defect patch
-        # (see `src/core/live_exec_avg_px.py`).
+        # stock one imported here, adding what this project needs of the client it
+        # builds (see its docstring).
         # FR2/AR2 ask that the IB exec factory be the thing registered, and a subclass
         # of it still is; what the criterion forbids — a dropped or transposed
         # registration — is still caught, because no other factory passes this.
@@ -416,9 +415,11 @@ def test_no_new_dependency_was_added_for_the_live_path():
     1. Story 4.6 (Epic 4) changed `pyproject.toml`/`uv.lock` once, deliberately
     and with the PO's approval: it declared `msgspec`, which `nautilus-trader`
     already required and installed, so nothing new was installed. That is why
-    `msgspec` appears in `PERMITTED_THIRD_PARTY` and in the loop below.
+    `msgspec` appears in `PERMITTED_THIRD_PARTY` and in the loop below. The
+    criterion quotes the version Epic 1 shipped with; the staged Nautilus upgrade
+    moved the pin asserted here to 1.231.0.
     """
-    assert nautilus_trader.__version__ == "1.220.0"
+    assert nautilus_trader.__version__ == "1.231.0"
 
     # The adapter is part of that distribution, not a separate install.
     distribution_root = Path(nautilus_trader.__file__).resolve().parent

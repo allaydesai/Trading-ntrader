@@ -165,7 +165,7 @@ class TestCalculateMaxDrawdown:
         mock_analyzer = MagicMock()
         # Simulate returns that go up then down: 10%, -5%, -10%, 5%
         returns = pd.Series([0.10, -0.05, -0.10, 0.05])
-        mock_analyzer.returns.return_value = returns
+        mock_analyzer.position_returns.return_value = returns
 
         drawdown = _calculate_max_drawdown(mock_analyzer)
         assert drawdown is not None
@@ -176,14 +176,14 @@ class TestCalculateMaxDrawdown:
         import pandas as pd
 
         mock_analyzer = MagicMock()
-        mock_analyzer.returns.return_value = pd.Series([])
+        mock_analyzer.position_returns.return_value = pd.Series([])
 
         assert _calculate_max_drawdown(mock_analyzer) is None
 
     def test_max_drawdown_none_returns(self):
         """Test max drawdown with None returns."""
         mock_analyzer = MagicMock()
-        mock_analyzer.returns.return_value = None
+        mock_analyzer.position_returns.return_value = None
 
         assert _calculate_max_drawdown(mock_analyzer) is None
 
@@ -382,13 +382,21 @@ class TestLedger:
         with pytest.raises(ValueError, match="EUR"):
             _Ledger.over([_leg(Money(Decimal("10"), EUR))], STARTING)
 
-    def test_it_exposes_exactly_the_two_balance_reads_the_analyzer_makes(self):
+    def test_it_exposes_exactly_the_three_reads_the_analyzer_makes(self):
         ledger = _Ledger.over([], STARTING)
 
         assert ledger.starting_balances() == {USD: Money(STARTING, USD)}
         assert ledger.balances_total() == {USD: Money(STARTING, USD)}
+        assert ledger.events == ()  # no daily account returns to derive
         public = {name for name in dir(ledger) if not name.startswith("_")}
-        assert public == {"starting", "final", "over", "starting_balances", "balances_total"}
+        assert public == {
+            "starting",
+            "final",
+            "over",
+            "starting_balances",
+            "balances_total",
+            "events",
+        }
 
 
 @pytest.mark.unit
@@ -405,8 +413,9 @@ class TestClosedLegs:
         assert not hasattr(_ClosedLegs(()), member)
 
 
-class _SpyAnalyzer:
+class _SpyAnalyzer(PortfolioAnalyzer):
     def __init__(self) -> None:
+        super().__init__()
         self.calls: list[tuple] = []
 
     def calculate_statistics(self, account, positions) -> None:

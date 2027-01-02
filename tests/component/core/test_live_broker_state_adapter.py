@@ -235,19 +235,16 @@ class TestAgainstTheRealAdapter:
             {"con_id": 111, "symbol": "ODD", "sec_type": "STK", "error_type": "ValueError"}
         ]
 
-    async def test_a_flat_account_is_a_success_although_get_positions_says_none(self):
-        """AC #3, against the real conflation: the same ``None`` the adapter
-        returns for a timeout, the reader turns into a successful flat state.
+    async def test_a_flat_account_is_a_success(self):
+        """AC #3. Up to 1.221 the adapter answered ``None`` for an empty account and
+        for a timeout alike (F1); 1.231 answers ``[]`` for the first. The reader
+        still watches the request itself, which also says *why* a read failed.
         """
         stack = _stack()
         _push_account_summary(stack.exec_client)
         stack.socket.script = _positions()
 
-        assert await stack.ib.get_positions(ACCOUNT) is None, (
-            "F1 CANARY: get_positions no longer returns None for an empty account. If "
-            "the adapter now tells empty from failed itself, the future observation in "
-            "live_broker_state._read_positions may be replaceable by its return value"
-        )
+        assert await stack.ib.get_positions(ACCOUNT) == []
         state = await read_broker_state(stack.node, timeout_seconds=15)
 
         assert state.positions == ()
@@ -368,7 +365,7 @@ class TestAdapterCanaries:
         assert request is not None, f"get_positions no longer registers {OPEN_POSITIONS_REQUEST!r}"
         assert isinstance(request.future, asyncio.Future)
         request.future.set_result([])
-        assert await task is None
+        assert await task == []
 
     def test_a_position_row_still_has_the_fields_the_reader_reads(self):
         assert IBPosition._fields == ("account_id", "contract", "quantity", "avg_cost")
@@ -392,8 +389,9 @@ class TestAdapterCanaries:
 
     async def test_the_summary_keeps_cash_per_currency_and_nautilus_balance_is_not_cash(self):
         """F5: the reader reads ``TotalCashValue`` from ``_account_summary``
-        because Nautilus's own balance is net liquidation — here replaced by
-        the adapter's literal 400000 — never cash. Fails by name if fixed.
+        because Nautilus's own balance is net liquidation, never cash. (Up to
+        1.220 the adapter replaced it with a literal 400000 under this much
+        margin.)
         """
         stack = _stack()
         generated: list[dict] = []
@@ -405,9 +403,9 @@ class TestAdapterCanaries:
         assert stack.exec_client._account_summary[""] == {"AccountType": "INDIVIDUAL"}
         [account_state] = generated
         [balance] = account_state["balances"]
-        assert balance.total.as_decimal() == Decimal("400000.00"), (
-            "F5 CANARY: the adapter no longer invents a 400000 total. Its balance is still "
-            "net liquidation, not cash — keep reading TotalCashValue"
+        assert balance.total.as_decimal() == Decimal("100400.00"), (
+            "F5 CANARY: the adapter's balance is no longer net liquidation. If it is now "
+            "TotalCashValue the reader may use it; otherwise keep reading the summary"
         )
 
     async def test_an_unknown_contract_raises_from_get_instrument(self):

@@ -2,7 +2,7 @@
 name = "trading-ntrader"
 version = "0.1.0"
 description = "Add your description here"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.16.5",
     "asyncpg>=0.30.0",
@@ -14,9 +14,9 @@ dependencies = [
     "jinja2>=3.1.6",
     "mcp>=2.3.0",
     "msgspec>=0.19.0,<1.0.0",
-    "nautilus-trader[ib]>=1.190.0,<1.222",
+    "nautilus-trader[ib]>=1.231.0,<1.232",
     "numpy>=2.3.3",
-    "pandas>=2.3.2",
+    "pandas>=2.3.3,<3",
     "psycopg2-binary>=2.9.10",
     "pydantic>=2.11.9",
     "pydantic-settings>=2.10.1",
@@ -70,7 +70,7 @@ markers = [
 ]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.13"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false

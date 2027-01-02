@@ -170,7 +170,7 @@ def test_sma_strategy_initialization():
 
 ### Test Job Features
 
-- **Matrix Testing**: Python 3.11 and 3.12
+- **Python**: 3.13
 - **Dependency Caching**: Faster builds with UV cache
 - **Test Discovery Verification**: Ensures all tests found
 - **Coverage Enforcement**: 70% minimum required

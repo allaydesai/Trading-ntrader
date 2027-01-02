@@ -14,8 +14,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
-from nautilus_trader.analysis.analyzer import PortfolioAnalyzer
-from nautilus_trader.analysis.statistics.profit_factor import ProfitFactor
+from nautilus_trader.analysis import PortfolioAnalyzer, ProfitFactor
 from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.objects import Money
 
@@ -40,6 +39,7 @@ def _leg(pnl: str, realized_return: float, *, ts_closed: int):
         realized_return=realized_return,
         is_closed=True,
         is_open=False,
+        ts_last=ts_closed,
         ts_closed=ts_closed,
     )
 

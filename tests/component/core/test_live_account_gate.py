@@ -29,6 +29,7 @@ from src.core.live_account_gate import (
     gateway_reported_accounts,
     verify_connected_account,
 )
+from src.core.live_connection_probe import ib_client_cache_key
 from src.core.live_gate import GateFlags, GateMode, GateRefusalReason
 from src.core.live_node_builder import GateRefusedError
 
@@ -186,9 +187,15 @@ def _settings(
 def _register_gateway(accounts: set[str], *, explode: bool = False, **key) -> _FakeIBClient:
     """Seed the adapter cache under the key Story 1.3's builder configures."""
     client = _FakeIBClient(accounts, explode=explode)
-    IB_CLIENTS[
-        (key.get("host", HOST), key.get("port", PORT), key.get("client_id", LIVE_CLIENT_ID))
-    ] = client
+    # `model_copy` skips validation: a key may name another client's id on purpose.
+    settings = _settings().model_copy(
+        update={
+            "ibkr_host": key.get("host", HOST),
+            "ibkr_port": key.get("port", PORT),
+            "ibkr_live_client_id": key.get("client_id", LIVE_CLIENT_ID),
+        }
+    )
+    IB_CLIENTS[ib_client_cache_key(settings)] = client
     return client
 
 

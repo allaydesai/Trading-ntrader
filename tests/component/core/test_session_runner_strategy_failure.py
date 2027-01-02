@@ -42,6 +42,7 @@ from nautilus_trader.test_kit.providers import TestInstrumentProvider
 from structlog.testing import capture_logs
 
 from src.config import IBKRSettings
+from src.core.live_connection_probe import ib_client_cache_key
 from src.core.live_gate import GateDecision, GateMode
 from src.core.live_session_node import materialise_strategy
 from src.core.live_session_runner import LiveSessionRunner
@@ -232,7 +233,7 @@ def registered_accounts(monkeypatch):
     """Put an account-naming client in the adapter's process-global cache."""
 
     def _register(settings: IBKRSettings, accounts=(PAPER_ACCOUNT,)):
-        key = (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id)
+        key = ib_client_cache_key(settings)
         monkeypatch.setitem(IB_CLIENTS, key, TestIBAccountsClient(accounts))
 
     return _register

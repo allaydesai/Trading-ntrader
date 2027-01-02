@@ -42,7 +42,7 @@ LIVE_MODULE_GLOBS = ("src/core/live_*.py", "src/cli/commands/live*.py")
 #: backend ship *inside* this distribution, which is why no adapter dependency
 #: had to be added. If the installed version moves, that reasoning needs
 #: rechecking rather than silently inheriting.
-EXPECTED_NAUTILUS_VERSION = "1.220.0"
+EXPECTED_NAUTILUS_VERSION = "1.231.0"
 
 
 @pytest.fixture(autouse=True)
@@ -218,7 +218,8 @@ class TestNoDependencyWasAdded:
         simplification of ``_allowed_distributions`` cannot quietly turn this
         into either a false failure or a blanket "anything installed passes".
         """
-        assert packages_distributions().get("ibapi") == ["nautilus-ibapi"]
+        (supplier,) = packages_distributions()["ibapi"]
+        assert supplier.replace("_", "-") == "nautilus-ibapi"
         assert "nautilus-ibapi" not in _declared_distributions()
         assert "nautilus-ibapi" in _allowed_distributions()
         assert _declared_requirements()["nautilus-trader"] == {"ib"}

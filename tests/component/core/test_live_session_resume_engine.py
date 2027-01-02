@@ -7,10 +7,10 @@ below enforces it).
 
 Story 4.2's framework canaries pin what Nautilus does under its own defaults:
 the adapter's fabricated per-position ``FILLED`` order is imported as
-``EXTERNAL`` and every mid-position restart leaves ``S / EXTERNAL /
-INTERNAL-DIFF`` on the instrument; a later restart after a shrink aborts the
-process. The first two classes are the twins under what a session actually runs
-with (D-A): neither happens.
+``EXTERNAL`` and every mid-position restart trades a phantom round trip (up to
+1.221 it stayed open, and a later restart after a shrink aborted the process).
+The first two classes are the twins under what a session actually runs with
+(D-A): neither happens.
 
 The rest is the chained proof (AC #1–#3): **process A** — a real strategy,
 real risk and execution engines, a real ``DataEngine`` serving history — enters
@@ -176,12 +176,12 @@ class TestTheSessionImportsTheBrokerOnce:
         self, session_harness
     ):
         """Lost cache, manual trade: the position pass imports it as
-        ``INTERNAL-DIFF`` — once, priced from the broker's average (F3)."""
+        ``EXTERNAL`` — once, priced from the broker's average (F3)."""
         h = session_harness({NVDA.id: (10, 101.25)})
 
         assert h.native() is True
 
-        assert h.open_positions() == {"INTERNAL-DIFF": Decimal("10")}
+        assert h.open_positions() == {"EXTERNAL": Decimal("10")}
         (position,) = h.cache.positions_open()
         assert Decimal(str(position.avg_px_open)) == Decimal("101.25")
 
@@ -190,7 +190,7 @@ class TestABrokerHoldingThatCoversTheStrategyAtStartup:
     """Story 4.5, PO ruling 2026-09-28 (review Decision 2: A — startup only), on
     a real engine under the session's config: the strategy restarts holding +10
     and IBKR holds more on the same side (a share bought by hand). The
-    framework imports the excess once as ``INTERNAL-DIFF``; the phase passes and
+    framework imports the excess once as ``EXTERNAL``; the phase passes and
     leaves the excess to D-C. Every other disagreement still refuses."""
 
     def test_the_covered_excess_passes_and_is_left_for_the_resume_check(self, session_harness):
@@ -200,7 +200,7 @@ class TestABrokerHoldingThatCoversTheStrategyAtStartup:
         assert h.native() is True
         result = h.reconcile(_state((NVDA.id, "15", "100")))
 
-        assert h.open_positions() == {str(STRATEGY): Decimal("10"), "INTERNAL-DIFF": Decimal("5")}
+        assert h.open_positions() == {str(STRATEGY): Decimal("10"), "EXTERNAL": Decimal("5")}
         assert result.synthetic_positions == 1
 
     @pytest.mark.parametrize(

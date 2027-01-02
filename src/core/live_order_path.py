@@ -25,7 +25,7 @@ a clean reconciliation has re-established state (NFR10).
 
 **``OrderTriggered`` is deliberately not dispatched** (Story 4.3, D-J; the
 Story 3.3 code-review item). It is **unreachable through the IB adapter** at
-nautilus-trader 1.220.0: the adapter's ``MAP_ORDER_STATUS`` maps no IB status
+nautilus-trader 1.231.0: the adapter's ``MAP_ORDER_STATUS`` maps no IB status
 to ``TRIGGERED``, and reconciliation emits ``OrderTriggered`` only for a
 ``TRIGGERED`` report or a cancelled/expired one with ``ts_triggered > 0``,
 which the adapter's report parser never sets. A canary

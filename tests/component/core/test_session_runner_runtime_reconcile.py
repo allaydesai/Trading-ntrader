@@ -32,6 +32,7 @@ from src.core.live_broker_state import (
 )
 from src.core.live_check import classify_failure, failure_message
 from src.core.live_connection_monitor import ConnectionMonitor, ConnectionState, ConnectionStatus
+from src.core.live_connection_probe import ib_client_cache_key
 from src.core.live_order_path import install_order_path
 from src.core.live_runtime_reconcile import (
     ACTION_SESSION_STOPPED,
@@ -82,7 +83,7 @@ def registered_accounts(monkeypatch):
     the adapter's process-global cache, so ``gate:account`` runs for real."""
 
     def _register(settings, accounts=(PAPER_ACCOUNT,)):
-        key = (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id)
+        key = ib_client_cache_key(settings)
         monkeypatch.setitem(IB_CLIENTS, key, TestIBAccountsClient(accounts))
 
     return _register

@@ -3,7 +3,7 @@
 ## Project Overview
 
 - **Type:** Monolith (backend + web UI + CLI)
-- **Language:** Python 3.11+
+- **Language:** Python 3.13+
 - **Architecture:** Layered monolith (FastAPI + Nautilus Trader + SQLAlchemy)
 - **Entry Points:** CLI (`src/cli/main.py`), Web (`src/api/web.py`)
 

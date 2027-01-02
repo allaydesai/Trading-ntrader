@@ -1,16 +1,4 @@
 # Makefile
-# glibc >= 2.41 (e.g. Ubuntu 26.04) refuses to load nautilus_trader's compiled extensions
-# ("cannot enable executable stack as shared object requires: Invalid argument") unless the
-# loader is told to allow it. glibc reads GLIBC_TUNABLES once, at process start, so it is
-# exported here for every recipe below (uv, pytest, uvicorn and anything they spawn).
-# Linux only: macOS has no glibc, and older glibc ignores a tunable it does not know.
-# An execstack value already set in your shell wins; other GLIBC_TUNABLES entries are kept.
-ifeq ($(shell uname -s),Linux)
-ifeq ($(findstring glibc.rtld.execstack,$(GLIBC_TUNABLES)),)
-export GLIBC_TUNABLES := $(if $(GLIBC_TUNABLES),$(GLIBC_TUNABLES):)glibc.rtld.execstack=2
-endif
-endif
-
 .PHONY: help web dev build-css test-unit test-component test-integration test-e2e test-all test-coverage clean format lint typecheck install-hooks uninstall-hooks
 
 help:

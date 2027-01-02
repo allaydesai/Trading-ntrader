@@ -2,9 +2,9 @@
 
 Written 2026-09-01 to clear the ``SHORT 23 NVDA.NASDAQ`` position that the
 crashed P7 run left behind: the order filled at the broker, but the fill killed
-the ``ExecEngine`` before anything downstream heard about it (the defect
-:mod:`src.core.live_exec_avg_px` works around), so the position existed with no
-session owning it.
+the ``ExecEngine`` before anything downstream heard about it (a serializer defect
+in nautilus 1.220, fixed in 1.221), so the position existed with no session owning
+it.
 
 **This is the only tool in the repository that submits an order on purpose.**
 Everything else that can trade does so as a side effect of a strategy's own

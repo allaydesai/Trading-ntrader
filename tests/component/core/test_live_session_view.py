@@ -1374,8 +1374,8 @@ class TestTheAccountTimeIsTheAdapters:
     account is stored under, and the reported ``AccountState`` the push emits."""
 
     def test_the_factory_names_the_account_after_the_client_key(self):
-        """The session's account is ``AccountId(f"{name or IB_VENUE.value}-…")``
-        (``factories.py:304``); the node builder's only exec-client key is ``IB``
+        """The session's account is ``AccountId(f"{name or IB_VENUE.value}-…")``;
+        the node builder's only exec-client key is ``IB``
         (pinned in ``test_live_node_builder.py``), which is ``IB_EXEC_CLIENT_ID``."""
         import inspect
 
@@ -1387,7 +1387,10 @@ class TestTheAccountTimeIsTheAdapters:
         from src.core.live_broker_state import IB_EXEC_CLIENT_ID
 
         source = inspect.getsource(InteractiveBrokersLiveExecClientFactory.create)
-        assert 'AccountId(f"{name or IB_VENUE.value}-{ib_account}")' in source, (
+        assert (
+            "account_issuer = name or IB_VENUE.value\n" in source
+            and 'AccountId(f"{account_issuer}-{ib_account}")' in source
+        ), (
             "CANARY: the IB factory no longer names the account after its client key, "
             "so `live reconcile` would look for the session's account under the wrong id"
         )

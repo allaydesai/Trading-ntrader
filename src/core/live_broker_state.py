@@ -10,8 +10,9 @@ compares or resolves anything.
 **Why neither Nautilus API is used** (measured against 1.220.0, Story 4.1's
 F1-F6):
 
-- **Positions.** The adapter's ``get_positions`` returns ``None`` for a timeout,
-  a lost connection *and* an account with zero positions;
+- **Positions.** Up to nautilus 1.221 the adapter's ``get_positions`` returned
+  ``None`` for a timeout, a lost connection *and* an account with zero positions
+  (since 1.231 a flat account is ``[]``, but the return value still hides *why* it failed);
   ``generate_position_status_reports`` turns all three into ``[]``; and
   ``reconcile_execution_state`` counts a client whose mass status raised as
   reconciled. Nothing in the framework can tell "flat" from "failed". This
@@ -19,12 +20,12 @@ F1-F6):
   the verdict from the adapter's own request **future**, read-only: a list —
   even ``[]`` — is IBKR's ``positionEnd``; a ``ConnectionError`` is a lost
   socket; a cancelled future means some awaiter's ``wait_for`` gave up on it —
-  normally the adapter's own 30 s timeout, but any cancelled awaiter does the
+  normally the adapter's own request timeout, but any cancelled awaiter does the
   same — so IBKR's answer never arrived; a future still pending at our deadline
   is a request IBKR never answered.
-- **Cash.** Nautilus's ``AccountState`` ``total`` is ``NetLiquidation`` — and,
-  when maintenance margin exceeds half of it, the adapter substitutes a literal
-  ``400000`` (``# TODO: Bug``). IBKR's cash is the ``TotalCashValue`` tag, which
+- **Cash.** Nautilus's ``AccountState`` ``total`` is ``NetLiquidation``, not cash.
+  (Up to 1.220 the adapter even substituted a literal ``400000`` when maintenance
+  margin exceeded half of it; 1.221 fixed that.) IBKR's cash is the ``TotalCashValue`` tag, which
   the exec client keeps, per currency, in its in-memory ``_account_summary``.
   The ``accountSummary:<acct>`` general-cache key holds the same data but is
   Redis-persisted, so across a restart it serves the previous process's values.
@@ -42,7 +43,7 @@ bounds the whole read (NFR5), enforced with ``asyncio.wait`` — never
 ``wait_for``: cancelling ``get_positions`` would cancel the ``OpenPositions``
 future that Nautilus's own reconciliation may be awaiting too. What the reader
 started is left to finish on its own when it gives up: an unanswered request
-ends on the adapter's 30 s timeout, and a slow resolution may still load an
+ends on the adapter's request timeout, and a slow resolution may still load an
 instrument into the provider afterwards — both exactly what Nautilus's own
 callers leave behind.
 

@@ -15,9 +15,9 @@ import asyncio
 from typing import TYPE_CHECKING
 
 import structlog
-from nautilus_trader.adapters.interactive_brokers.factories import IB_CLIENTS
 
 from src.config import IBKRSettings
+from src.core.live_connection_probe import cached_ib_client
 from src.core.live_gate import (
     GateDecision,
     GateFlags,
@@ -66,22 +66,20 @@ def gateway_reported_accounts(settings: IBKRSettings) -> frozenset[str]:
     is the gateway's own statement of what it manages — the ground truth AR14
     asks for.
 
-    Reached through ``factories.IB_CLIENTS``, the adapter's module-level cache
-    keyed on ``(host, port, client_id)``
-    (``adapters/interactive_brokers/factories.py:112-124``) — exactly the three
-    values ``live_node_builder`` passes as ``ibg_host``/``ibg_port``/
-    ``ibg_client_id``. Deliberately **not** ``get_cached_ib_client(...)``, which
-    creates *and starts* a client when the key is absent, and deliberately not
-    ``node.cache.accounts()``, whose ``AccountId``s are built from the configured
-    ``account_id`` (``execution.py:172``) and so echo configuration back rather
-    than reporting evidence.
+    Reached through ``cached_ib_client``, a lookup in the adapter's module-level
+    cache for the client ``live_node_builder`` configures. Deliberately **not**
+    ``get_cached_ib_client(...)``, which creates *and starts* a client when the
+    key is absent, and deliberately not ``node.cache.accounts()``, whose
+    ``AccountId``s are built from the configured ``account_id``
+    (``execution.py:172``) and so echo configuration back rather than reporting
+    evidence.
 
     Returns:
         The reported identifiers, or an empty set when no client is registered
         for this connection. An empty set is a refusal upstream, so a renamed or
         re-keyed adapter cache fails closed rather than raising.
     """
-    client = IB_CLIENTS.get((settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id))
+    client = cached_ib_client(settings)
     if client is None:
         return frozenset()
     # A *raising* `accounts()` — a renamed method (AttributeError), an adapter

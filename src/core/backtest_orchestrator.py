@@ -24,7 +24,7 @@ from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.trading.strategy import Strategy
 
 from src.config import get_settings
-from src.core.backtest_venue import cost_snapshot, setup_backtest_venues
+from src.core.backtest_venue import cost_snapshot, new_backtest_engine, setup_backtest_venues
 from src.core.baselines.adapter import baseline_for_run, status_only
 from src.core.fee_models import IBKRCommissionModel
 from src.core.fill_model import make_fill_model
@@ -462,7 +462,7 @@ class BacktestOrchestrator:
         # Create fill + commission models (shared construction — see helpers)
         fill_model = make_fill_model(request.fill_seed, kind=request.fill_model)
 
-        self.engine = BacktestEngine(config=config)
+        self.engine = new_backtest_engine(config)
         bind_fill_model(fill_model, self.engine, bars)
 
         # Determine venue from instrument or bars
@@ -506,7 +506,7 @@ class BacktestOrchestrator:
             logging=logging_config,
         )
         fill_model = make_fill_model(request.fill_seed, kind=request.fill_model)
-        engine = BacktestEngine(config=config)
+        engine = new_backtest_engine(config)
         bind_fill_model(fill_model, engine, [bar for bars, _ in instruments_data for bar in bars])
 
         by_venue: dict[Venue, list[Instrument]] = {}

@@ -154,6 +154,12 @@ def test_help_shows_usage_and_examples(stubs: Path) -> None:
     assert "--format firstrate --asset-class etf --catalog firstrate-etf" in result.stdout
 
 
+def test_glibc_tunables_set_by_the_caller_reach_the_unit(stubs: Path) -> None:
+    cmd = dry_run(stubs, "--", *IMPORT_ARGS, env={"GLIBC_TUNABLES": "glibc.malloc.arena_max=2"})
+
+    assert "--setenv=GLIBC_TUNABLES=glibc.malloc.arena_max=2" in cmd
+
+
 def test_dry_run_prints_the_default_command_without_running_it(stubs: Path) -> None:
     cmd = dry_run(stubs, "--", *IMPORT_ARGS)
 
@@ -161,7 +167,7 @@ def test_dry_run_prints_the_default_command_without_running_it(stubs: Path) -> N
     assert "--property=MemoryMax=2G" in cmd
     assert "--property=MemorySwapMax=0" in cmd
     assert f"--working-directory={REPO_ROOT}" in cmd
-    assert any(a.startswith("--setenv=GLIBC_TUNABLES=") and "execstack=2" in a for a in cmd)
+    assert not any("GLIBC_TUNABLES" in a for a in cmd)
     assert "--wait" in cmd and "--collect" in cmd
     assert "--expand-environment=no" in cmd  # a literal `$` in an argument stays literal
     tail = cmd[cmd.index(str(stubs / "uv")) :]

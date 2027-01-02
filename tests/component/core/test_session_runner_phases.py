@@ -51,6 +51,7 @@ from src.core.live_broker_state import (
 from src.core.live_cache import RedisUnreachableError
 from src.core.live_check import BrokerUnreachableError, InvalidCheckWindowError, classify_failure
 from src.core.live_connection_monitor import ConnectionMonitor, ConnectionState, ConnectionStatus
+from src.core.live_connection_probe import ib_client_cache_key
 from src.core.live_gate import GateDecision, GateMode, GateRefusalReason, build_refusal
 from src.core.live_market_data import LiveMarketDataError
 from src.core.live_node_builder import GateRefusedError, LiveNodeConfigError
@@ -255,7 +256,7 @@ def registered_accounts(monkeypatch):
     """Put an account-naming client in the adapter's process-global cache."""
 
     def _register(settings: IBKRSettings, accounts=(PAPER_ACCOUNT,)):
-        key = (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id)
+        key = ib_client_cache_key(settings)
         monkeypatch.setitem(IB_CLIENTS, key, TestIBAccountsClient(accounts))
 
     return _register
@@ -1670,10 +1671,10 @@ class TestImportPurity:
         # of in the first place, but the same hand-maintained-list discipline
         # applies: add on creation, not on next discovery.
         "src.core.live_order_path",
-        # 2026-09-01. Imported by `live_node_builder` and executed during
-        # `node.build()`. Same discipline: added on creation, not on next
-        # discovery.
-        "src.core.live_exec_avg_px",
+        # Nautilus 1.231 upgrade. Imported by `live_node_builder` and executed
+        # during `node.build()`. Added in the creating commit.
+        "src.core.ib_contract_lookup",
+        "src.core.ib_client_id",
         # Story 3.5. Subscribed in `_phase_subscribe` beside the order path,
         # and — the reason it matters for THIS list specifically — it takes a
         # `sink` callable rather than a `src.services`/`src.db` import, so it
@@ -1723,8 +1724,16 @@ class TestImportPurity:
         # (AR38). Added in the creating commit.
         "src.core.live_stranded_orders",
         # Story 4.3. Imported by `live_node_builder` and executed during
-        # `node.build()`, beside `live_exec_avg_px`. Added in the creating commit.
+        # `node.build()`, beside `ib_contract_lookup`. Added in the creating commit.
         "src.core.live_exec_position_reports",
+        # Nautilus 1.221 upgrade. Imported by `live_node_builder` and executed
+        # during `node.build()`, beside the two above. Added in the creating commit.
+        "src.core.live_exec_fill_reports",
+        "src.core.live_exec_unresolved_holdings",
+        # Nautilus 1.231 upgrade. Same importer, same moment. Added in the creating commit.
+        "src.core.live_exec_order_reuse",
+        "src.core.live_exec_parent_order_id",
+        "src.core.live_exec_venue_order_id",
         # Story 4.5. Imported by the runner (`node:connect` and `trading`): it
         # reads the cache and the reconciliation proof in domain values — no
         # `src.db`/`src.services` import (AR38). Added in the creating commit.

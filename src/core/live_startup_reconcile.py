@@ -14,9 +14,9 @@ strategy may start beside once the cache is proven (Story 4.5,
 **The framework imports the broker once, not twice** (Story 4.5, D-A). The
 session's engine runs with ``filter_unclaimed_external_orders=True``, enforced
 below with the other broker-ward settings: the IB adapter's fabricated
-per-position ``FILLED`` order is dropped rather than imported as ``EXTERNAL``,
+per-position ``FILLED`` order is dropped rather than imported,
 so a restart holding a position leaves only the strategy's own position, and a
-holding the cache cannot attribute arrives once, as ``INTERNAL-DIFF``.
+holding the cache cannot attribute arrives once, as ``EXTERNAL``.
 
 **Why the phase verifies rather than runs reconciliation** (decision D-A).
 ``NautilusKernel.start_async`` reconciles *inside* ``node:connect`` —
@@ -29,20 +29,21 @@ module runs after ``gate:account``, before any strategy exists, and every
 failure it raises is logged ``phase=reconcile status=failed``.
 
 **Why the framework's "reconciled" is not trusted** (measured against 1.220.0,
-Story 4.2 Task 1). The pass is net-only and blind to an instrument the broker is
-flat in: its sweep of cached positions filters by the IB client's venue
-(``INTERACTIVE_BROKERS``) while positions carry the exchange (``NASDAQ``), and
-the IB adapter's position report ignores its instrument filter and skips zero
-quantities — so the ``p7-fill-0901`` phantom (``LONG 22 NVDA`` cached, the
-broker flat) is never touched and the pass still reports success. Hence
+Story 4.2 Task 1; re-measured against 1.231.0). The pass is net-only and blind to
+an instrument the broker sends no row for: it takes "no report" as "no
+difference" — so the ``p7-fill-0901`` phantom (``LONG 22 NVDA`` cached, the
+broker flat) is never touched and the pass still reports success. When IB does
+send a row with quantity zero, it is reported ``FLAT`` (since 1.221) and the pass
+adds ``EXTERNAL -22`` beside the strategy's ``+22``: the net is
+right, the strategy still is not, and the start is refused either way. Hence
 :func:`reconcile_at_startup` compares against ``read_broker_state``.
 
 **Why a strategy's contradicted position is refused, not corrected** (decision
 D-D, ruled by the PO 2026-09-27). Every correction the framework makes is a fill
-attributed to a synthetic owner (``EXTERNAL`` / ``INTERNAL-DIFF``); under
+attributed to a synthetic owner (``EXTERNAL``); under
 NETTING that fill lands in the synthetic owner's position and **never** the
 strategy's (measured: a flat report against a strategy's ``+22`` leaves the
-``+22`` and adds ``INTERNAL-DIFF −22``). A strategy started on that cache still
+``+22`` and adds ``EXTERNAL −22``). A strategy started on that cache still
 believes its ``+22``, and the built-in ``sma_crossover`` would ``close_position``
 it on its next opposite signal — a real order against a flat account (NFR14).
 So a strategy whose own position the broker does not **cover** — it holds
@@ -63,7 +64,7 @@ recorder never persists (Story 3.6 D-D).
 2026-09-28, startup only). When the broker holds everything the strategies own
 on the same side *and more* (+10 owned, IBKR +15 — a share bought by hand, or
 a forward split), the strategies' position is real and the excess belongs to
-no strategy: this phase lets the framework's ``INTERNAL-DIFF`` carry the excess
+no strategy: this phase lets the framework's ``EXTERNAL`` carry the excess
 (or corrects the net into it, as above) and leaves it to the per-strategy
 resume check (``live_session_resume``), which refuses only the strategies on
 that instrument. Since Story 4.7's coverage rule this exemption decides
@@ -86,7 +87,7 @@ the possibly coarser ``size_increment`` (code review R2) — and its remainder
 named once (``reconcile.inexpressible_remainder``) — never rounded, since
 ``make_qty`` rounds half-even and would read ``23.5`` as ``24``. Nautilus's own
 pass imports a whole extra share for that half
-(``INTERNAL-DIFF +1``, measured 2026-10-07), which this phase corrects down like
+(``EXTERNAL +1``, measured 2026-10-07), which this phase corrects down like
 any other net disagreement. Every record that *reports* the broker keeps its
 exact read; ``live reconcile`` stays exact (FR36).
 
@@ -184,7 +185,7 @@ SCOPE_STARTUP = "startup"
 #: reports are not filtered out. Compared by identity — ``1`` is not ``True``.
 #: Story 4.5 (D-A) added ``filter_unclaimed_external_orders``: it is what keeps
 #: the broker's view from being imported *twice* — once as the IB adapter's
-#: fabricated ``EXTERNAL`` order, once as the ``INTERNAL-DIFF`` that undoes it —
+#: fabricated order, once as the correction that undoes it —
 #: beside a strategy's own restored position (``live_node_builder``'s comment).
 BROKER_WARD_SETTINGS: tuple[tuple[str, bool], ...] = (
     ("reconciliation", True),
@@ -576,7 +577,7 @@ def _to_act_on(rows: Sequence[PositionDiscrepancy]) -> tuple[PositionDiscrepancy
     A row whose net already matches the broker and whose broker holding
     covers the strategies' own on the same side is settled here: the
     strategies' position is real, and the excess — imported by the framework
-    as ``INTERNAL-DIFF`` — belongs to no strategy, which the per-strategy
+    as ``EXTERNAL`` — belongs to no strategy, which the per-strategy
     resume check refuses in ``trading`` (``live_session_resume``). Startup
     only: the running session's cycle still stops on the same row.
     """

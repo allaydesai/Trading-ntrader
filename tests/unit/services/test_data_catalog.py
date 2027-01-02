@@ -36,7 +36,7 @@ class TestQueryBarsBarTypeFiltering:
     @pytest.fixture
     def data_catalog_service(self, mock_catalog, tmp_path):
         """Create DataCatalogService with mocked catalog."""
-        with patch("src.services.data_catalog.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_catalog.BarCatalog", return_value=mock_catalog):
             service = DataCatalogService(catalog_path=tmp_path)
             service.catalog = mock_catalog
             return service
@@ -231,7 +231,7 @@ class TestQueryBarsBarTypeFiltering:
 class TestDataCatalogServiceInit:
     """Test suite for DataCatalogService initialization."""
 
-    @patch("src.services.data_catalog.ParquetDataCatalog")
+    @patch("src.services.data_catalog.BarCatalog")
     @patch.object(DataCatalogService, "_rebuild_availability_cache")
     def test_init_uses_default_catalog_path(self, mock_rebuild, mock_catalog_class):
         """Init uses default catalog path when none provided."""
@@ -251,7 +251,7 @@ class TestDataCatalogServiceInit:
         assert call_args in ("./data/catalog", "data/catalog")  # Accept both normalized forms
         mock_rebuild.assert_called_once()
 
-    @patch("src.services.data_catalog.ParquetDataCatalog")
+    @patch("src.services.data_catalog.BarCatalog")
     @patch.object(DataCatalogService, "_rebuild_availability_cache")
     def test_init_uses_env_variable_catalog_path(self, mock_rebuild, mock_catalog_class):
         """Init uses NAUTILUS_PATH environment variable when set."""
@@ -268,7 +268,7 @@ class TestDataCatalogServiceInit:
         assert service.catalog_path == Path(env_path)
         mock_catalog_class.assert_called_once_with(env_path)
 
-    @patch("src.services.data_catalog.ParquetDataCatalog")
+    @patch("src.services.data_catalog.BarCatalog")
     @patch.object(DataCatalogService, "_rebuild_availability_cache")
     def test_init_uses_explicit_catalog_path(self, mock_rebuild, mock_catalog_class):
         """Init uses explicit catalog path parameter."""
@@ -284,7 +284,7 @@ class TestDataCatalogServiceInit:
         assert service.catalog_path == Path(explicit_path)
         mock_catalog_class.assert_called_once_with(explicit_path)
 
-    @patch("src.services.data_catalog.ParquetDataCatalog")
+    @patch("src.services.data_catalog.BarCatalog")
     @patch.object(DataCatalogService, "_rebuild_availability_cache")
     def test_init_stores_provided_ibkr_client(self, mock_rebuild, mock_catalog_class):
         """Init stores provided IBKR client."""
@@ -304,7 +304,7 @@ class TestDataCatalogServiceInit:
 class TestIBKRClientProperty:
     """Test suite for ibkr_client lazy initialization property."""
 
-    @patch("src.services.data_catalog.ParquetDataCatalog")
+    @patch("src.services.data_catalog.BarCatalog")
     @patch("src.services.data_catalog.IBKRHistoricalClient")
     @patch.object(DataCatalogService, "_rebuild_availability_cache")
     def test_ibkr_client_lazy_initializes_with_env_vars(
@@ -332,7 +332,7 @@ class TestIBKRClientProperty:
         assert client is mock_ibkr_client
         mock_ibkr_class.assert_called_once_with(host="192.168.1.100", port=4002, client_id=42)
 
-    @patch("src.services.data_catalog.ParquetDataCatalog")
+    @patch("src.services.data_catalog.BarCatalog")
     @patch("src.services.data_catalog.IBKRHistoricalClient")
     @patch.object(DataCatalogService, "_rebuild_availability_cache")
     def test_ibkr_client_uses_defaults_when_no_env_vars(
@@ -354,7 +354,7 @@ class TestIBKRClientProperty:
         assert client is mock_ibkr_client
         mock_ibkr_class.assert_called_once_with(host="127.0.0.1", port=7497, client_id=1)
 
-    @patch("src.services.data_catalog.ParquetDataCatalog")
+    @patch("src.services.data_catalog.BarCatalog")
     @patch.object(DataCatalogService, "_rebuild_availability_cache")
     def test_ibkr_client_returns_provided_client_without_lazy_init(
         self, mock_rebuild, mock_catalog_class
@@ -384,7 +384,7 @@ class TestGetAvailability:
     @pytest.fixture
     def data_catalog_service(self, mock_catalog, tmp_path):
         """Create DataCatalogService with mocked catalog."""
-        with patch("src.services.data_catalog.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_catalog.BarCatalog", return_value=mock_catalog):
             service = DataCatalogService(catalog_path=tmp_path)
             service.catalog = mock_catalog
             return service
@@ -429,7 +429,7 @@ class TestLoadInstrument:
     @pytest.fixture
     def data_catalog_service(self, mock_catalog, tmp_path):
         """Create DataCatalogService with mocked catalog."""
-        with patch("src.services.data_catalog.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_catalog.BarCatalog", return_value=mock_catalog):
             service = DataCatalogService(catalog_path=tmp_path)
             service.catalog = mock_catalog
             return service
@@ -485,7 +485,7 @@ class TestWriteBars:
     @pytest.fixture
     def data_catalog_service(self, mock_catalog, tmp_path):
         """Create DataCatalogService with mocked catalog."""
-        with patch("src.services.data_catalog.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_catalog.BarCatalog", return_value=mock_catalog):
             service = DataCatalogService(catalog_path=tmp_path)
             service.catalog = mock_catalog
             return service
@@ -546,7 +546,7 @@ class TestIsIBKRAvailable:
     @pytest.fixture
     def data_catalog_service(self, mock_catalog, tmp_path):
         """Create DataCatalogService with mocked catalog."""
-        with patch("src.services.data_catalog.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_catalog.BarCatalog", return_value=mock_catalog):
             service = DataCatalogService(catalog_path=tmp_path)
             service.catalog = mock_catalog
             return service
@@ -623,7 +623,7 @@ class TestScanCatalog:
     @pytest.fixture
     def data_catalog_service(self, mock_catalog, tmp_path):
         """Create DataCatalogService with mocked catalog."""
-        with patch("src.services.data_catalog.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_catalog.BarCatalog", return_value=mock_catalog):
             service = DataCatalogService(catalog_path=tmp_path)
             service.catalog = mock_catalog
             return service
@@ -698,7 +698,7 @@ class TestDetectGaps:
     @pytest.fixture
     def data_catalog_service(self, mock_catalog, tmp_path):
         """Create DataCatalogService with mocked catalog."""
-        with patch("src.services.data_catalog.ParquetDataCatalog", return_value=mock_catalog):
+        with patch("src.services.data_catalog.BarCatalog", return_value=mock_catalog):
             service = DataCatalogService(catalog_path=tmp_path)
             service.catalog = mock_catalog
             return service

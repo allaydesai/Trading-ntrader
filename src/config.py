@@ -312,7 +312,7 @@ class RedisSettings(BaseSettings):
     def validate_database_index_is_reachable(self) -> "RedisSettings":
         """Refuse a database index Nautilus cannot be told about.
 
-        ``nautilus_trader.config.DatabaseConfig`` at 1.220.0 exposes only
+        ``nautilus_trader.config.DatabaseConfig`` at 1.231.0 exposes only
         ``type, host, port, username, password, ssl, timeout`` — there is no
         database-index field, and the config is msgpack-encoded straight into
         the Rust ``RedisCacheDatabase``, so there is no side channel either.
@@ -325,7 +325,7 @@ class RedisSettings(BaseSettings):
         """
         if self.redis_db != 0:
             raise ValueError(
-                f"redis_db is {self.redis_db}, but nautilus-trader 1.220.0 cannot be told which "
+                f"redis_db is {self.redis_db}, but nautilus-trader 1.231.0 cannot be told which "
                 "Redis database to use: DatabaseConfig has no database-index field, so the value "
                 "would be silently ignored rather than isolating anything. Sessions are already "
                 "isolated from each other by the trader_id key namespace. Set REDIS_DB=0, or use "

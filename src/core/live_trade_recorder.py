@@ -96,9 +96,10 @@ logged.
 
 **D-D — a reconciliation-owned position is not persisted.** A
 ``PositionClosed`` whose ``str(event.strategy_id)`` is ``"EXTERNAL"`` or
-``"INTERNAL-DIFF"`` (measured, Task 1.1: reconciliation's own stamp,
-``live/execution_engine.py:1709-1721``) is aggregated and logged exactly as
-any other, then skipped loudly instead of reaching the sink. ``trades`` has a
+``"INTERNAL-DIFF"`` (reconciliation's own stamps; since nautilus 1.231 only the
+first, but a position cached before the upgrade still carries the second) is
+aggregated and logged exactly as any other, then skipped loudly instead of
+reaching the sink. ``trades`` has a
 ``strategy_id`` column since MCP phase 5b, but no reader filters on it, so a
 persisted row would still silently join the strategy's own comparison sample.
 
@@ -141,10 +142,9 @@ PERSIST_SKIPPED_EVENT = "trade.persist_skipped"
 #: where it would head-of-line-block every later trade for the session.
 PERSIST_DROPPED_EVENT = "trade.persist_dropped"
 
-#: Reconciliation's own strategy_id stamps (D-D, measured Task 1.1):
-#: `live/execution_engine.py:1709-1721`. A string-comparison filter, not a
-#: reconciliation policy — Story 4.2 owns what reconciliation does with a
-#: disagreement and can flip this with a one-line change.
+#: Reconciliation's own strategy_id stamps (D-D, measured Task 1.1). A
+#: string-comparison filter, not a reconciliation policy — Story 4.2 owns what
+#: reconciliation does with a disagreement and can flip this with a one-line change.
 RECONCILIATION_STRATEGY_IDS = frozenset({"EXTERNAL", "INTERNAL-DIFF"})
 
 #: Every **lifecycle** record this module emits — a membership-pinned tuple

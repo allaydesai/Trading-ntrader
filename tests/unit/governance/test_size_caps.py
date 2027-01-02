@@ -147,7 +147,8 @@ SIZE_BASELINE: dict[str, int] = {
     "src/core/live_connection_monitor.py::ConnectionMonitor": 134,
     # Story 4.3, 128 -> 129: `open_check_interval_secs` passed explicitly as off (PO ruling 1A).
     # Story 4.5, 129 -> 130: `filter_unclaimed_external_orders` passed explicitly as on (D-A).
-    "src/core/live_node_builder.py::build_trading_node_config": 130,
+    # nautilus 1.231, 122 -> 118: shorter comments inside its config calls.
+    "src/core/live_node_builder.py::build_trading_node_config": 118,
     "src/core/live_order_path.py::OrderEventObserver": 165,
     # Story 4.4, 400 -> 414: warm-up wiring (arm in `_phase_warmup`, instrument
     # + settle per strategy, the stop/reclaim predicate the wait reads); the
@@ -172,7 +173,8 @@ SIZE_BASELINE: dict[str, int] = {
     "src/core/live_session_steady_state.py::SessionSteadyState": 120,
     "src/core/live_strategy_guard.py::StrategyGuard": 121,
     "src/core/live_trade_recorder.py::TradeRecorder": 164,
-    "src/core/metrics.py::PerformanceCalculator": 128,
+    # nautilus 1.231, 126 -> 125: the kept statistics come from `kept_statistics`.
+    "src/core/metrics.py::PerformanceCalculator": 125,
     "src/core/metrics.py::PerformanceCalculator.calculate_metrics_from_data": 55,
     # MCP phase 1 review, 154 -> 145 and 85 -> 81 (shrank): risk metrics and the equity
     # curve moved to module functions when they became mark-to-market.
@@ -222,7 +224,8 @@ SIZE_BASELINE: dict[str, int] = {
     "src/services/firstrate/import_service.py::ImportService": 299,
     "src/services/firstrate/import_service.py::ImportService.import_directory": 59,
     "src/services/firstrate/venue_restamp_plan.py::build_restamp_plan": 71,
-    "src/services/ibkr_client.py::IBKRHistoricalClient": 122,
+    # nautilus 1.231, 122 -> 121: what a new client needs moved to `_adopt`.
+    "src/services/ibkr_client.py::IBKRHistoricalClient": 121,
     "src/services/metadata/fmp_client.py::FMPClient": 101,
     "src/services/portfolio.py::PortfolioService": 143,
     "src/services/reports/csv_exporter.py::CSVExporter": 218,

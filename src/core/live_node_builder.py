@@ -30,7 +30,7 @@ from collections.abc import Sequence
 from typing import ClassVar
 
 import structlog
-from nautilus_trader.adapters.interactive_brokers.common import IB
+from nautilus_trader.adapters.interactive_brokers.common import IB, IB_VENUE
 from nautilus_trader.adapters.interactive_brokers.config import (
     InteractiveBrokersDataClientConfig,
     InteractiveBrokersExecClientConfig,
@@ -58,11 +58,23 @@ from nautilus_trader.model.data import BarType
 
 from src.config import IBKRSettings
 from src.core.exit_outcome import LiveCheckOutcome
+from src.core.ib_client_id import install_fixed_client_id
+from src.core.ib_contract_lookup import install_contract_lookup_deadline
 from src.core.live_bar_observer import LiveBarObserverConfig
-from src.core.live_bar_resubscribe import install_bar_resubscribe_fix
+from src.core.live_bar_resubscribe import install_bar_resubscribe_watch
 from src.core.live_cache import check_redis_reachable
-from src.core.live_exec_avg_px import install_avg_px_serialization_fix
+from src.core.live_exec_fill_reports import (
+    install_fill_report_suppression,
+    install_order_fill_price,
+)
+from src.core.live_exec_order_reuse import install_no_order_reuse
+from src.core.live_exec_parent_order_id import install_parent_order_id
 from src.core.live_exec_position_reports import install_position_report_suppression
+from src.core.live_exec_unresolved_holdings import install_unresolved_holding_tolerance
+from src.core.live_exec_venue_order_id import (
+    install_execution_order_number,
+    install_fill_order_id,
+)
 from src.core.live_gate import GateFlags, GateRefusal, evaluate_gate, mask_account
 from src.core.live_market_data import (
     LiveMarketDataError,
@@ -140,7 +152,7 @@ ENGINE_GRACEFUL_SHUTDOWN_ON_EXCEPTION = True
 # fresh strategy decision. These four fields were previously left to
 # `LiveExecEngineConfig`'s own defaults by omission (nothing in this
 # repository named, tested, or would go red if a future edit disabled them);
-# the values below are today's Nautilus 1.220.0 defaults
+# the values below are today's Nautilus 1.231.0 defaults
 # (`live/config.py:166-187`), passed explicitly for the same
 # "today's-defaults-deliberately" reason the `NODE_TIMEOUT_*` block is:
 # `tests/component/core/test_live_node_builder.py` pins both halves — that we
@@ -172,29 +184,35 @@ EXEC_ENGINE_RECONCILIATION = True
 EXEC_ENGINE_INFLIGHT_CHECK_INTERVAL_MS = 2_000
 EXEC_ENGINE_INFLIGHT_CHECK_THRESHOLD_MS = 5_000
 EXEC_ENGINE_INFLIGHT_CHECK_RETRIES = 5
+# New in 1.221: the sweep's first pass waits this long after startup reconciliation
+# (1.220 started it with the engine). The wheel's default, passed for the reason above.
+EXEC_ENGINE_RECONCILIATION_STARTUP_DELAY_SECS = 10.0
 EXEC_ENGINE_OPEN_CHECK_INTERVAL_SECS: float | None = None
+# New in 1.231: the engine can also compare positions with the broker on a timer. It
+# stays OFF, the wheel's default, passed for the reason above: Story 4.3's verified
+# position cycle owns runtime alignment, and two correctors would race.
+EXEC_ENGINE_POSITION_CHECK_INTERVAL_SECS: float | None = None
 
 # Story 4.5 (D-A): a deliberate departure from Nautilus's default (`False`).
 # The IB adapter FABRICATES one `FILLED` order report per broker position,
 # keyed `client_order_id = instrument id` (`execution.py:374-433`). The cache
 # never knows that order, so under the default the framework imports it as
-# `EXTERNAL` — and its position pass then adds `INTERNAL-DIFF` to undo the
-# double count. Every restart holding a position therefore left the strategy
-# beside `EXTERNAL +N / INTERNAL-DIFF −N` (measured, Story 4.2 Task 1.4A), which
-# both built-in strategies acted on; and a later restart after the position
-# shrank aborted the process on a Rust panic inside the framework's own pass
-# (1.4S). With the filter on, `_generate_order` returns `None` for an unclaimed
-# `EXTERNAL` order (`live/execution_engine.py:1723-1728`), the position pass
-# alone aligns net (as `INTERNAL-DIFF`, which is never filtered), and a restart
-# leaves exactly the strategy's own position. Accepted trade-off: the switch is
-# an engine setting, so it holds for the session's whole life, not only at
-# startup — an order the cache never knew is not imported at startup, nor later
-# when the adapter reports one it cannot match (an order another API client
-# placed; a manual TWS order carries no `orderRef` and never reaches the engine
-# at all, `execution.py:909-912`). Its fills still reach the cache as a net
-# correction, through the startup pass and Story 4.3's runtime cycle. A
-# strategy's own working orders come back from Redis by `client_order_id` and
-# are untouched (AR25). Enforced on the running engine by the `reconcile` phase
+# `EXTERNAL` — and its position pass then undoes the double count. Every restart
+# holding a position therefore trades a phantom `EXTERNAL` round trip. Up to 1.221
+# the undoing had another owner (`INTERNAL-DIFF`), so both halves stayed open
+# (measured, Story 4.2 Task 1.4A) and both built-in strategies acted on them; and a
+# later restart after the position shrank aborted the process (1.4S). With the
+# filter on, `_generate_order` returns `None` for an unclaimed order tagged `VENUE`,
+# the position pass alone aligns net (as `EXTERNAL` tagged `RECONCILIATION`, which
+# is never filtered), and a restart leaves exactly the strategy's own position.
+# Accepted trade-off: the switch is an engine setting, so it holds for the
+# session's whole life, not only at startup — an order the cache never knew is
+# not imported at startup, nor later when the adapter reports one it cannot match
+# (an order another API client placed; a manual TWS order carries no `orderRef` and
+# never reaches the engine at all, `execution.py:909-912`). Its fills still reach the
+# cache as a net correction, through the startup pass and Story 4.3's runtime cycle. A
+# strategy's own working orders come back from Redis by `client_order_id` and are
+# untouched (AR25). Enforced on the running engine by the `reconcile` phase
 # (`live_startup_reconcile.BROKER_WARD_SETTINGS`).
 EXEC_ENGINE_FILTER_UNCLAIMED_EXTERNAL_ORDERS = True
 
@@ -286,6 +304,21 @@ def _validate_timeouts(settings: IBKRSettings) -> None:
                 f"Cannot build an IBKR client: {name} is {value}, which asyncio "
                 "treats as 'expire immediately'. Set a positive number of seconds."
             )
+
+
+def _exec_engine_config() -> LiveExecEngineConfig:
+    """The live execution engine's settings; each constant above says why it is passed."""
+    return LiveExecEngineConfig(
+        graceful_shutdown_on_exception=ENGINE_GRACEFUL_SHUTDOWN_ON_EXCEPTION,
+        reconciliation=EXEC_ENGINE_RECONCILIATION,
+        inflight_check_interval_ms=EXEC_ENGINE_INFLIGHT_CHECK_INTERVAL_MS,
+        inflight_check_threshold_ms=EXEC_ENGINE_INFLIGHT_CHECK_THRESHOLD_MS,
+        inflight_check_retries=EXEC_ENGINE_INFLIGHT_CHECK_RETRIES,
+        reconciliation_startup_delay_secs=EXEC_ENGINE_RECONCILIATION_STARTUP_DELAY_SECS,
+        open_check_interval_secs=EXEC_ENGINE_OPEN_CHECK_INTERVAL_SECS,
+        position_check_interval_secs=EXEC_ENGINE_POSITION_CHECK_INTERVAL_SECS,
+        filter_unclaimed_external_orders=EXEC_ENGINE_FILTER_UNCLAIMED_EXTERNAL_ORDERS,
+    )
 
 
 def build_trading_node_config(
@@ -388,8 +421,9 @@ def build_trading_node_config(
     trading_settings = settings.model_copy(update={"ibkr_read_only": False})
 
     # Both clients deliberately share one id. `get_cached_ib_client` is keyed on
-    # (host, port, client_id) (adapters/interactive_brokers/factories.py:114), so
-    # they share ONE socket rather than colliding on a second API connection.
+    # (host, port, client_id) (adapters/interactive_brokers/factories.py), so they
+    # share ONE socket rather than colliding on a second API connection. The first
+    # one built decides its request timeout, so both pass the same value.
     # This is not the collision FR5 forbids — that concerns the historical data
     # client on `ibkr_client_id`, a different socket entirely.
     data_client_config = InteractiveBrokersDataClientConfig(
@@ -397,7 +431,7 @@ def build_trading_node_config(
         ibg_port=trading_settings.ibkr_port,
         ibg_client_id=trading_settings.ibkr_live_client_id,
         connection_timeout=trading_settings.ibkr_connection_timeout,
-        request_timeout=trading_settings.ibkr_request_timeout,
+        request_timeout_secs=trading_settings.ibkr_request_timeout,
         # Both passed explicitly even though the adapter's own defaults happen to
         # agree today. A data-integrity property that depends on a third-party
         # default is one upgrade away from changing silently, and these two are
@@ -417,6 +451,7 @@ def build_trading_node_config(
         ibg_port=trading_settings.ibkr_port,
         ibg_client_id=trading_settings.ibkr_live_client_id,
         connection_timeout=trading_settings.ibkr_connection_timeout,
+        request_timeout_secs=trading_settings.ibkr_request_timeout,
         account_id=account,
         # The execution client has its OWN instrument provider, and an order
         # cannot be translated without it: `_transform_order_to_ib_order`
@@ -437,25 +472,20 @@ def build_trading_node_config(
         instrument_provider=InteractiveBrokersInstrumentProviderConfig(
             load_ids=frozenset(instrument_ids_for(resolved_bar_types)),
         ),
-        # Without this the session cannot place an order at all. Nautilus makes
-        # a client the engine's default only when its config asks
-        # (`live/node_builder.py:252-254`); the engine's own fallback — adopt
-        # the first client registered — fires only for a client constructed
-        # with `venue=None` (`execution/engine.pyx:421-429`), and the IB
-        # execution client is constructed with `venue=IB_VENUE`
-        # (`adapters/interactive_brokers/execution.py:157`). So by default it is
-        # filed under `_routing_map[INTERACTIVE_BROKERS]` alone, while every
-        # instrument this codebase trades carries the *exchange* as its venue —
-        # `AAPL.NASDAQ`, `NVDA.NASDAQ`. `ExecutionEngine.execute` resolves
-        # `_routing_map.get(NASDAQ, default)` (`engine.pyx:966`), finds nothing
-        # and drops the order.
+        # An order is routed by its instrument's venue, and every instrument here
+        # carries the *exchange* (`AAPL.NASDAQ`), never IBKR, so it reaches this
+        # client only because it is the engine's default. Up to nautilus 1.221 the
+        # client was filed under `INTERACTIVE_BROKERS` alone and was the default
+        # only when its config asked; 1.231 builds it with `venue=None`, which the
+        # engine adopts as its default by itself. Asking stays explicit, so that no
+        # session's orders rest on a third-party fallback.
         #
         # MEASURED live 2026-08-28: a real `sma_crossover` signal produced a
         # real MarketOrder and the engine logged "Cannot execute command: no
         # execution client configured for NASDAQ". No session had ever traded,
         # for the whole of Epics 1 and 2. The data client is why that went
-        # unnoticed: it *is* constructed `venue=None` (`data.py:115`), so bars
-        # route by that same fallback. Market data arriving proves nothing
+        # unnoticed: it was already constructed `venue=None`, so bars routed by
+        # that same fallback. Market data arriving proves nothing
         # about orders leaving.
         routing=RoutingConfig(default=True),
     )
@@ -486,15 +516,7 @@ def build_trading_node_config(
         data_engine=LiveDataEngineConfig(
             graceful_shutdown_on_exception=ENGINE_GRACEFUL_SHUTDOWN_ON_EXCEPTION
         ),
-        exec_engine=LiveExecEngineConfig(
-            graceful_shutdown_on_exception=ENGINE_GRACEFUL_SHUTDOWN_ON_EXCEPTION,
-            reconciliation=EXEC_ENGINE_RECONCILIATION,
-            inflight_check_interval_ms=EXEC_ENGINE_INFLIGHT_CHECK_INTERVAL_MS,
-            inflight_check_threshold_ms=EXEC_ENGINE_INFLIGHT_CHECK_THRESHOLD_MS,
-            inflight_check_retries=EXEC_ENGINE_INFLIGHT_CHECK_RETRIES,
-            open_check_interval_secs=EXEC_ENGINE_OPEN_CHECK_INTERVAL_SECS,
-            filter_unclaimed_external_orders=EXEC_ENGINE_FILTER_UNCLAIMED_EXTERNAL_ORDERS,
-        ),
+        exec_engine=_exec_engine_config(),
         risk_engine=LiveRiskEngineConfig(
             graceful_shutdown_on_exception=ENGINE_GRACEFUL_SHUTDOWN_ON_EXCEPTION
         ),
@@ -644,12 +666,16 @@ def build_trading_node(
     # Strictly before TradingNode(...), because that constructor is the thing
     # that hangs: NautilusKernel builds a CacheDatabaseAdapter eagerly whenever
     # cache.database is set (kernel.py:300-312), and that adapter blocks forever
-    # against an unreachable Redis — DatabaseConfig(timeout=) does not bound it.
+    # against an unreachable Redis — DatabaseConfig(connection_timeout=) does not bound it.
     # After the gate, so a refused connection still reports as a gate refusal.
     if cache is not None and cache.database is not None:
         check_redis_reachable(cache.database.host, cache.database.port)
 
     node = TradingNode(config=config, loop=loop)
+    install_no_order_reuse(node.kernel.exec_engine)
+    # Nautilus 1.231: a fill named by IBKR's permanent order id is dropped when its
+    # order was accepted before that id existed.
+    install_fill_order_id(node.kernel.exec_engine, node.cache)
 
     # When a BacktestEngine already claimed the C logging subsystem in this
     # process, NautilusKernel returns None here rather than a second guard
@@ -665,49 +691,48 @@ def build_trading_node(
 
 
 class InteractiveBrokersLiveExecClientFactory(_StockIBExecClientFactory):
-    """The stock IB exec factory, with one upstream defect patched out.
-
-    Measured live 2026-09-01: the adapter puts a raw ``Price`` into the fill
-    event's ``info`` dict, which the Redis cache database cannot serialize, and
-    the resulting raise happens *before* the fill is published — so the order
-    fills at the broker and nothing downstream ever hears about it. The whole
-    diagnosis, and the conditions under which this wrapper can be deleted, are
-    in :mod:`src.core.live_exec_avg_px`.
+    """The stock IB exec factory, plus what this project needs of the client it builds.
 
     Wrapping the factory is the narrowest seam available: Nautilus builds the
-    client here (``live/node_builder.py:249``) and nothing else touches it
-    between construction and the first fill.
+    client here (``live/node_builder.py``) and nothing else touches it between
+    construction and the first event. Each install below says what it changes.
 
-    **The class name is load-bearing and must not be "improved".** Nautilus
-    decides whether to call ``cache.set_specific_venue(Venue("INTERACTIVE_BROKERS"))``
-    by comparing ``factory.__name__`` against the literal string
-    ``"InteractiveBrokersLiveExecClientFactory"`` (``live/node_builder.py:265-268``,
-    under its own comment "Temporary handling for setting specific 'venue' for
-    portfolio"). Without that call, ``Cache.account_for_venue`` resolves the
-    *instrument's* venue — ``NASDAQ`` — instead of the account's issuer
-    (``cache.pyx:3704-3705``), finds no account, and ``Portfolio.initialize_positions``
-    breaks with ``initialized = False`` (``portfolio.pyx:347-353``). That is a
-    **one-shot** call, so the flag can never flip later, and
-    ``kernel.start_async`` then returns fail-quiet at ``kernel.py:1024`` — the
-    line immediately before ``self._trader.start()``. The session connects,
-    both engines report healthy, and the trader never starts.
-
-    Measured, not theorised: naming this class ``_AvgPxSafeExecClientFactory``
-    made four consecutive live sessions fail with ``the session did not start
-    within 120s`` on 2026-09-01, and no automated test noticed, because no test
-    tier builds a real ``TradingNode`` *and* inspects the portfolio.
-    ``test_live_exec_avg_px.py`` now pins both the name and Nautilus's branch.
+    **The account lookup.** IBKR is one account behind many venues, so
+    ``Cache.account_for_venue(NASDAQ)`` finds nothing unless the cache is told
+    which venue the account lives under. Every strategy sizes through that lookup
+    (``portfolio.account(instrument.id.venue)``). Nautilus made the call itself up to
+    1.221, keyed on this class's name; 1.231 dropped it, so it is made here. The
+    method is deprecated in favour of ``set_account_id_for_venue``, which wants every
+    venue by name and is emptied whenever the cache reloads its accounts.
     """
 
     @staticmethod
     def create(**kwargs):  # type: ignore[override]
         client = _StockIBExecClientFactory.create(**kwargs)
-        install_avg_px_serialization_fix(client)
+        kwargs["cache"].set_specific_venue(IB_VENUE)
         # Story 4.3, D-B (PO ruling 1A): the adapter's own position-update
         # reports are off; runtime positions are `live_runtime_reconcile`'s.
         install_position_report_suppression(client)
-        # Story 5.9, D-A: on the IB client data and exec share, so the bar
-        # resubscribe works after a reconnect. Runs inside `node.build()`,
+        # Nautilus 1.221: its new startup fill reports replay the day's trades
+        # as live fills, so they stay off, as they were in 1.220.
+        install_fill_report_suppression(client)
+        # Nautilus 1.231: the fill the engine then infers needs the price IBKR reports.
+        install_order_fill_price(client)
+        # Nautilus 1.231: repeated "client id in use" answers would move the session to
+        # a neighbouring id, which cannot manage its orders.
+        install_fixed_client_id(client._client)
+        # Nautilus 1.231: after a restart a moved stop would be sent without its entry,
+        # the link that cancels it when the other exit fills.
+        install_parent_order_id(client._client, kwargs["cache"])
+        # Nautilus 1.231: the order number behind each fill, for `install_fill_order_id`.
+        install_execution_order_number(client)
+        # Nautilus 1.231: an unknown contract is "not found" in seconds again.
+        install_contract_lookup_deadline(client._client)
+        # Nautilus 1.221: one holding IBKR cannot describe fails its whole
+        # startup pass, so such a row is skipped there and judged by ours.
+        install_unresolved_holding_tolerance(client)
+        # Story 5.9, D-A: on the IB client data and exec share, so a bar feed
+        # lost on reconnect stops the session. Runs inside `node.build()`,
         # before any strategy's `subscribe_bars`.
-        install_bar_resubscribe_fix(client._client)
+        install_bar_resubscribe_watch(client._client)
         return client

@@ -1,19 +1,185 @@
 """Performance calculation service using Nautilus Trader analytics framework."""
 
-from collections.abc import Iterable
+import copy
+import math
+from collections.abc import Iterable, Mapping
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-from nautilus_trader.analysis.analyzer import PortfolioAnalyzer
-from nautilus_trader.analysis.statistic import PortfolioStatistic
-from nautilus_trader.analysis.statistics.profit_factor import ProfitFactor
-from nautilus_trader.analysis.statistics.returns_avg_loss import ReturnsAverageLoss
-from nautilus_trader.analysis.statistics.returns_avg_win import ReturnsAverageWin
-from nautilus_trader.analysis.statistics.returns_volatility import ReturnsVolatility
-from nautilus_trader.analysis.statistics.sharpe_ratio import SharpeRatio
-from nautilus_trader.analysis.statistics.sortino_ratio import SortinoRatio
+from nautilus_trader.analysis import (
+    PortfolioAnalyzer,
+    PortfolioStatistic,
+    ProfitFactor,
+    ReturnsAverageLoss,
+    ReturnsAverageWin,
+)
+from nautilus_trader.model.identifiers import PositionId
+from nautilus_trader.model.objects import Currency, Money
 from nautilus_trader.portfolio.portfolio import Portfolio
+
+
+class _CalendarDayStatistic(PortfolioStatistic):
+    """A risk statistic over calendar days, where a day nothing closed on returned 0.
+
+    This is the definition Nautilus itself used up to 1.220, and so the one every
+    stored run was measured with. Its 1.221 Rust port drops the empty days before
+    annualizing by 252, which multiplied the Sharpe ratio of a daily strategy with
+    60 trades in 15 years by ten. Each subclass takes the stock statistic's name,
+    so registering it replaces the stock one.
+    """
+
+    label: str
+
+    @property
+    def name(self) -> str:
+        return f"{self.label} (252 days)"
+
+    def calculate_from_returns(self, returns: pd.Series) -> float:
+        """The statistic, or NaN (as Nautilus reports it) when there are no returns."""
+        if returns is None or returns.dropna().empty:
+            return float("nan")
+        return float(self._from_daily(returns.dropna().resample("1D").sum()))
+
+    def _from_daily(self, daily: pd.Series) -> float:
+        raise NotImplementedError
+
+
+class CalendarDaySharpe(_CalendarDayStatistic):
+    """Annualized mean over standard deviation of the calendar-day returns."""
+
+    label = "Sharpe Ratio"
+
+    def _from_daily(self, daily: pd.Series) -> float:
+        mean, deviation = daily.mean(), daily.std(ddof=1)
+        # Equal returns leave a rounding error, not 0; see ``TradeRiskReturn``.
+        if deviation <= abs(mean) * 1e-6:
+            return float("nan")
+        return mean / deviation * np.sqrt(252)
+
+
+class CalendarDaySortino(_CalendarDayStatistic):
+    """Annualized mean over downside deviation of the calendar-day returns."""
+
+    label = "Sortino Ratio"
+
+    def _from_daily(self, daily: pd.Series) -> float:
+        downside = np.sqrt((daily[daily < 0] ** 2).sum() / len(daily))
+        return daily.mean() / downside * np.sqrt(252) if downside else float("nan")
+
+
+class CalendarDayVolatility(_CalendarDayStatistic):
+    """Annualized standard deviation of the calendar-day returns."""
+
+    label = "Returns Volatility"
+
+    def _from_daily(self, daily: pd.Series) -> float:
+        return daily.std() * np.sqrt(252)
+
+
+class TradeRiskReturn(PortfolioStatistic):
+    """Mean over standard deviation of the trades' returns, one observation per trade.
+
+    Nautilus' own up to 1.221. Later versions compound the trades that closed on one
+    day into a single observation first, so an intraday strategy's ratio would no
+    longer compare with its stored runs.
+    """
+
+    @property
+    def name(self) -> str:
+        return "Risk Return Ratio"
+
+    def calculate_from_returns(self, returns: pd.Series) -> float:
+        """The ratio, or NaN when there are too few returns or they never vary."""
+        observed = np.array([]) if returns is None else returns.dropna().to_numpy(dtype=float)
+        if observed.size < 2:
+            return float("nan")
+        mean, deviation = observed.mean(), observed.std(ddof=1)
+        # Not "deviation == 0": equal returns leave a rounding error. The bound also keeps
+        # the ratio within its database column, NUMERIC(15, 6).
+        if deviation <= abs(mean) * 1e-6:
+            return float("nan")
+        return float(mean / deviation)
+
+
+def kept_statistics() -> list[PortfolioStatistic]:
+    """The statistics whose stored definition nautilus has since changed.
+
+    Each takes the stock one's name, so registering it replaces the stock one.
+    """
+    return [
+        CalendarDaySharpe(),
+        CalendarDaySortino(),
+        CalendarDayVolatility(),
+        TradeRiskReturn(),
+        Expectancy(),
+    ]
+
+
+def register_kept_statistics(analyzer: Any) -> None:
+    """Replace the stock statistics an engine registered on ``analyzer``."""
+    for statistic in kept_statistics():
+        analyzer.register_statistic(statistic)
+
+
+def performance_stats_returns(analyzer: Any) -> dict[str, Any]:
+    """The analyzer's per-trade return statistics, with the risk ones over calendar days.
+
+    Read them here, not from ``analyzer.get_performance_stats_returns()``: a live
+    node's analyzer, or a fresh one, still has the stock statistics, and since nautilus
+    1.225 that method measures the account's daily returns whenever the account has a
+    history. Every stored run was measured on the trades' own returns.
+    """
+    register_kept_statistics(analyzer)
+    return analyzer.get_performance_stats_position_returns()
+
+
+def performance_stats_pnls(analyzer: Any, currency: Currency) -> dict[str, Any]:
+    """The analyzer's P&L statistics in ``currency``, with this project's expectancy."""
+    register_kept_statistics(analyzer)
+    return analyzer.get_performance_stats_pnls(currency=currency)
+
+
+def replace_trades(analyzer: Any, pnls: Mapping[PositionId, Money]) -> None:
+    """Make each of ``pnls`` its position's only realized P&L in that currency.
+
+    ``add_trade`` replaced by position id up to nautilus 1.221. It now appends, and the
+    portfolio also records every close itself (``record_trade``), converting a foreign
+    P&L at one rate and leaving out a commission in another currency. A recorded trade
+    wins over an added one, so both stores are cleared of the positions first.
+    """
+    stores = (
+        (analyzer._realized_pnls, analyzer._realized_pnl_timestamps),
+        (analyzer._recorded_realized_pnls, analyzer._recorded_realized_pnl_timestamps),
+    )
+    ids: dict[Any, list[str]] = {}
+    for position_id, pnl in pnls.items():
+        ids.setdefault(pnl.currency, []).append(position_id.value)
+    for currency, replaced in ids.items():
+        for store in (series for pair in stores for series in pair):
+            if currency not in store:
+                continue
+            kept = store[currency].drop(replaced, errors="ignore")
+            if kept.empty:
+                del store[currency]
+            else:
+                store[currency] = kept
+    for position_id, pnl in pnls.items():
+        analyzer.add_trade(position_id, pnl)
+
+
+def fresh_analyzer(source: PortfolioAnalyzer) -> PortfolioAnalyzer:
+    """An empty analyzer with ``source``'s registered statistics; never writes to ``source``.
+
+    Not ``copy.deepcopy``: since nautilus_trader 1.221 the stock statistics are Rust
+    objects, which cannot be pickled or copied. They hold no state, so sharing them is
+    safe; a Python statistic may hold some, so it is copied.
+    """
+    analyzer = type(source)()
+    for statistic in source._statistics.values():
+        is_python = isinstance(statistic, PortfolioStatistic)
+        analyzer.register_statistic(copy.deepcopy(statistic) if is_python else statistic)
+    return analyzer
 
 
 def net_profit_factor(
@@ -186,7 +352,10 @@ class WinRate(PortfolioStatistic):
 
 
 class Expectancy(PortfolioStatistic):
-    """Custom Expectancy statistic compatible with Nautilus framework."""
+    """The mean realized P&L of every trade, so trades times expectancy is the total.
+
+    Nautilus' own up to 1.221; later versions leave break-even trades out of the mean.
+    """
 
     def calculate_from_realized_pnls(self, realized_pnls: pd.Series) -> Optional[float]:
         """
@@ -201,7 +370,8 @@ class Expectancy(PortfolioStatistic):
         if realized_pnls is None or realized_pnls.empty:
             return 0.0
 
-        return float(realized_pnls.mean())
+        # Summed exactly, so the order the trades were recorded in moves no digit.
+        return math.fsum(realized_pnls) / len(realized_pnls)
 
 
 class PerformanceCalculator:
@@ -222,10 +392,7 @@ class PerformanceCalculator:
 
         # Built-in Nautilus statistics (work with returns)
         built_in_stats = [
-            SharpeRatio(),
-            SortinoRatio(),
             ProfitFactor(),
-            ReturnsVolatility(),
             ReturnsAverageWin(),
             ReturnsAverageLoss(),
         ]
@@ -234,7 +401,7 @@ class PerformanceCalculator:
             self.analyzer.register_statistic(stat)
 
         # Custom statistics (work with both returns and realized PnLs)
-        custom_stats = [MaxDrawdown(), CalmarRatio(), WinRate(), Expectancy()]
+        custom_stats = [MaxDrawdown(), CalmarRatio(), WinRate(), *kept_statistics()]
 
         for stat in custom_stats:
             self.analyzer.register_statistic(stat)
@@ -284,14 +451,13 @@ class PerformanceCalculator:
             calmar_calc = CalmarRatio()
             calmar_ratio = calmar_calc.calculate_from_returns(returns)
 
-            # Use Nautilus built-in statistics
-            sharpe_calc = SharpeRatio()
+            sharpe_calc = CalendarDaySharpe()
             sharpe_ratio = sharpe_calc.calculate_from_returns(returns)
 
-            sortino_calc = SortinoRatio()
+            sortino_calc = CalendarDaySortino()
             sortino_ratio = sortino_calc.calculate_from_returns(returns)
 
-            volatility_calc = ReturnsVolatility()
+            volatility_calc = CalendarDayVolatility()
             volatility = volatility_calc.calculate_from_returns(returns)
 
             metrics.update(

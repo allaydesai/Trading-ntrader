@@ -23,6 +23,7 @@ from src.core.live_check_driver import (
     run_live_check,
 )
 from src.core.live_check_node import current_event_loop
+from src.core.live_connection_probe import ib_client_cache_key
 from src.core.live_gate import GateDecision, GateFlags, GateMode, GateRefusalReason, build_refusal
 from src.core.live_market_data import LiveMarketDataError
 from src.core.live_node_builder import GateRefusedError, LiveNodeConfigError
@@ -112,7 +113,7 @@ def registered_accounts(monkeypatch):
     """
 
     def _register(settings: IBKRSettings, accounts=(PAPER_ACCOUNT,)):
-        key = (settings.ibkr_host, settings.ibkr_port, settings.ibkr_live_client_id)
+        key = ib_client_cache_key(settings)
         monkeypatch.setitem(IB_CLIENTS, key, TestIBAccountsClient(accounts))
 
     return _register

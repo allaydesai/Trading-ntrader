@@ -1325,7 +1325,7 @@ def _engine_fill(stack, side, qty, px, commission):
         strategy_id=order.strategy_id,
         instrument_id=AAPL_EQUITY.id,
         client_order_id=order.client_order_id,
-        venue_order_id=VenueOrderId(f"V-{order.client_order_id}"),
+        venue_order_id=order.venue_order_id,
         account_id=account.id,
         trade_id=TradeId(f"T-{next(_COUNTER)}"),
         position_id=None,

@@ -15,16 +15,23 @@ is measuring.
 import asyncio
 
 import pytest
+from nautilus_trader.adapters.interactive_brokers import factories as ib_factories
 from nautilus_trader.adapters.interactive_brokers.client.client import InteractiveBrokersClient
-from nautilus_trader.adapters.interactive_brokers.factories import IB_CLIENTS
+from nautilus_trader.adapters.interactive_brokers.factories import (
+    IB_CLIENTS,
+    get_cached_ib_client,
+)
 from nautilus_trader.cache.cache import Cache
 from nautilus_trader.common.component import LiveClock, MessageBus, is_logging_initialized
 from nautilus_trader.model.identifiers import TraderId
 
 from src.config import IBKRSettings
+from src.core.live_account_gate import gateway_reported_accounts
 from src.core.live_connection_monitor import ConnectionMonitor, ConnectionState, ConnectionStatus
-from src.core.live_connection_probe import read_ibkr_connection_status
+from src.core.live_connection_probe import ib_client_cache_key, read_ibkr_connection_status
+from src.core.live_node_builder import build_trading_node_config
 from tests.component.doubles import (
+    TestIBAccountsClient,
     TestIBConnection,
     TestIBConnectionWithoutFlags,
     TestIBConnectionWithPlainFlags,
@@ -97,7 +104,10 @@ def register_client(monkeypatch):
     """
 
     def _register(client, *, host: str = HOST, port: int = PORT, client_id: int = LIVE_CLIENT_ID):
-        monkeypatch.setitem(IB_CLIENTS, (host, port, client_id), client)
+        # `model_copy` skips validation: a key may name another client's id on purpose.
+        update = {"ibkr_host": host, "ibkr_port": port, "ibkr_live_client_id": client_id}
+        key = ib_client_cache_key(_settings().model_copy(update=update))
+        monkeypatch.setitem(IB_CLIENTS, key, client)
         return client
 
     return _register
@@ -243,6 +253,38 @@ class TestReaderReflectsTheAdapterFlags:
         assert "ready" in status.detail.lower()
 
     @pytest.mark.component
+    def test_a_client_on_another_id_reports_disconnected(self, register_client):
+        """It cannot manage the orders the configured id placed, so it must not trade."""
+        register_client(TestIBConnection(client_id=LIVE_CLIENT_ID + 1))
+
+        status = read_ibkr_connection_status(_settings())
+
+        assert status.connected is False
+        assert "client id" in status.detail
+
+    @pytest.mark.component
+    def test_a_client_whose_id_cannot_be_read_reports_disconnected(self, register_client):
+        """A renamed or hostile private attribute must withhold permission, not raise."""
+
+        class _Raising(TestIBConnection):
+            @property
+            def _client_id(self) -> int:
+                raise RuntimeError("attribute is not readable")
+
+            @_client_id.setter
+            def _client_id(self, value: int) -> None: ...
+
+        renamed = TestIBConnection()
+        del renamed._client_id
+        for client in (_Raising(), renamed):
+            register_client(client)
+
+            status = read_ibkr_connection_status(_settings())
+
+            assert status.connected is False
+            assert "client id" in status.detail
+
+    @pytest.mark.component
     def test_reader_does_not_mutate_the_client(self, register_client):
         client = register_client(TestIBConnection())
 
@@ -281,13 +323,71 @@ class TestReaderKeyingOnTheLiveClientId:
     @pytest.mark.component
     def test_the_reader_uses_the_configured_live_client_id(self, register_client):
         """Non-default values, so the test proves the wiring and not the default."""
-        register_client(TestIBConnection(), host="10.0.0.7", port=7497, client_id=20)
+        register_client(TestIBConnection(client_id=20), host="10.0.0.7", port=7497, client_id=20)
 
         status = read_ibkr_connection_status(
             _settings(host="10.0.0.7", port=7497, live_client_id=20, client_id=2)
         )
 
         assert status.connected is True
+
+
+class TestTheAdaptersOwnCacheKey:
+    """The readers find a client the *adapter* cached, not one this file placed.
+
+    Every other test seeds ``IB_CLIENTS`` through ``ib_client_cache_key``, so it
+    can only show the readers agree with that function. nautilus 1.221 added
+    ``fetch_all_open_orders`` to the key and 1.231 took it out again; with the wrong
+    shape both readers go blind and every session is refused at the account gate,
+    while those tests stay green. Here the key is whatever ``get_cached_ib_client`` stores for
+    the config the node is really built from.
+    """
+
+    @pytest.fixture
+    def cache_like_the_node_does(self, monkeypatch):
+        def _cache(client, settings: IBKRSettings, role: str):
+            monkeypatch.setattr(ib_factories, "InteractiveBrokersClient", lambda **_: client)
+            config = build_trading_node_config(settings, trader_id="PAPER-a1b2c3d4")
+            (client_config,) = getattr(config, role).values()
+            # The data factory passes no `fetch_all_open_orders`; the exec factory does.
+            extra = (
+                {"fetch_all_open_orders": client_config.fetch_all_open_orders}
+                if role == "exec_clients"
+                else {}
+            )
+            return get_cached_ib_client(
+                loop=None,
+                msgbus=None,
+                cache=None,
+                clock=None,
+                host=client_config.ibg_host,
+                port=client_config.ibg_port,
+                client_id=client_config.ibg_client_id,
+                **extra,
+            )
+
+        before = dict(IB_CLIENTS)
+        yield _cache
+        IB_CLIENTS.clear()
+        IB_CLIENTS.update(before)
+
+    @pytest.mark.component
+    @pytest.mark.parametrize("role", ["data_clients", "exec_clients"])
+    def test_the_connection_reader_finds_it(self, cache_like_the_node_does, role):
+        client = TestIBConnection(socket_connected=True, client_ready=True)
+        client.start = lambda: None
+        cache_like_the_node_does(client, _settings(), role)
+
+        assert read_ibkr_connection_status(_settings()).connected is True
+
+    @pytest.mark.component
+    @pytest.mark.parametrize("role", ["data_clients", "exec_clients"])
+    def test_the_account_gate_reader_finds_it(self, cache_like_the_node_does, role):
+        client = TestIBAccountsClient(("DU0000000",))
+        client.start = lambda: None
+        cache_like_the_node_does(client, _settings(), role)
+
+        assert gateway_reported_accounts(_settings()) == frozenset({"DU0000000"})
 
 
 class TestAdapterFlagCanary:
@@ -316,6 +416,7 @@ class TestAdapterFlagCanary:
         finally:
             loop.close()
 
+        assert client._client_id == client._configured_client_id == LIVE_CLIENT_ID
         assert hasattr(client, "_is_ib_connected"), (
             "InteractiveBrokersClient no longer exposes `_is_ib_connected` — "
             "read_ibkr_connection_status() reads it as the socket-liveness flag"

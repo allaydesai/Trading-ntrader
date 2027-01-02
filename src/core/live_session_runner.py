@@ -656,6 +656,7 @@ class LiveSessionRunner:
                 deadline_seconds=warmup_deadline_seconds(self._settings),
                 stop_requested=self._stopping,
                 on_poll=self._observe_connection_once,
+                guard=self._guard,
             )
 
     def _phase_subscribe(self) -> None:
@@ -832,10 +833,9 @@ class LiveSessionRunner:
             resume.refuse_unowned(strategy_spec)
             strategy = materialise_strategy(strategy_spec, self._spec)
             self._guard.wrap(strategy, spec_strategy_id=strategy_spec.strategy_id)
-            assert self._monitor is not None and self._warmup is not None
+            assert self._monitor is not None and self._warmup is not None and self._node is not None
             install_order_path(strategy, self._monitor, self._log)
             self._warmup.instrument(strategy, spec_strategy_id=strategy_spec.strategy_id)
-            assert self._node is not None
             self._node.trader.add_strategy(strategy)
             resume.note_resumed(strategy)
             self._node.trader.start_strategy(strategy.id)

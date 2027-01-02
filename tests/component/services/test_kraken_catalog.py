@@ -41,7 +41,7 @@ class TestDataCatalogServiceKrakenIds:
     @pytest.fixture
     def service(self, mock_catalog, tmp_path):
         with patch(
-            "src.services.data_catalog.ParquetDataCatalog",
+            "src.services.data_catalog.BarCatalog",
             return_value=mock_catalog,
         ):
             svc = DataCatalogService(catalog_path=tmp_path)
@@ -78,7 +78,7 @@ class TestDataCatalogServiceKrakenIds:
         mock_ibkr_client.fetch_bars = AsyncMock(return_value=([bar], mock_instrument))
 
         with patch(
-            "src.services.data_catalog.ParquetDataCatalog",
+            "src.services.data_catalog.BarCatalog",
             return_value=mock_catalog,
         ):
             svc = DataCatalogService(

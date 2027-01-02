@@ -250,8 +250,9 @@ Tests: `tests/component/core/test_fx_costs.py`, `tests/component/core/test_fx_st
 `tests/component/core/test_margin_gate_fx.py`, `tests/unit/test_position_sizing.py`,
 `tests/integration/core/test_fx_margin_engine.py` (forked).
 
-`pyproject.toml` pins `nautilus-trader<1.222`: 1.222 and later shrink USDJPY positions when FX
-commission is charged, which changes every USDJPY result here (the smoke below included).
+FX instruments are built as `SpotFxPair` (`src/services/fx/instrument_builder.py`), not Nautilus's
+`CurrencyPair`. Since 1.222 a `CurrencyPair` position shrinks by every commission charged in its base
+currency, so a USDJPY position would never close exactly. IBKR bills spot FX to the account instead.
 
 ### What a fill costs (commission verified; spread UNVERIFIED)
 

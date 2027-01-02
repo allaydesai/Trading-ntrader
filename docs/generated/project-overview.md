@@ -18,7 +18,7 @@ Production-grade algorithmic trading backtesting system. Execute, analyze, and c
 
 | Layer | Technology |
 |-------|-----------|
-| Language | Python 3.11+ |
+| Language | Python 3.13+ |
 | Trading Engine | Nautilus Trader (C/Rust extensions) |
 | Web | FastAPI + Jinja2 + HTMX |
 | Charts | TradingView Lightweight Charts v5.0.0 |

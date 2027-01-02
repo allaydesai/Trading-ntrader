@@ -12,7 +12,7 @@ drains :meth:`StrategyGuard.drain_pending` on its tick, through that object's
 own executor), or what the operator is shown (``src/cli/commands/live.py``).
 
 **Why a wrapper, and not a ``try`` in the runner.** Measured against the
-installed ``nautilus-trader 1.220.0``: an exception raised in ``Strategy.on_bar``
+installed ``nautilus-trader 1.220.0`` (same on 1.231.0): an exception raised in ``Strategy.on_bar``
 is *re-raised* by ``Actor.handle_bar`` (``common/actor.pyx:3743-3748``), unwinds
 through ``MessageBus.publish_c`` — which has no ``try`` around
 ``sub.handler(msg)`` (``common/component.pyx:2754-2757``) — into
@@ -62,12 +62,11 @@ proof against real ``Strategy`` objects.
 Known, accepted limits:
 
 1. Only ``handle_bar`` and ``handle_event`` are wrapped. The unwrapped surface
-   is wider than timers (review fix, 2026-08-23): ``handle_bars`` and
-   ``handle_historical_data`` (the ``request_bars`` response path, which
-   ``sma_momentum`` already drives at warm-up), ``handle_quote_tick``,
+   is wider than timers (review fix, 2026-08-23): ``handle_quote_tick``,
    ``handle_trade_tick`` and ``handle_data`` all dispatch outside this
    boundary — a custom-submodule strategy overriding one of those and raising
-   gets AC #6's whole-node graceful shutdown, not containment. A ``LiveClock``
+   gets AC #6's whole-node graceful shutdown, not containment. (Warm-up history
+   is inside it since nautilus 1.231, which sends it through ``handle_bar``.) A ``LiveClock``
    timer callback that raises is contained by Nautilus itself but **invisibly**
    (measured: swallowed at the pyo3 boundary, exit 0, nothing printed); no repo
    strategy uses timers today. Widening ``GUARDED_HANDLERS`` is in

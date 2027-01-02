@@ -16,7 +16,8 @@ from typing import Dict, List
 import structlog
 from dotenv import load_dotenv
 from nautilus_trader.model.data import Bar
-from nautilus_trader.persistence.catalog import ParquetDataCatalog
+
+from src.services.bar_catalog import BarCatalog
 
 # Load environment variables from .env file
 load_dotenv()
@@ -74,7 +75,7 @@ class DataCatalogService:
             catalog_path = os.environ.get("NAUTILUS_PATH", "./data/catalog")
 
         self.catalog_path = Path(catalog_path)
-        self.catalog = ParquetDataCatalog(str(self.catalog_path))
+        self.catalog = BarCatalog(str(self.catalog_path))
 
         # Reason: In-memory cache for fast availability checks
         self.availability_cache: Dict[str, CatalogAvailability] = {}
