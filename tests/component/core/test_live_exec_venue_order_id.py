@@ -21,7 +21,9 @@ from nautilus_trader.adapters.interactive_brokers.execution import (
 from nautilus_trader.adapters.interactive_brokers.factories import (
     InteractiveBrokersLiveExecClientFactory as StockFactory,
 )
-from nautilus_trader.model.enums import OrderSide
+from nautilus_trader.core.uuid import UUID4
+from nautilus_trader.execution.reports import OrderStatusReport
+from nautilus_trader.model.enums import OrderSide, OrderStatus
 from nautilus_trader.model.events import OrderFilled
 from nautilus_trader.model.identifiers import ClientOrderId, VenueOrderId, new_generic_spread_id
 from nautilus_trader.model.instruments import OptionSpread
@@ -34,6 +36,7 @@ from structlog.testing import capture_logs
 
 from src.core import live_node_builder
 from src.core.live_exec_venue_order_id import (
+    CORRECTION_ATTRIBUTES,
     FILL_REFUSED_EVENT,
     PROCESS_ATTRIBUTE,
     UnplacedFillError,
@@ -625,16 +628,103 @@ class TestNothingIsCorrectedWhileAFillIsInDoubt:
             live.harness.native()
             assert list(live.harness.open_positions().values()) == [Decimal(22)]
 
-    def test_a_fill_without_a_permanent_id_follows_one_that_had_it(self, session):
-        """Our number from our client, and no permanent id to contradict the first."""
+    @pytest.mark.parametrize("positions", [True, False])
+    def test_nor_does_it_take_an_order_report_first(self, session, positions):
+        """It goes through the orders before the positions, and infers fills from them."""
+        live = session(placed=False)
+        client = live.harness.client
+        client.broker = {NVDA.id: (22, 100.0)} if positions else {}
+        client.open_order_reports = [self._report(live, filled=10)]
+        read = client.generate_order_status_reports
+
+        async def _read(command):
+            live.execution("E-1", 22, drain=False)
+            return await read(command)
+
+        client.generate_order_status_reports = _read
+
+        with pytest.raises(UnplacedFillError, match="O-1"):
+            live.harness.native()
+
+        assert live.order.status_string() == "SUBMITTED"
+        assert live.harness.open_positions() == {}
+
+    @pytest.mark.parametrize("doubt", [True, False])
+    def test_a_report_on_that_order_infers_no_fill(self, session, doubt):
+        """The sweep asks for one. It is found by the reference too, so it proves no more."""
         live = session()
         live.open_order(perm_id=0)
+        if doubt:
+            live.execution("E-1", 10, client_id=11)
 
-        live.execution("E-1", 10)
+        live.harness.engine.reconcile_execution_report(self._report(live, filled=10))
+
+        assert live.order.filled_qty == Quantity.from_int(0 if doubt else 10)
+
+    @staticmethod
+    def _report(live: _Session, *, filled: int) -> OrderStatusReport:
+        order = live.order
+        return OrderStatusReport(
+            account_id=ACCOUNT,
+            instrument_id=order.instrument_id,
+            client_order_id=order.client_order_id,
+            venue_order_id=order.venue_order_id or PERMANENT,
+            order_side=order.side,
+            order_type=order.order_type,
+            time_in_force=order.time_in_force,
+            order_status=OrderStatus.PARTIALLY_FILLED,
+            quantity=order.quantity,
+            filled_qty=Quantity.from_int(filled),
+            avg_px=Decimal(100),
+            report_id=UUID4(),
+            ts_accepted=0,
+            ts_last=0,
+            ts_init=0,
+        )
+
+
+class TestAFillWithoutAPermanentId:
+    """Our number from our client, after a fill that had one: the same order. Under the
+    number alone the engine would drop it, without a word."""
+
+    @pytest.mark.parametrize("drain", [True, False], ids=["booked", "still queued"])
+    @pytest.mark.parametrize("perm_id", [None, 0, PERM_ID], ids=["no id", "number", "permanent"])
+    def test_it_is_booked_under_the_one_already_settled(self, session, perm_id, drain):
+        live = session()
+        if perm_id is not None:
+            live.open_order(perm_id=perm_id)
+
+        live.execution("E-1", 10, drain=drain)
         live.execution("E-2", 12, perm_id=0)
 
         assert live.order.status_string() == "FILLED"
         raise_on_unplaced_fill(live.harness.engine)
+
+    def test_so_is_a_spreads(self, session):
+        live = session(spread=True)
+
+        live.execution("E-1.1", 22, drain=False)
+        live.execution("E-1.2", 22, perm_id=0, side="SLD", con_id=AAPL_CON_ID)
+        live.order_status(filled=22)
+
+        assert live.order.status_string() == "FILLED"
+        assert live.order.venue_order_id == PERMANENT
+
+    @pytest.mark.parametrize(
+        ("origin", "stops"), [({"order_id": 999}, False), ({"client_id": 11}, True)]
+    )
+    def test_another_orders_is_not(self, session, origin, stops):
+        live = session()
+        live.open_order(perm_id=PERM_ID)
+
+        live.execution("E-1", 22, perm_id=0, **origin)
+
+        assert live.order.status_string() == "ACCEPTED"
+        if stops:
+            with pytest.raises(UnplacedFillError, match="O-1"):
+                raise_on_unplaced_fill(live.harness.engine)
+        else:
+            raise_on_unplaced_fill(live.harness.engine)
 
 
 class TestTheRecord:
@@ -698,8 +788,10 @@ class TestInstall:
     def test_an_engine_without_the_method_is_loud_at_build_time(self):
         with pytest.raises(AttributeError, match=PROCESS_ATTRIBUTE):
             install_fill_order_id(SimpleNamespace(), None)
-        with pytest.raises(AttributeError, match="_reconcile_position_report"):
-            install_fill_order_id(SimpleNamespace(**{PROCESS_ATTRIBUTE: None}), None)
+        for missing in CORRECTION_ATTRIBUTES:
+            methods = dict.fromkeys({PROCESS_ATTRIBUTE, *CORRECTION_ATTRIBUTES} - {missing})
+            with pytest.raises(AttributeError, match=missing):
+                install_fill_order_id(SimpleNamespace(**methods), None)
 
     @pytest.mark.parametrize("missing", ["_on_exec_details", "generate_order_filled"])
     def test_a_client_without_the_handler_is_loud_at_build_time(self, missing):

@@ -20,6 +20,11 @@ before IBKR has reported the order, and for each leg of a spread.
 - **WHEN** a first execution from this client has order number 0 and the reference `O-1:7`
 - **THEN** it is booked and the session goes on, with a permanent id or without one
 
+#### Scenario: a later fill without a permanent id
+- **WHEN** an earlier fill settled the order's permanent id, and the next, with the order's number
+  and client, has none
+- **THEN** it is booked under the settled one
+
 #### Scenario: another order's spread execution
 - **WHEN** a spread's leg execution carries another order's number
 - **THEN** neither the leg nor the spread is booked
@@ -48,7 +53,7 @@ SHALL be recorded once as `order.fill_refused`.
 
 #### Scenario: refused during Nautilus's own startup pass
 - **WHEN** a fill is refused in doubt while that pass reads the broker
-- **THEN** `node:connect` fails, and no synthetic owner is given the shares
+- **THEN** `node:connect` fails before an order or a position is changed
 
 #### Scenario: an order in doubt stays in flight
 - **WHEN** Nautilus's sweep gives up on an order whose fill is in doubt

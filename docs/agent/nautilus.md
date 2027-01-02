@@ -1082,12 +1082,13 @@ the session stops (`UnplacedFillError`, exit 1), before a reconciliation could g
 synthetic owner: after every broker read, when serving begins, and on every tick. A permanent
 id settled by an earlier fill is proof enough by itself. Every refusal is logged as `order.fill_refused`.
 
-**Nothing is corrected while a fill is in doubt**, by Nautilus either. The engine drops a synthetic
-`REJECTED`/`CANCELED` of that order (its in-flight sweep gives up after about as long as a tick takes to
-come; IBKR's own answer is still taken), and every position correction raises `UnplacedFillError`
-(`_reconcile_position_report`), which ends Nautilus's startup pass out of `node:connect`.
+**Nothing is corrected while a fill is in doubt**, by Nautilus either. The engine drops a fill of that
+order inferred from a report, and a synthetic `REJECTED`/`CANCELED` (its in-flight sweep gives up after
+about as long as a tick takes to come; IBKR's own answer is still taken), and every position correction
+raises `UnplacedFillError` (`_reconcile_position_report`). Nautilus's startup pass raises it before its
+first order, out of `node:connect`.
 
-An execution is judged when it arrives, before the adapter acts on it, unless its order already has a
+An execution is judged when it arrives, before the adapter acts on it, unless both have a
 permanent id. So no refusal is still queued in the engine when a broker read returns. Two cases can only
 be judged there. **An order IBKR has not
 answered yet** has no id, and the adapter would accept it under the execution's permanent id, after
@@ -1096,7 +1097,8 @@ which the order's own fills are dropped. Its number is the one this session plac
 there is none, and the session stops. **A spread** takes another adapter path: each leg is booked with no
 order to compare it with, and the spread's own fill is made later, without the number. One from an
 earlier run has no known number, but an execution under another permanent id is another order's. The permanent id
-an execution settles is remembered at once, since the engine books the fill only later.
+an execution settles is remembered at once, since the engine books the fill only later, and given to a
+later fill of the order that came without one.
 
 **A moved exit still names its entry after a restart** (`src/core/live_exec_parent_order_id.py`,
 same factory). IBKR wants the entry's session number in `parentId`; 1.231 has only its permanent id

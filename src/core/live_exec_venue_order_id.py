@@ -49,7 +49,7 @@ client: TWS can copy an order with its reference, and reports the copy as client
 adapter is given it too: with no permanent id either, it would name the order ``0``.
 
 **An execution is judged on arrival**, in the client, before the adapter does anything,
-unless its order already has a permanent id, which the engine compares by itself. So a
+unless both it and its order have a permanent id, which the engine compares by itself. So a
 refusal is known before the next broker reading is acted on, with no event still queued.
 The engine judges again what reaches it, which covers a fill it inferred itself. Two cases
 can only be judged on arrival:
@@ -62,15 +62,17 @@ can only be judged on arrival:
   compare it with.
 
 The engine may not have booked an earlier fill yet, so the permanent id it settled is
-remembered there too.
+remembered there too. A later fill of the order without one is given it.
 
 **Nothing is corrected while a fill is in doubt.** The session stops on its next tick, and
 Nautilus corrects by itself meanwhile. So the engine is kept from two things:
 
-- *Ending that order.* Its sweep rejects an order that stays in flight, or cancels it, after
-  about as long as a tick takes to come. IBKR's own answer is still taken.
-- *Aligning a position.* Its startup pass reads the broker and gives the shares no order
-  explains to a synthetic owner. That raises instead, out of ``node:connect``.
+- *Ending that order, or filling it from a report.* Its sweep rejects an order that stays in
+  flight, or cancels it, after about as long as a tick takes to come. A report is matched by
+  the reference, as the fill was. IBKR's own cancel is still taken.
+- *Aligning a position.* Its startup pass reads the broker, takes the orders, and gives the
+  shares none of them explains to a synthetic owner. The pass raises instead, before the
+  first order, out of ``node:connect``.
 
 **How this module should die.** ``TestTheUpstreamDefect``
 (``tests/component/core/test_live_exec_venue_order_id.py``) fails by name when the
@@ -91,13 +93,13 @@ from nautilus_trader.model.orders import Order
 from src.core.exit_outcome import LiveCheckOutcome
 
 __all__ = [
+    "CORRECTION_ATTRIBUTES",
     "EXECUTION_ATTRIBUTE",
     "FILL_ATTRIBUTE",
     "FILL_REFUSED_EVENT",
     "ORDER_NUMBER_KEY",
     "PERMANENT_ID_KEY",
     "PLACE_ATTRIBUTE",
-    "POSITION_ATTRIBUTE",
     "PROCESS_ATTRIBUTE",
     "UNPLACED_ATTRIBUTE",
     "UnplacedFillError",
@@ -113,11 +115,12 @@ logger = structlog.get_logger(__name__)
 #: The engine method this module wraps: every order event passes it, one at a time.
 PROCESS_ATTRIBUTE = "_handle_event_with_tracking"
 
-#: The engine method every position correction passes, Nautilus's own and ours.
-POSITION_ATTRIBUTE = "_reconcile_position_report"
+#: The engine methods that act on a broker reading: every position correction, Nautilus's own
+#: and ours, and the startup pass, which takes the orders first.
+CORRECTION_ATTRIBUTES = ("_reconcile_position_report", "_reconcile_execution_mass_status")
 
-#: The events that end an order without a fill.
-_ENDS = (OrderRejected, OrderCanceled, OrderExpired)
+#: The events that fill an order or end it.
+_OUTCOMES = (OrderFilled, OrderRejected, OrderCanceled, OrderExpired)
 
 #: Where a renamed fill keeps the id it came with, in its ``info``.
 PERMANENT_ID_KEY = "permanent_order_id"
@@ -168,14 +171,17 @@ def install_fill_order_id(engine: Any, cache: Any) -> None:
         cache: The node's cache, which holds the order being filled.
 
     Raises:
-        AttributeError: If the engine lacks either method — the upstream shape this
+        AttributeError: If the engine lacks one of the methods — the upstream shape this
             targets has moved. Loud at build time on purpose.
     """
     stock = getattr(engine, PROCESS_ATTRIBUTE)
-    align_position = getattr(engine, POSITION_ATTRIBUTE)
+    corrections = {name: getattr(engine, name) for name in CORRECTION_ATTRIBUTES}
     unplaced: list[str] = []
 
     def handle_event(event: Any) -> None:
+        if isinstance(event, _OUTCOMES) and event.reconciliation:
+            if event.client_order_id.value in _in_doubt(engine):
+                return  # read from a report that names the order no better, or from silence
         if isinstance(event, OrderFilled):
             order = cache.order(event.client_order_id)
             if order is not None and _is_numbered(order, event):
@@ -186,17 +192,18 @@ def install_fill_order_id(engine: Any, cache: Any) -> None:
                     event = _under(event, order.venue_order_id)
                 else:
                     _note_refusal(unplaced, order, event.trade_id.value, owner)
-        elif isinstance(event, _ENDS) and event.reconciliation:
-            if event.client_order_id.value in _in_doubt(engine):
-                return  # nobody's answer: it may have filled
         stock(event)
 
-    def reconcile_position_report(report: Any) -> bool:
-        raise_on_unplaced_fill(engine)
-        return align_position(report)
+    def checked(correct: Callable[[Any], bool]) -> Callable[[Any], bool]:
+        def correct_unless_in_doubt(report: Any) -> bool:
+            raise_on_unplaced_fill(engine)
+            return correct(report)
+
+        return correct_unless_in_doubt
 
     setattr(engine, PROCESS_ATTRIBUTE, handle_event)
-    setattr(engine, POSITION_ATTRIBUTE, reconcile_position_report)
+    for name, correct in corrections.items():
+        setattr(engine, name, checked(correct))
     setattr(engine, UNPLACED_ATTRIBUTE, unplaced)
 
 
@@ -275,7 +282,7 @@ def install_execution_order_number(client: Any) -> None:
             execution = copy.copy(execution)  # the shared client keeps the original
             execution.orderId = int(number)
         order = client._cache.order(ClientOrderId(order_ref)) if order_ref else None
-        if order is not None and _is_judged_on_arrival(order):
+        if order is not None and (not execution.permId or _is_judged_on_arrival(order)):
             filled = get_venue_order_id(execution.orderId, execution.permId).value
             known = settled.setdefault(order_ref, set()) | _permanent_ids(order)
             owner = _owner(filled, number, _own_number(order) or placed.get(order_ref), known)
@@ -284,6 +291,9 @@ def install_execution_order_number(client: Any) -> None:
                 return
             if execution.permId:
                 settled[order_ref].add(filled)
+            elif known:  # the number alone would name it after no order from here on
+                execution = copy.copy(execution)
+                execution.permId = int(next(iter(known)).removeprefix(_PERMANENT_PREFIX))
         numbers[execution.execId] = number
         try:
             take_execution(order_ref=order_ref, execution=execution, **kwargs)
