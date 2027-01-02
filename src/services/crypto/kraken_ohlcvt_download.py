@@ -66,17 +66,34 @@ class RangeFetcher(Protocol):
     def read(self, url: str, start: int, end: int) -> bytes: ...  # noqa: D102 — end inclusive
 
 
+def _https_opener() -> urllib.request.OpenerDirector:
+    """``urlopen``'s handlers minus the ones for other schemes, so that neither a URL nor a
+    redirect can reach ``file:`` or plain ``http:``."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.ProxyHandler,
+        urllib.request.HTTPSHandler,
+        urllib.request.HTTPRedirectHandler,
+        urllib.request.HTTPDefaultErrorHandler,
+        urllib.request.HTTPErrorProcessor,
+        urllib.request.UnknownHandler,
+    ):
+        opener.add_handler(handler())
+    return opener
+
+
 class HttpRangeFetcher:
     """``HEAD`` for sizes, ``GET`` with ``Range: bytes=a-b`` for reads (public URLs only)."""
 
     def __init__(self, timeout: float = 120.0) -> None:
         self.timeout = timeout
+        self._opener = _https_opener()
 
     def _open(self, url: str, method: str = "GET", headers: dict[str, str] | None = None):
         request = urllib.request.Request(
             url, method=method, headers={"User-Agent": _USER_AGENT, **(headers or {})}
         )
-        return urllib.request.urlopen(request, timeout=self.timeout)  # noqa: S310 — https only
+        return self._opener.open(request, timeout=self.timeout)
 
     def size(self, url: str) -> int:  # noqa: D102
         with self._open(url, method="HEAD") as response:
